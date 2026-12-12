@@ -4,20 +4,23 @@
 # the guest's own, the Mac's battery, the app's packages as a pacman
 # repository, Chromium's GPU flags, and the desktops the app's first run
 # offers: setup-desktop installs one from Arch's repositories when asked,
-# with the starting configuration under desktop/. Nothing of a desktop is
+# with the starting configuration under desktop/, and setup-flatpak-gl gives
+# Flatpak applications Venus. Nothing of a desktop is
 # a dependency: without the app's asking, what to install is the user's
 # choice.
 pkgname=underlay-guest
 pkgver=1
-pkgrel=19
+pkgrel=20
 pkgdesc="Settings for Arch Linux ARM running under Underlay"
 arch=('any')
 url="https://github.com/seg6/underlay"
 license=('GPL-3.0-only')
 depends=('linux-underlay' 'underlay-agent' 'mesa' 'vulkan-virtio' 'systemd' 'sudo' 'terminus-font')
 install=underlay-guest.install
-backup=('etc/environment.d/50-underlay-mesa.conf' 'etc/chromium-flags.conf')
+backup=('etc/environment.d/50-underlay-mesa.conf' 'etc/environment.d/50-underlay-flatpak.conf' 'etc/chromium-flags.conf')
 source=('50-underlay-mesa.conf'
+        '50-underlay-flatpak.conf'
+        'setup-flatpak-gl'
         'underlay.modprobe.conf'
         '50-root.conf'
         'underlay-mesa.sh'
@@ -37,10 +40,12 @@ source=('50-underlay-mesa.conf'
         'setup-desktop'
         'underlay-session.sh'
         'chromium-flags.conf')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 50-underlay-mesa.conf "$pkgdir/etc/environment.d/50-underlay-mesa.conf"
+  install -Dm644 50-underlay-flatpak.conf "$pkgdir/etc/environment.d/50-underlay-flatpak.conf"
+  install -Dm755 setup-flatpak-gl "$pkgdir/usr/lib/underlay/setup-flatpak-gl"
   install -Dm644 underlay.modprobe.conf "$pkgdir/usr/lib/modprobe.d/underlay.conf"
   install -Dm644 50-root.conf "$pkgdir/usr/lib/repart.d/50-root.conf"
   install -Dm644 underlay-mesa.sh "$pkgdir/etc/profile.d/underlay-mesa.sh"

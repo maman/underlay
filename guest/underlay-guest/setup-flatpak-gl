@@ -1,0 +1,93 @@
+#!/bin/bash
+# Gives Flatpak applications Vulkan and OpenGL on the Mac's GPU:
+#
+#   setup-flatpak-gl [--user] [BRANCH...]
+#
+# A Flatpak application renders with the Mesa of its runtime's
+# org.freedesktop.Platform.GL.default extension, and Flathub's has no Venus
+# on aarch64, so the application falls back to llvmpipe. This builds Mesa's
+# Venus driver inside the matching Freedesktop SDK, packages it as the
+# extension org.freedesktop.Platform.GL.underlay, and installs it for each
+# BRANCH (default: 25.08 25.08-extra). The stock extensions stay as they
+# are: OpenGL, EGL, Zink and libdrm still come from GL.default, and the
+# environment (/etc/environment.d/50-underlay-flatpak.conf) asks Flatpak
+# for the two together, underlay first.
+#
+# Installs system-wide, so as root, unless --user. Needs the network, flatpak
+# and about 2 GB for the SDK; a few minutes. Safe to run again.
+set -eu
+
+MESA_VERSION=26.2.7
+MESA_SHA256=04294f75d22e9f61cd1e050206bc48b3d39366e788f1803a3368e3d5a872ce18
+MESA_URL=https://archive.mesa3d.org/mesa-$MESA_VERSION.tar.xz
+ID=org.freedesktop.Platform.GL.underlay
+ARCH=aarch64
+# Where the runtime mounts an extension of GL: lib/<triplet>/GL/<name>.
+PREFIX=/usr/lib/aarch64-linux-gnu/GL/underlay
+
+scope=--system
+if [ "${1:-}" = --user ]; then scope=--user; shift; fi
+branches=("$@")
+[ ${#branches[@]} -gt 0 ] || branches=(25.08 25.08-extra)
+# A non-default FLATPAK_USER_DIR, and the SDK there, are honoured as they are.
+[ "$(uname -m)" = "$ARCH" ] || { echo "setup-flatpak-gl: needs an $ARCH machine" >&2; exit 2; }
+command -v flatpak >/dev/null || { echo "setup-flatpak-gl: flatpak is not installed (pacman -S flatpak)" >&2; exit 2; }
+if [ "$scope" = --system ] && [ "$(id -u)" != 0 ]; then
+    echo "setup-flatpak-gl: as root, or with --user" >&2; exit 2
+fi
+
+say() { printf '\n  \033[1m%s\033[0m\n\n' "$1"; }
+
+# The base branch of an extension branch: 25.08-extra is built on 25.08.
+sdk_branch=${branches[0]%-extra}
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/underlay-flatpak-gl.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+
+flatpak remote-add $scope --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+say "The Freedesktop SDK $sdk_branch, to build in"
+flatpak install $scope -y --noninteractive flathub "org.freedesktop.Sdk//$sdk_branch"
+
+say "Mesa $MESA_VERSION"
+curl -fsSL -o "$work/mesa.tar.xz" "$MESA_URL"
+echo "$MESA_SHA256  $work/mesa.tar.xz" | sha256sum -c -
+tar -C "$work" -xf "$work/mesa.tar.xz"
+
+say "Building Venus"
+# Venus only: no Gallium, no GL, no LLVM. Inside the SDK, so that the library
+# links what the runtime has; it gets the network for the Python modules
+# Mesa's build uses, which the SDK does not carry.
+flatpak run $scope --share=network --filesystem="$work" --cwd="$work" \
+    --command=sh "org.freedesktop.Sdk//$sdk_branch" -eu -c '
+    pip3 install --quiet --target=py --only-binary=:all: mako packaging ply pycparser pyyaml
+    PYTHONPATH=$PWD/py meson setup build mesa-'"$MESA_VERSION"' --prefix='"$PREFIX"' --libdir=lib \
+        --buildtype=release -Db_ndebug=true -Dvulkan-drivers=virtio -Dgallium-drivers= \
+        -Dplatforms=x11,wayland -Dglx=disabled -Degl=disabled -Dopengl=false -Dllvm=disabled \
+        -Dlibunwind=disabled -Dvalgrind=disabled -Ddisplay-info=disabled \
+        -Dvulkan-icd-dir=vulkan/icd.d
+    PYTHONPATH=$PWD/py ninja -C build -j"$(nproc)"
+    PYTHONPATH=$PWD/py DESTDIR=$PWD/stage meson install -C build --quiet'
+
+# The library and its manifest only: the rest of what Mesa installs is headers
+# and tools the extension has no use for.
+files=$work/files
+install -Dm755 "$work/stage$PREFIX/lib/libvulkan_virtio.so" "$files/lib/libvulkan_virtio.so"
+install -Dm644 "$work/stage$PREFIX/vulkan/icd.d/virtio_icd.$ARCH.json" "$files/vulkan/icd.d/virtio_icd.$ARCH.json"
+install -Dm644 "$work/mesa-$MESA_VERSION/docs/license.rst" "$files/share/licenses/mesa/license.rst"
+
+for branch in "${branches[@]}"; do
+    say "Installing $ID//$branch"
+    # Its metadata is GL.default's of the same branch, which the extension
+    # point's versions list names, and which the app needs for libdrm anyway.
+    flatpak install $scope -y --noninteractive flathub "org.freedesktop.Platform.GL.default//$branch"
+    meta=$(flatpak info $scope --show-metadata "org.freedesktop.Platform.GL.default//$branch")
+    tree=$work/tree-$branch
+    mkdir -p "$tree"
+    # build-export opens files/ with opendir, so it must be a real directory.
+    cp -a "$files" "$tree/files"
+    printf '%s\n' "$meta" | sed 's/GL\.default/GL.underlay/g' > "$tree/metadata"
+    flatpak build-export --runtime --files=files "$work/repo" "$tree" "$branch"
+    flatpak build-bundle --runtime "$work/repo" "$work/$ID-$branch.flatpak" "$ID" "$branch"
+    flatpak install $scope -y --noninteractive --bundle "$work/$ID-$branch.flatpak"
+done
+
+say "Done. Flatpak applications started from a new login use it."

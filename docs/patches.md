@@ -148,3 +148,15 @@ The guest sets the following environment variables for every login.
 | `MESA_GLES_VERSION_OVERRIDE` | `3.2` | As above |
 | `MESA_GLSL_VERSION_OVERRIDE` | `460` | As above |
 | `VN_PERF` | `no_async_present` | Venus otherwise presents on a separate thread and drops presents after one failure, which left Qt Quick applications without a window if their first frame coincided with a resize |
+| `FLATPAK_GL_DRIVERS` | `underlay:default` | Flatpak mounts the underlay extension's Venus driver and then Flathub's `GL.default` for everything else. Inert until `setup-flatpak-gl` has installed the extension. |
+
+## Flatpak
+
+Flathub's `org.freedesktop.Platform.GL.default` for aarch64 has no Venus,
+so a Flatpak application on its own renders with llvmpipe. `sudo
+/usr/lib/underlay/setup-flatpak-gl` builds Mesa's Venus driver alone
+(`-Dvulkan-drivers=virtio`, nothing else) inside the Freedesktop SDK, so
+that it links what the runtime has, and installs it as the extension
+`org.freedesktop.Platform.GL.underlay` for the branches `25.08` and
+`25.08-extra`. The stock extension is not modified: Zink, EGL and libdrm
+still come from it. Mesa is pinned by version and checksum in the script.
