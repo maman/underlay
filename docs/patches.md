@@ -8,7 +8,7 @@ applied to the base listed below.
 |---|---|---|---|
 | [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 18 | `vendor/build.sh`, with `git am` |
 | [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 1 | `vendor/build.sh`, with `git am` |
-| [Mesa](#mesa-kosmickrisp) | `main` at `0fe1e13` | 10 | `vendor/build.sh`, with `git apply` |
+| [Mesa](#mesa-kosmickrisp) | `main` at `0fe1e13` | 12 | `vendor/build.sh`, with `git apply` |
 | [Guest Mesa](#guest-mesa-zink) | `26.3.1` | 1 | `guest/mesa/PKGBUILD` |
 | [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 5 | `guest/kernel/PKGBUILD` |
 
@@ -119,6 +119,12 @@ a count of five. Repeat in fresh Chromium and Electron processes without
 |---|---|
 | `0002` Unroll ahead of the render pass | Moves independent direct draw unrolls before the render pass. Indirect, adjacency, tessellation and geometry draws, including transform feedback, retain Mesa's dispatch order. |
 | `0003` Parallel unrolls | Publishes the independent unrolls with one barrier at the end of the compute encoder. |
+| `0010` Upload only the push set in use | Uploads the bytes a push descriptor set's layout uses instead of the whole fixed-size set on every draw that changes it. Zink pushes a set per draw. |
+| `0011` Keep a frame of upload chunks | Raises the free 128 KiB upload chunks a command pool keeps from 32 to 256, so that a frame of several thousand draws reuses them instead of allocating Metal heaps. A pool holds at most 32 MiB this way, up from 4 MiB. |
+
+On an M4 Pro at 10,000 WebGL draws a frame, Chromium's default renderer
+reaches 64 FPS with `0010` and 68 FPS with both, up from 53. The ANGLE
+Vulkan renderer does not push descriptors; `0011` takes it from 76 to 81 FPS.
 
 ### Shader compilation
 
