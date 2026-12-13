@@ -13,6 +13,7 @@ struct ScreenMode: Equatable {
     var hz: Int
     var widthMM: Int
     var heightMM: Int
+    var topInset: CGFloat = 0
 
     /// underlayd's --display: the size goes into the display's EDID, from
     /// which Linux's desktops choose a scale.
@@ -65,12 +66,15 @@ enum Screens {
         return "display-\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
     }
 
-    static func mode(_ screen: NSScreen) -> ScreenMode {
+    static func mode(_ screen: NSScreen, hideNotch: Bool) -> ScreenMode {
         let scale = screen.backingScaleFactor
         let mm = CGDisplayScreenSize(id(screen))
-        return ScreenMode(width: Int(screen.frame.width * scale), height: Int(screen.frame.height * scale),
+        let top = hideNotch && CGDisplayIsBuiltin(id(screen)) != 0 ? screen.safeAreaInsets.top : 0
+        let height = screen.frame.height - top
+        return ScreenMode(width: Int(screen.frame.width * scale), height: Int(height * scale),
                           hz: max(screen.maximumFramesPerSecond, 60),
-                          widthMM: Int(mm.width.rounded()), heightMM: Int(mm.height.rounded()))
+                          widthMM: Int(mm.width.rounded()), heightMM: Int((mm.height * height / screen.frame.height).rounded()),
+                          topInset: top)
     }
 
     /// The camera housing at the top of a MacBook's panel, in the scanout's

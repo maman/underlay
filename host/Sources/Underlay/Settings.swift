@@ -12,6 +12,7 @@ struct MachineSettings: Equatable {
     var memoryMiB = Bundled.memoryMiB
     var diskBytes = Bundled.diskBytes
     var shares = Config.shares
+    var hideNotch = Config.hideNotch
 }
 
 final class SettingsModel: ObservableObject {
@@ -50,6 +51,7 @@ final class SettingsModel: ObservableObject {
     /// The machine has displays of its own.
     @Published var ownDisplays = Machines.current.displays != nil
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
+    @Published var hideNotch = Config.hideNotch { didSet { Config.hideNotch = hideNotch } }
     var onDisplays: () -> Void = {}
 
     /// A display to the other system: for this machine, or for all of
@@ -119,7 +121,8 @@ final class SettingsModel: ObservableObject {
     }
 
     var machine: MachineSettings {
-        MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30, shares: shares)
+        MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30,
+                        shares: shares, hideNotch: hideNotch)
     }
 
     var needsRestart: Bool { booted.map { $0 != machine } ?? false }
@@ -558,7 +561,7 @@ struct DisplaysTab: View {
                         Text("macOS").tag(Owner.mac)
                     } label: {
                         Text(d.name)
-                        let m = Screens.mode(d.screen)
+                        let m = Screens.mode(d.screen, hideNotch: model.booted?.hideNotch ?? model.hideNotch)
                         Text(verbatim: "\(m.width) × \(m.height)")
                     }
                     .pickerStyle(.segmented)
@@ -580,6 +583,15 @@ struct DisplaysTab: View {
                 Text("For every machine. A machine can keep its own on its Displays tab.")
                     .font(.callout).foregroundStyle(.secondary)
             } }
+            if !machine {
+                Section {
+                    Toggle(isOn: $model.hideNotch) {
+                        Text("Hide the notch")
+                        Text("Keep the Linux desktop below the camera notch on a MacBook. Applies the next time Linux starts.")
+                    }
+                }
+                RestartNote(model: model)
+            }
         }
         .formStyle(.grouped).scrollContentBackground(.hidden)
     }

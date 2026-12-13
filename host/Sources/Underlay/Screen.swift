@@ -166,7 +166,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
     /// Covering windows take the whole panel, the rows beside the notch
     /// included; macOS's own full screen stops below the notch. They sit
     /// above the menu bar, which the app hides while it is active.
-    init(screen: NSScreen, input: InputTranslator, capture: PointerCapture, covering: Bool) {
+    init(screen: NSScreen, input: InputTranslator, capture: PointerCapture, covering: Bool, topInset: CGFloat) {
         view = ScreenView(frame: NSRect(origin: .zero, size: screen.frame.size), input: input, capture: capture)
         super.init(contentRect: screen.frame,
                    styleMask: covering ? [.borderless] : [.titled, .resizable, .closable, .miniaturizable],
@@ -174,7 +174,12 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
         backgroundColor = .black
-        contentView = view
+        if covering {
+            contentView!.addSubview(view)
+            view.clipsToBounds = true
+        } else {
+            contentView = view
+        }
         // Keys go to the first responder, which is the window itself until
         // a click makes it the view: the guest's keys must not wait for one.
         initialFirstResponder = view
@@ -185,12 +190,14 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
             collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary]
             hasShadow = false
         }
-        cover(screen)
+        cover(screen, topInset: topInset)
     }
 
-    func cover(_ screen: NSScreen) {
+    func cover(_ screen: NSScreen, topInset: CGFloat) {
         guard styleMask.contains(.titled) else {
             setFrame(screen.frame, display: true)
+            // AppKit's origin is at the bottom. Leave only the top strip black.
+            view.frame = NSRect(x: 0, y: 0, width: screen.frame.width, height: screen.frame.height - topInset)
             return
         }
         let aspect = screen.frame.size

@@ -84,6 +84,11 @@ enum Config {
         set { d.set(newValue, forKey: "clipboardToMac") }
     }
 
+    static var hideNotch: Bool {
+        get { flag("hideNotch", default: true) }
+        set { d.set(newValue, forKey: "hideNotch") }
+    }
+
     /// The Mac's localhost reaches what listens in Linux (underlayd,
     /// forward.rs). On unless switched off; read at each start.
     static var forwardPorts: Bool {
