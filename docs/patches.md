@@ -195,3 +195,11 @@ The guest sets the following environment variables for every login.
 | `MESA_GLES_VERSION_OVERRIDE` | `3.2` | As above |
 | `MESA_GLSL_VERSION_OVERRIDE` | `460` | As above |
 | `VN_PERF` | `no_async_present` | Venus otherwise presents on a separate thread and drops presents after one failure, which left Qt Quick applications without a window if their first frame coincided with a resize |
+
+One Venus option is set in a Mesa configuration file instead,
+`/usr/share/drirc.d/50-underlay-venus.conf`, because Mesa prints a notice on
+stderr from every program for an option set through the environment.
+
+| Option | Value | Reason |
+|---|---|---|
+| `venus_implicit_fencing` | `true` | Venus otherwise holds `vkGetSemaphoreFdKHR` until the host has finished the batch. Zink calls it after every submit that touched a shared buffer, which kept Chromium's default WebGL renderer at 68 FPS at 5,000 draws a frame on an M4 Pro, against 98 with the option set. |
