@@ -1,10 +1,12 @@
-Base: mesa-26.3.1 (fec8830) + 0007
+Base: Mesa main (0fe1e13) + 0007
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 32ed8c6..1b557a4 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
-@@ -32,9 +32,11 @@
+@@ -32,11 +32,13 @@
+ #include "vk_graphics_state.h"
  #include "vk_nir_convert_ycbcr.h"
  #include "vk_pipeline.h"
  #include "util/os_time.h"
@@ -14,13 +16,14 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
  #include <pthread/qos.h>
 +#include <time.h>
  #endif
- 
+
  static const nir_shader_compiler_options *
-@@ -1538,6 +1540,46 @@
+ kk_get_nir_options(struct vk_physical_device *vk_pdev, mesa_shader_stage stage,
+@@ -1600,8 +1602,48 @@ static struct {
  } kk_compile_pool = {.once = ONCE_FLAG_INIT};
- 
+
  static mtl_device *kk_compile_pool_device;
-+
+
 +/* Counters for the process the driver runs in, which has no other way to
 + * know that a frame waited for a compile. MESA_KK_COMPILE_STATS holds the
 + * address (hex) of six uint64_t of that process's own, which are added to
@@ -60,10 +63,13 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
 +      p_atomic_set(&kk_compile_stats[KK_STAT_LAST_WAIT_END], now);
 +   }
 +}
- 
++
  static void
  kk_compile_pool_init(void)
-@@ -1548,6 +1590,9 @@
+ {
+    unsigned threads = 4;
+@@ -1609,8 +1651,11 @@ kk_compile_pool_init(void)
+    if (env)
        threads = MIN2((unsigned)atoi(env), KK_COMPILE_MAX_THREADS);
     env = getenv("MESA_KK_COMPILE_LOG");
     kk_compile_pool.log = env && *env == '1';
@@ -72,10 +78,12 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
 +      kk_compile_stats = (uint64_t *)(uintptr_t)strtoull(env, NULL, 16);
     if (threads == 0)
        return;
- 
-@@ -1588,9 +1633,11 @@
+
+    for (unsigned i = 0; i < threads; i++) {
+@@ -1649,11 +1694,13 @@ kk_compile_render_job(void *data, UNUSED void *gdata, int thread_index)
+    pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
  #endif
- 
+
     int64_t start = kk_compile_pool.log ? os_time_get_nano() : 0;
 +   uint64_t began = kk_stat_now();
     vs->pipeline.gfx.render = kk_compile_render_pipeline(
@@ -85,7 +93,9 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
     if (vs->pipeline.gfx.render == NULL)
        mesa_loge("kk: a render pipeline failed to compile; its draws are lost");
     if (kk_compile_pool.log) {
-@@ -1605,6 +1652,7 @@
+       fprintf(stderr, "kk: compiled %p in %.1f ms (thread %d)\n", (void *)vs,
+@@ -1666,8 +1713,9 @@ kk_shader_render_pipeline(struct kk_shader *vs)
+ {
     if (vs->render_queued &&
         !util_queue_fence_is_signalled(&vs->render_fence)) {
        int64_t start = kk_compile_pool.log ? os_time_get_nano() : 0;
@@ -93,7 +103,9 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
        /* Takes the job back if no thread has begun it, and else waits for
         * the thread that has: a draw waits for its own pipeline only, not
         * for those queued ahead of it. */
-@@ -1615,7 +1663,9 @@
+       util_queue_drop_job(&kk_compile_pool.queue, &vs->render_fence);
+@@ -1676,9 +1724,11 @@ kk_shader_render_pipeline(struct kk_shader *vs)
+             container_of(vs->vk.base.device, struct kk_device, vk);
           vs->pipeline.gfx.render = kk_compile_render_pipeline(
              device->mtl_compiler_handle, kk_device_physical(device), vs);
           vs->render_done = true;
@@ -103,3 +115,4 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
        if (kk_compile_pool.log) {
           fprintf(stderr, "kk: waited %.1f ms for %p\n",
                   (os_time_get_nano() - start) / 1e6, (void *)vs);
+       }

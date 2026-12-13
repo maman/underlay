@@ -177,7 +177,7 @@ triple its size.
 clients, and dma-buf to share buffers between clients, the compositor and
 the display. Both Vulkan drivers available on macOS, MoltenVK and
 KosmicKrisp, can run Venus. Neither supports fd or dma-buf external
-memory, DRM format modifiers or transform feedback. Both support
+memory or DRM format modifiers. Both support
 `VK_EXT_external_memory_host`.
 
 **Decision.**
@@ -191,9 +191,11 @@ memory, DRM format modifiers or transform feedback. Both support
   the guest, with `DRM_FORMAT_MOD_LINEAR` as the only modifier. Linear
   buffers are also what the host needs to display a guest buffer without
   conversion.
-- *OpenGL.* Zink on Venus. Without transform feedback, Mesa limits Zink
-  to GL 2.1 and GLES 2.0, which Hyprland cannot run on. The guest sets
-  Mesa's version overrides to GL 4.6 and GLES 3.2.
+- *OpenGL.* Zink on Venus. The host carries [KosmicKrisp's transform
+  feedback implementation](patches.md#mesa-kosmickrisp) so Zink can capture
+  vertex outputs through `VK_EXT_transform_feedback`. The guest still sets
+  Mesa's version overrides to GL 4.6 and GLES 3.2. Those overrides alone
+  cannot satisfy WebGL2's requirement for four separate capture buffers.
 
 **Alternatives.** The virglrenderer fork that libkrun 1.19 was written
 against limits the guest to a Vulkan 1.3 device without
@@ -209,9 +211,9 @@ against limits the guest to a Vulkan 1.3 device without
   second, and the VMM uses about 2% of one core with the desktop idle.
 - There is no software rendering fallback.
 
-**Reconsider if** KosmicKrisp gains dma-buf or modifier support, if a
-client needs input attachments on shared buffers, or if the version
-override breaks an application that depends on transform feedback.
+**Reconsider if** KosmicKrisp gains dma-buf or modifier support, a client
+needs input attachments on shared buffers, or Zink supports the desktop
+and its clients without version overrides.
 
 ## Frames reach the app as IOSurfaces
 

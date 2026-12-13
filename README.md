@@ -125,7 +125,7 @@ Underlay is licensed under the GNU General Public License, version 3. See
 [LICENSE](LICENSE).
 
 The patch series modify other projects and remain under those projects'
-licences: `patches/libkrun` is Apache-2.0, `patches/mesa` and
+licences: `patches/libkrun` is Apache-2.0, `patches/mesa`, `guest/mesa` and
 `patches/virglrenderer` are MIT, and the kernel patches in `guest/kernel`
 are GPL-2.0.
 

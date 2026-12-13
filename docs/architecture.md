@@ -82,12 +82,13 @@ top-level directory.
 
 ## The guest
 
-A machine's disk holds a stock Arch Linux ARM installation. Three
-packages are added to it:
+A machine's disk holds an Arch Linux ARM installation with four packages
+from Underlay:
 
 | Package | Contents |
 |---|---|
 | `linux-underlay` | The kernel, replacing the stock one |
+| `mesa` | The guest OpenGL stack with [patched Zink](patches.md#guest-mesa-zink). Arch supplies the Venus Vulkan driver separately. |
 | `underlay-agent` | The agent, its service and the initcpio hook that unlocks an encrypted disk |
 | `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service and boot-time tuning |
 
@@ -507,7 +508,7 @@ spent in macOS would otherwise count as idle time in the guest.
 
 ## Guest package updates
 
-The app bundle carries `linux-underlay`, `underlay-agent` and
+The app bundle carries `linux-underlay`, `mesa`, `underlay-agent` and
 `underlay-guest` as a pacman repository. The app shares it read-only with
 the guest. At boot, `underlay-repo.service` copies it to
 `/var/lib/underlay/repo` if it has changed, and the `[underlay]` section

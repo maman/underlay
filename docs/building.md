@@ -86,13 +86,14 @@ each build.
 
 ## Guest packages
 
-The kernel and the two guest packages are built with `makepkg` on Arch
-Linux ARM:
+Build the guest packages with `makepkg` on Arch Linux ARM. Run each
+command from the repository root:
 
 ```sh
-cd guest/kernel && makepkg -s          # linux-underlay
-cd guest/underlay-agent && makepkg -s  # underlay-agent, built from the workspace
-cd guest/underlay-guest && makepkg -s  # underlay-guest
+(cd guest/kernel && makepkg -s)          # linux-underlay
+(cd guest/mesa && makepkg -s)            # mesa with patched Zink
+(cd guest/underlay-agent && makepkg -s)  # underlay-agent, built from the workspace
+(cd guest/underlay-guest && makepkg --nodeps)  # configuration files only
 ```
 
 The kernel build also produces the `Image` file that the image builder

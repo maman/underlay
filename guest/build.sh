@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the Linux side of a release in an Arch Linux ARM container: the
-# kernel package, the two guest packages, and the image builder with the
+# kernel package, the guest packages, and the image builder with the
 # kernel it boots. For a machine that is not Arch Linux ARM itself, a
 # release runner for one.
 #
@@ -66,10 +66,14 @@ packages() {
     k=$(ls /out/kernel/linux-underlay-[0-9]*.pkg.tar.* | sort -V | tail -1)
     setup
     (cd /build/guest/underlay-agent && runuser -u alarm -- makepkg --noconfirm)
+    (cd /build/guest/mesa
+     source PKGBUILD
+     pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}"
+     runuser -u alarm -- makepkg --noconfirm)
     # Files only: what it depends on is for the guest to have, not the builder.
     (cd /build/guest/underlay-guest && runuser -u alarm -- makepkg --noconfirm --nodeps)
     rm -rf /out/pkgs && mkdir -p /out/pkgs
-    cp "$k" /build/guest/underlay-agent/*.pkg.tar.* /build/guest/underlay-guest/*.pkg.tar.* /out/pkgs/
+    cp "$k" /build/guest/{mesa,underlay-agent,underlay-guest}/*.pkg.tar.* /out/pkgs/
     # The builder's initramfs holds this kernel's modules.
     pacman -U --noconfirm "$k"
     /build/guest/image/make-builder.sh /out/builder.img

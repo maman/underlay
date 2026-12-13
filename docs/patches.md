@@ -1,14 +1,15 @@
 # Patches
 
 Underlay carries patches on four upstream projects. Each series is kept
-under `patches/<project>/` (or `guest/kernel/` for the kernel) and is
+under `patches/<project>/` or in the corresponding guest package and is
 applied to the base listed below.
 
 | Project | Base | Patches | Applied by |
 |---|---|---|---|
 | [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 18 | `vendor/build.sh`, with `git am` |
 | [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 1 | `vendor/build.sh`, with `git am` |
-| [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 9 | `vendor/build.sh`, with `git apply` |
+| [Mesa](#mesa-kosmickrisp) | `main` at `0fe1e13` | 10 | `vendor/build.sh`, with `git apply` |
+| [Guest Mesa](#guest-mesa-zink) | `26.3.1` | 1 | `guest/mesa/PKGBUILD` |
 | [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 5 | `guest/kernel/PKGBUILD` |
 
 ## libkrun
@@ -93,14 +94,31 @@ Only KosmicKrisp is built:
 
 | Patch | Purpose |
 |---|---|
+| `0000` Transform feedback | Carries the driver changes from [Mesa !44928](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/44928) at `310d5a2`. KosmicKrisp uses Mesa's Poly geometry shader emulation to capture vertex outputs, track offsets and answer stream queries. |
 | `0001` Linear colour attachments | Allows colour attachments on linear images and rejects input attachments on them instead. |
+
+The Mesa pin is the base of !44928 and includes geometry shader support.
+Drop `0000` when updating to a revision that includes the implementation.
+To check the full path, boot the guest with the rebuilt host. Check that
+`vulkaninfo` reports `VK_EXT_transform_feedback` and `transformFeedback = true`
+on Venus. Run `/usr/bin/chromium` with a fresh profile and no GPU flags.
+On the ANGLE OpenGL renderer backed by Zink, WebGL2
+must expose at least four separate attributes and read back the captured
+values in both separate and interleaved modes. The ANGLE Vulkan renderer
+emulates capture independently, so a pass there does not test this patch.
+
+Check `TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN` on the **first** capture in a
+fresh context. Draw three points, pause capture for one point, then resume
+and draw two more. Expect five records in each of four separate buffers and
+a count of five. Repeat in fresh Chromium and Electron processes without
+`ZINK_DEBUG`. Later captures can pass even when the first one fails.
 
 ### Draw performance
 
 | Patch | Purpose |
 |---|---|
-| `0002` Unroll ahead of the render pass | The compute pass that unrolls a draw with primitive restart, which every WebGL 2 context enables, runs in a command buffer committed before the render pass. Previously the render pass was ended and reloaded around each such draw. |
-| `0003` Parallel unrolls | Removes the barriers between those compute dispatches, so they no longer drain the GPU between draws. |
+| `0002` Unroll ahead of the render pass | Moves independent direct draw unrolls before the render pass. Indirect, adjacency, tessellation and geometry draws, including transform feedback, retain Mesa's dispatch order. |
+| `0003` Parallel unrolls | Publishes the independent unrolls with one barrier at the end of the compute encoder. |
 
 ### Shader compilation
 
@@ -116,6 +134,29 @@ Only KosmicKrisp is built:
 The thread pool can be tuned with `MESA_KK_COMPILE_THREADS` and observed
 with `MESA_KK_COMPILE_LOG=1`. `MESA_KK_MSL_FIRST` selects a different
 first version.
+
+## Guest Mesa (Zink)
+
+When Zink emulates multisampled rendering to a texture, it can blit existing
+pixels into the attachment while starting a render pass. This suspends the
+query that Zink just started. Patch `0001` makes `zink_batch_rp` resume any
+queries still suspended after setup when queries are enabled. It keeps
+render-pass tracking and the early query start intact.
+
+Run this in the guest to exercise the first draw without a browser:
+
+```sh
+cc guest/mesa/xfb-query.c -lEGL -lGLESv2 -o xfb-query
+EGL_PLATFORM=surfaceless ./xfb-query
+```
+
+Stock Zink 26.3.1 captures all five values but counts only the two points
+after resume. Expect `Captured five points, query reported 5` with the patch.
+
+Underlay's repository takes priority over Arch's for `mesa`. Keep the guest
+package current with Arch Linux ARM's Mesa and LLVM updates. Arch still
+supplies `vulkan-virtio`. Once stock Mesa passes both checks, remove the
+guest Mesa package and replace the `underlay-zink` dependency with `mesa`.
 
 ## Linux kernel
 
@@ -144,7 +185,7 @@ The guest sets the following environment variables for every login.
 | Variable | Value | Reason |
 |---|---|---|
 | `MESA_LOADER_DRIVER_OVERRIDE` | `zink` | Selects Zink for OpenGL |
-| `MESA_GL_VERSION_OVERRIDE` | `4.6` | Zink reports GL 2.1 without transform feedback, which KosmicKrisp does not yet provide |
+| `MESA_GL_VERSION_OVERRIDE` | `4.6` | Transform feedback alone does not give Zink all the features required for GL 4.6 and GLES 3.2 |
 | `MESA_GLES_VERSION_OVERRIDE` | `3.2` | As above |
 | `MESA_GLSL_VERSION_OVERRIDE` | `460` | As above |
 | `VN_PERF` | `no_async_present` | Venus otherwise presents on a separate thread and drops presents after one failure, which left Qt Quick applications without a window if their first frame coincided with a resize |
