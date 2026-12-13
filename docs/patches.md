@@ -8,7 +8,7 @@ applied to the base listed below.
 |---|---|---|---|
 | [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 18 | `vendor/build.sh`, with `git am` |
 | [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 1 | `vendor/build.sh`, with `git am` |
-| [Mesa](#mesa-kosmickrisp) | `main` at `0fe1e13` | 12 | `vendor/build.sh`, with `git apply` |
+| [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 21 | `vendor/build.sh`, with `git apply` |
 | [Guest Mesa](#guest-mesa-zink) | `26.3.1` | 1 | `guest/mesa/PKGBUILD` |
 | [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 5 | `guest/kernel/PKGBUILD` |
 
@@ -97,8 +97,19 @@ Only KosmicKrisp is built:
 | `0000` Transform feedback | Carries the driver changes from [Mesa !44928](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/44928) at `310d5a2`. KosmicKrisp uses Mesa's Poly geometry shader emulation to capture vertex outputs, track offsets and answer stream queries. |
 | `0001` Linear colour attachments | Allows colour attachments on linear images and rejects input attachments on them instead. |
 
-The Mesa pin is the base of !44928 and includes geometry shader support.
-Drop `0000` when updating to a revision that includes the implementation.
+Mesa 26.3.1 has no geometry shaders in KosmicKrisp, and `0000` is written
+against Mesa's `main`. The nine `0000-backport` patches are the commits of
+`main` it needs, applied in their order there:
+
+| Patches | Commits of `main` | Purpose |
+|---|---|---|
+| `01` to `06` | `9a40f0c`, `5c14578`, `531e208`, `d9d36e7`, `2d817e5`, `14f59d0` | Geometry shaders through Poly, and adjacency topologies without one. |
+| `07` | `a8ea655` | Workaround 19, for compute dispatches on M1 and M2. `0000` passes it to each shader it compiles. |
+| `08`, `09` | `e06eb32`, `2768560` | The barriers `0000` places between its compute passes. |
+
+`07` and `09` differ from their commits where 26.3.1 lacks the code around
+them. Each file's header says how. Drop every `0000` patch when updating to
+a revision that includes transform feedback.
 To check the full path, boot the guest with the rebuilt host. Check that
 `vulkaninfo` reports `VK_EXT_transform_feedback` and `transformFeedback = true`
 on Venus. Run `/usr/bin/chromium` with a fresh profile and no GPU flags.

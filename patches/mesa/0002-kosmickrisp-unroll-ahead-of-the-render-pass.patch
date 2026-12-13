@@ -1,12 +1,11 @@
-Base: Mesa main (0fe1e13) + 0001
+Base: mesa-26.3.1 (fec8830) + 0001
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index ed10963..4e48db7 100644
+index a46f162..75b54eb 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -100,8 +100,26 @@ end_recording(struct kk_cmd_buffer *cmd)
-    cs_end(cmd);
+@@ -95,6 +95,24 @@ end_recording(struct kk_cmd_buffer *cmd)
     mtl_end_command_buffer(cmd->metal.cmd_buf);
     kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd), cmd->metal.allocator);
     cmd->metal.allocator = NULL;
@@ -29,12 +28,10 @@ index ed10963..4e48db7 100644
 +   util_dynarray_clear(&cmd->metal.cmd_bufs);
 +   cmd->metal.pre_gfx_slot = -1;
  }
-
+ 
  static void
- kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
-@@ -114,8 +132,10 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
-       mtl_release(cmd->drawable);
-
+@@ -109,6 +127,8 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+ 
     /* Ensure closed command buffer for safe returns to pool */
     end_recording(cmd);
 +   release_split_cmd_bufs(cmd);
@@ -42,33 +39,27 @@ index ed10963..4e48db7 100644
     if (cmd->metal.cmd_buf)
        kk_cmd_pool_return_cmd_buf(pool, cmd->metal.cmd_buf);
     cmd->metal.cmd_buf = NULL;
-
-@@ -160,8 +180,10 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
-
+@@ -155,6 +175,8 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
     cmd->ts_resolves = UTIL_DYNARRAY_INIT;
     cmd->ts_stage_map = UTIL_DYNARRAY_INIT;
     cmd->post_render_writes = UTIL_DYNARRAY_INIT;
 +   cmd->metal.cmd_bufs = UTIL_DYNARRAY_INIT;
 +   cmd->metal.pre_gfx_slot = -1;
-
+ 
     {
        mtl_argument_table_descriptor *desc = mtl_new_argument_table_descriptor();
-       /* Root at 0, samplers at 1 and per draw data at 2 */
-@@ -194,8 +216,9 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
-    struct kk_device *dev = kk_cmd_buffer_device(cmd);
-
+@@ -189,6 +211,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+ 
     /* Ensure closed command buffer so we can start it again */
     end_recording(cmd);
 +   release_split_cmd_bufs(cmd);
     kk_cmd_release_resources(dev, cmd);
-
+ 
     cmd->uploader.bo = NULL;
-    cmd->uploader.offset = 0;
-@@ -322,8 +345,27 @@ kk_cmd_flush_pending_barriers(struct kk_cmd_buffer *cmd,
-    cmd->barrier.pending.before = 0u;
+@@ -317,6 +340,25 @@ kk_cmd_flush_pending_barriers(struct kk_cmd_buffer *cmd,
     cmd->barrier.pending.after = 0u;
  }
-
+ 
 +static void
 +cs_split_for_pre_gfx(struct kk_cmd_buffer *cmd)
 +{
@@ -91,22 +82,18 @@ index ed10963..4e48db7 100644
  void
  cs_start_render(struct kk_cmd_buffer *cmd)
  {
-    struct kk_graphics_state *state = &cmd->state.gfx;
-@@ -331,8 +373,9 @@ cs_start_render(struct kk_cmd_buffer *cmd)
-    assert(state->render_pass_descriptor);
-
+@@ -326,6 +368,7 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+ 
     /* Ensure no other active encoder, aka compute */
     cs_end(cmd);
 +   cs_split_for_pre_gfx(cmd);
-
+ 
     cmd->metal.render = mtl_new_render_command_encoder_with_descriptor(
        cmd->metal.cmd_buf, state->render_pass_descriptor);
-
-@@ -412,8 +455,43 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
-
+@@ -407,6 +450,41 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
     return cmd->metal.compute;
  }
-
+ 
 +mtl_compute_encoder *
 +cs_get_pre_gfx_compute(struct kk_cmd_buffer *cmd)
 +{
@@ -145,12 +132,10 @@ index ed10963..4e48db7 100644
  static void
  end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
  {
-    struct kk_device *dev = kk_cmd_buffer_device(cmd);
-@@ -563,8 +641,22 @@ flush_post_render_writes(struct kk_cmd_buffer *cmd)
-
+@@ -558,6 +636,20 @@ flush_post_render_writes(struct kk_cmd_buffer *cmd)
     util_dynarray_clear(&cmd->post_render_writes);
  }
-
+ 
 +static void
 +end_pre_gfx(struct kk_cmd_buffer *cmd)
 +{
@@ -168,36 +153,30 @@ index ed10963..4e48db7 100644
  void
  cs_end(struct kk_cmd_buffer *cmd)
  {
-    assert(cmd);
-@@ -572,8 +664,9 @@ cs_end(struct kk_cmd_buffer *cmd)
-    /* Render first as it may open a compute encoder for post render writes. */
+@@ -567,6 +659,7 @@ cs_end(struct kk_cmd_buffer *cmd)
     if (cmd->metal.render) {
        end_encoder(cmd, cmd->metal.render);
        cmd->metal.render = NULL;
 +      end_pre_gfx(cmd);
-
+ 
        /* The stage map is only valid for the current render encoder */
        util_dynarray_clear(&cmd->ts_stage_map);
-       flush_post_render_writes(cmd);
-@@ -1036,9 +1129,11 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
-
+@@ -1031,7 +1124,9 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
     struct kk_device *dev = kk_cmd_buffer_device(cmd);
     struct kk_precompiled_shader *prog = &dev->precompiled_cache.shaders[idx];
-
+ 
 -   mtl_compute_encoder *encoder = cs_get_compute(cmd);
 +   mtl_compute_encoder *encoder = cmd->metal.use_pre_gfx
 +                                     ? cmd->metal.pre_gfx_compute
 +                                     : cs_get_compute(cmd);
-
+ 
     struct kk_ptr data_gpu = kk_pool_upload(cmd, data, data_size, 8u);
     if (unlikely(!data_gpu.gpu))
-       return;
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
 index f1ef53d..df8b1d0 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
-@@ -256,8 +256,14 @@ struct kk_cmd_buffer {
-       mtl_command_allocator *allocator;
+@@ -257,6 +257,12 @@ struct kk_cmd_buffer {
        mtl_command_buffer *cmd_buf;
        mtl_render_encoder *render;
        mtl_compute_encoder *compute;
@@ -210,9 +189,7 @@ index f1ef53d..df8b1d0 100644
     } metal;
     /* Pending timestamp resolves (struct kk_ts_resolve), flushed at cs_end. */
     struct util_dynarray ts_resolves;
-    /* Timestamps already sampled by the current render encoder. (struct
-@@ -338,8 +344,9 @@ kk_get_descriptors_state(struct kk_cmd_buffer *cmd,
-
+@@ -339,6 +345,7 @@ kk_get_descriptors_state(struct kk_cmd_buffer *cmd,
  void cs_start_render(struct kk_cmd_buffer *cmd);
  mtl_render_encoder *cs_get_render(struct kk_cmd_buffer *cmd);
  mtl_compute_encoder *cs_get_compute(struct kk_cmd_buffer *cmd);
@@ -220,13 +197,11 @@ index f1ef53d..df8b1d0 100644
  void cs_end(struct kk_cmd_buffer *cmd);
  void kk_cmd_bind_root_to_argument_table(struct kk_cmd_buffer *cmd,
                                          uint64_t addr);
-
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 30e8596..3aeada4 100644
+index 22045f0..d1538bb 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1129,14 +1129,16 @@ kk_heap(struct kk_cmd_buffer *cmd)
-
+@@ -1120,12 +1120,14 @@ kk_heap(struct kk_cmd_buffer *cmd)
     /* We need to free all allocations after each command buffer execution */
     if (!cmd->uses_heap) {
        /* Wait for the stages that use the heap in other command buffers. */
@@ -237,16 +212,14 @@ index 30e8596..3aeada4 100644
        mtl_barrier_after_queue_stages(enc, MTL_STAGE_DISPATCH | MTL_STAGE_VERTEX,
                                       MTL_STAGE_DISPATCH,
                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
-
+ 
 -      enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
 +      enum mtl_stages used_stages = mtl_compute_used_stages(enc);
        if (used_stages & MTL_STAGE_DISPATCH)
           mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
                                            MTL_STAGE_DISPATCH,
-                                           MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
-@@ -1825,9 +1827,11 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-                         out_draws.gpu);
-
+@@ -1816,7 +1818,9 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
     /* Intra-encoder barrier in case there's more pre-draw compute work after
      * this. */
 -   mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
@@ -255,12 +228,10 @@ index 30e8596..3aeada4 100644
 +                                       : cmd->metal.compute, MTL_STAGE_DISPATCH,
                                      MTL_STAGE_DISPATCH,
                                      MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
-
-    return true;
-@@ -2570,8 +2574,12 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-    bool geom = kk_gs_info(cmd);
+ 
+@@ -2551,6 +2555,10 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
     bool fs = cmd->state.shaders[MESA_SHADER_FRAGMENT];
-
+ 
     bool draw_requires_unroll = requires_unroll(cmd, data);
 +   /* Indirect commands and emulated stages (including XFB) may depend on
 +    * earlier dispatches in this pass. Only lift independent direct draws. */
@@ -269,34 +240,30 @@ index 30e8596..3aeada4 100644
     if (draw_requires_unroll || mesa_prim_has_adjacency(data->prim) || tess ||
         geom) {
        /* Do a barrier here because the vertex shader is now executed as a
-        * compute shader or relies on work that comes from a compute shader.
-@@ -2580,18 +2588,19 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-        * VK_PIPELINE_STAGE_VERTEX_ATTRIBUTE_BIT barriers. Make sure any changes
+@@ -2561,8 +2569,9 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
         * to the vertex/index buffers are visible to compute shaders. We can use
         * the emulated dependency chains here. */
-
+ 
 -      /* Make sure we have interrupted the render pass. */
 -      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
 +      struct mtl_compute_encoder *enc = pre_gfx ? cs_get_pre_gfx_compute(cmd)
 +                                               : cs_get_compute(cmd);
 +      pre_gfx = enc == cmd->metal.pre_gfx_compute;
-
+ 
        enum mtl_stages stages =
           MTL_STAGE_VERTEX |
-          cmd->barrier.chained_stages[mtl_stage_to_index(MTL_STAGE_VERTEX)];
+@@ -2570,7 +2579,7 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
        mtl_barrier_after_queue_stages(enc, stages, MTL_STAGE_DISPATCH,
                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
-
+ 
 -      enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
 +      enum mtl_stages used_stages = mtl_compute_used_stages(enc);
        if (stages & used_stages) {
           /* Compute or copy was in the chained stages, and we had compute/copy
            * work in the encoder. */
-          mtl_barrier_after_encoder_stages(enc, stages & used_stages,
-@@ -2600,10 +2609,15 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-       }
+@@ -2581,8 +2590,13 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
     }
-
+ 
     /* Unroll geometry. Skip draw if we fail. */
 -   if (draw_requires_unroll && !kk_unroll_geometry(cmd, data))
 -      return;
@@ -307,12 +274,10 @@ index 30e8596..3aeada4 100644
 +      if (!ok)
 +         return;
 +   }
-
+ 
     if (!geom && mesa_prim_has_adjacency(data->prim) &&
         !kk_unroll_adjacency(cmd, data))
-       return;
-@@ -2612,9 +2626,10 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-        draw_was_predicated) {
+@@ -2593,7 +2607,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
        /* Make the unrolled geometry or the indirect command visible to the
         * vertex stage. Do this even when TESS/GS is active because that might
         * execute as a Metal VS. */
@@ -322,26 +287,22 @@ index 30e8596..3aeada4 100644
        mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
                                 MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
                                 MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
-       /* There might be more compute work because of tess or geometry shaders. */
 diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
 index 5509318..0b03974 100644
 --- a/src/kosmickrisp/vulkan/kk_queue.c
 +++ b/src/kosmickrisp/vulkan/kk_queue.c
-@@ -15,8 +15,9 @@
-
+@@ -16,6 +16,7 @@
  #include "kosmickrisp/bridge/mtl_bridge.h"
  #include "kosmickrisp/bridge/vk_to_mtl_map.h"
-
+ 
 +#include "util/stack_array.h"
  #include "vk_cmd_queue.h"
-
+ 
  struct kk_commit_data {
-    struct kk_queue *queue;
-@@ -97,10 +98,20 @@ kk_queue_commit(struct kk_queue *queue, struct kk_cmd_buffer *cmd,
-
+@@ -98,8 +99,18 @@ kk_queue_commit(struct kk_queue *queue, struct kk_cmd_buffer *cmd,
     mtl_commit_options *options = mtl_new_commit_options();
     mtl_commit_options_add_feedback_handler(options, callback, user_data);
-
+ 
 -   mtl_command_queue_commit(queue->mtl_handle, &cmd->metal.cmd_buf, 1u,
 -                            options);
 +   uint32_t split =
@@ -358,5 +319,4 @@ index 5509318..0b03974 100644
 +   STACK_ARRAY_FINISH(bufs);
     mtl_release(options);
  }
-
- static VkResult
+ 

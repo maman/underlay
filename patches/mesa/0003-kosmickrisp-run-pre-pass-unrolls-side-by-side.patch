@@ -1,12 +1,11 @@
-Base: Mesa main (0fe1e13) + 0002
+Base: mesa-26.3.1 (fec8830) + 0002
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 4e48db7..97e659c 100644
+index 75b54eb..deaf5fd 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -645,8 +645,12 @@ flush_post_render_writes(struct kk_cmd_buffer *cmd)
- static void
+@@ -640,6 +640,10 @@ static void
  end_pre_gfx(struct kk_cmd_buffer *cmd)
  {
     if (cmd->metal.pre_gfx_compute) {
@@ -17,14 +16,12 @@ index 4e48db7..97e659c 100644
        end_encoder(cmd, cmd->metal.pre_gfx_compute);
        cmd->metal.pre_gfx_compute = NULL;
     }
-    if (cmd->metal.pre_gfx) {
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 3aeada4..057876b 100644
+index d1538bb..f85b216 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1827,13 +1827,12 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-                         out_draws.gpu);
-
+@@ -1818,11 +1818,10 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
     /* Intra-encoder barrier in case there's more pre-draw compute work after
      * this. */
 -   mtl_barrier_after_encoder_stages(cmd->metal.use_pre_gfx
@@ -36,15 +33,13 @@ index 3aeada4..057876b 100644
 +      mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
 +                                       MTL_STAGE_DISPATCH,
 +                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
-
+ 
     return true;
  }
-
-@@ -2621,15 +2620,14 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-    if (!geom && mesa_prim_has_adjacency(data->prim) &&
+@@ -2602,13 +2601,12 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
         !kk_unroll_adjacency(cmd, data))
        return;
-
+ 
 -   if (draw_requires_unroll || mesa_prim_has_adjacency(data->prim) ||
 +   if ((draw_requires_unroll && !pre_gfx) || mesa_prim_has_adjacency(data->prim) ||
         draw_was_predicated) {
@@ -57,4 +52,3 @@ index 3aeada4..057876b 100644
        mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
                                 MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
                                 MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
-       /* There might be more compute work because of tess or geometry shaders. */

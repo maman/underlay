@@ -1,11 +1,11 @@
-Base: Mesa main (0fe1e13) + 0009
+Base: mesa-26.3.1 (fec8830) + 0009
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 97e659c..3afc13c 100644
+index deaf5fd..4c4d25e 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -1110,13 +1110,21 @@ kk_cmd_buffer_flush_push_descriptors(struct kk_cmd_buffer *cmd,
+@@ -1104,13 +1104,21 @@ kk_cmd_buffer_flush_push_descriptors(struct kk_cmd_buffer *cmd,
  {
     u_foreach_bit(set_idx, desc->push_dirty) {
        struct kk_push_descriptor_set *push_set = desc->push[set_idx];

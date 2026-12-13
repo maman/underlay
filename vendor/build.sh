@@ -33,7 +33,7 @@ LIBKRUN_REV=9624b4126b6280cb95b883eed0a621f428281989 # stable-1.19.x, v1.19.8
 VIRGL_URL=https://gitlab.freedesktop.org/virgl/virglrenderer.git
 VIRGL_REV=b3a13ac753747f7d9d36190ca7ada3c1d44fb28b # main
 MESA_URL=https://gitlab.freedesktop.org/mesa/mesa.git
-MESA_REV=0fe1e132c0e1b005bb2b0dfa7062f6b946341c68 # base of Mesa !44928
+MESA_REV=fec8830e9c94b1d67f3d8469467d5529fb2978cd # mesa-26.3.1
 GVPROXY_URL=https://github.com/containers/gvisor-tap-vsock.git
 GVPROXY_REV=e161590892af8049457a588201bead5788f604fc # v0.9.1
 

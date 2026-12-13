@@ -1,12 +1,11 @@
-Base: Mesa main (0fe1e13) + 0005
+Base: mesa-26.3.1 (fec8830) + 0005
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 057876b..cea5da3 100644
+index f85b216..d02c887 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1072,11 +1072,13 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
-    /* A passthrough GS has a render pipeline per topology class variant */
+@@ -1063,9 +1063,11 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
     struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
     if (IS_SHADER_DIRTY(VERTEX) || (IS_DIRTY(IA_PRIMITIVE_TOPOLOGY) &&
                                     vs->pipeline.gfx.render_adjacency)) {
@@ -21,13 +20,11 @@ index 057876b..cea5da3 100644
        if (gfx->depth_stencil_state)
           mtl_set_depth_stencil_state(enc, gfx->depth_stencil_state);
     }
-
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
-index f2c65fa..32ed8c6 100644
+index f221570..afcf9f2 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
-@@ -31,8 +31,13 @@
- #include "vk_format.h"
+@@ -31,6 +31,11 @@
  #include "vk_graphics_state.h"
  #include "vk_nir_convert_ycbcr.h"
  #include "vk_pipeline.h"
@@ -36,25 +33,21 @@ index f2c65fa..32ed8c6 100644
 +#ifdef __APPLE__
 +#include <pthread/qos.h>
 +#endif
-
+ 
  static const nir_shader_compiler_options *
  kk_get_nir_options(struct vk_physical_device *vk_pdev, mesa_shader_stage stage,
-                    UNUSED const struct vk_pipeline_robustness_state *rs)
-@@ -842,8 +847,10 @@ kk_lower_nir(struct kk_device *dev, nir_shader *nir, bool emulated_stage,
- }
-
+@@ -829,6 +834,8 @@ kk_lower_nir(struct kk_device *dev, nir_shader *nir, bool emulated_stage,
+ 
  static const struct vk_shader_ops kk_shader_ops;
-
+ 
 +static void kk_compile_pool_drop(struct util_queue_fence *fence);
 +
  static void
  kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
                    const VkAllocationCallbacks *pAllocator)
- {
-@@ -869,9 +876,14 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
-       if (pipe->gfx.render_adjacency)
+@@ -856,7 +863,12 @@ kk_shader_destroy(struct vk_device *vk_dev, struct kk_shader *shader,
           mtl_release(pipe->gfx.render_adjacency);
-
+ 
        /* Graphics pipeline. */
 -      mtl_release(pipe->gfx.render);
 +      if (shader->render_queued) {
@@ -66,12 +59,10 @@ index f2c65fa..32ed8c6 100644
        if (pipe->gfx.ds_handle)
           mtl_release(pipe->gfx.ds_handle);
        pipe->gfx.render = NULL;
-       pipe->gfx.ds_handle = NULL;
-@@ -1559,12 +1571,121 @@ gather_graphics_pipeline_create_info(
-    info->vs.topology =
+@@ -1546,10 +1558,119 @@ gather_graphics_pipeline_create_info(
        vk_primitive_topology_to_mtl_primitive_topology_class(topology);
  }
-
+ 
 -static VkResult kk_compile_render_pipeline(struct kk_device *device,
 -                                           struct kk_shader *vs,
 -                                           const struct msl_compile_data *vs_data,
@@ -189,15 +180,13 @@ index f2c65fa..32ed8c6 100644
 +   }
 +   return vs->pipeline.gfx.render;
 +}
-
+ 
  static VkResult
  kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
- {
-@@ -1615,50 +1736,58 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
-             return VK_ERROR_INVALID_SHADER_NV;
+@@ -1602,35 +1723,45 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
        }
     }
-
+ 
 -   result = kk_compile_render_pipeline(device, vs, &vs->msl_data[vs_stage],
 -                                       &pipe->gfx.render);
 -   if (result != VK_SUCCESS)
@@ -213,7 +202,7 @@ index f2c65fa..32ed8c6 100644
 +      if (!pipe->gfx.render_adjacency)
 +         return VK_ERROR_INVALID_SHADER_NV;
     }
-
+ 
 -   return result;
 +   if (vs->info.vs.has_ds)
 +      pipe->gfx.ds_handle = kk_compile_ds_state(device, &vs->info);
@@ -231,7 +220,7 @@ index f2c65fa..32ed8c6 100644
 +                                                 pdev, vs);
 +   return pipe->gfx.render ? VK_SUCCESS : VK_ERROR_INVALID_SHADER_NV;
  }
-
+ 
  /* The Metal render pipeline of vs_data, a rasterization VS of the pipeline
   * vs describes, with its fragment shader */
 -static VkResult
@@ -246,7 +235,7 @@ index f2c65fa..32ed8c6 100644
 -   struct kk_pipeline_handles *pipe = &vs->pipeline;
 -   VkResult result = VK_SUCCESS;
 +   mtl_render_pipeline_state *render = NULL;
-
+ 
     mtl_library *vertex_library = mtl_new_library(
 -      device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
 +      compiler, vs_data->code, pdev->info.msl_version,
@@ -254,11 +243,11 @@ index f2c65fa..32ed8c6 100644
     if (vertex_library == NULL)
 -      return VK_ERROR_INVALID_SHADER_NV;
 +      return NULL;
-
+ 
     mtl_function_descriptor *vertex_function =
        mtl_new_library_function_descriptor(vertex_library,
-                                           vs_data->entrypoint_name);
-
+@@ -1638,12 +1769,10 @@ kk_compile_render_pipeline(struct kk_device *device, struct kk_shader *vs,
+ 
     const struct msl_compile_data *fs_data = &vs->msl_data[MESA_SHADER_FRAGMENT];
     mtl_library *fragment_library = mtl_new_library(
 -      device->mtl_compiler_handle, fs_data->code, pdev->info.msl_version,
@@ -272,12 +261,10 @@ index f2c65fa..32ed8c6 100644
     mtl_function_descriptor *fragment_function =
        mtl_new_library_function_descriptor(fragment_library,
                                            fs_data->entrypoint_name);
-
-@@ -1682,12 +1811,8 @@ kk_compile_render_pipeline(struct kk_device *device, struct kk_shader *vs,
-          mtl_render_pipeline_descriptor_set_color_attachment_format(
+@@ -1669,10 +1798,6 @@ kk_compile_render_pipeline(struct kk_device *device, struct kk_shader *vs,
              pipeline_descriptor, i, vs->info.vs.rt_formats[i]);
     }
-
+ 
 -   if (vs->info.vs.has_ds && !pipe->gfx.ds_handle) {
 -      pipe->gfx.ds_handle = kk_compile_ds_state(device, &vs->info);
 -   }
@@ -285,47 +272,40 @@ index f2c65fa..32ed8c6 100644
     if (vs->info.vs.view_mask) {
        uint32_t max_amplification = util_bitcount(vs->info.vs.view_mask);
        mtl_render_pipeline_descriptor_set_max_vertex_amplification_count(
-          pipeline_descriptor, max_amplification);
-@@ -1697,21 +1822,18 @@ kk_compile_render_pipeline(struct kk_device *device, struct kk_shader *vs,
-       mtl_render_pipeline_descriptor_set_raster_sample_count(
+@@ -1684,10 +1809,7 @@ kk_compile_render_pipeline(struct kk_device *device, struct kk_shader *vs,
           pipeline_descriptor, vs->info.vs.sample_count);
     }
-
+ 
 -   *out =
 -      mtl_new_render_pipeline(device->mtl_compiler_handle, pipeline_descriptor);
 -   if (*out == NULL)
 -      result = VK_ERROR_INVALID_SHADER_NV;
 +   render = mtl_new_render_pipeline(compiler, pipeline_descriptor);
-
+ 
     mtl_release(pipeline_descriptor);
     mtl_release(fragment_function);
-    mtl_release(fragment_library);
- destroy_vertex:
+@@ -1696,7 +1818,7 @@ destroy_vertex:
     mtl_release(vertex_function);
     mtl_release(vertex_library);
-
+ 
 -   return result;
 +   return render;
  }
-
+ 
  static bool
- move_primitive_id(nir_builder *b, nir_intrinsic_instr *intr, void *data)
 diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
 index 7a26615..69ca479 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.h
 +++ b/src/kosmickrisp/vulkan/kk_shader.h
-@@ -7,8 +7,9 @@
-
+@@ -8,6 +8,7 @@
  #ifndef KK_SHADER_H
  #define KK_SHADER_H 1
-
+ 
 +#include "util/u_queue.h"
  #include "kk_device_memory.h"
  #include "kk_private.h"
-
- #include "kosmickrisp/bridge/mtl_format.h"
-@@ -165,10 +166,17 @@ struct kk_shader {
-    /* Rasterization VS of the passthrough GS variant taking adjacency input,
+ 
+@@ -166,8 +167,15 @@ struct kk_shader {
      * so draws with adjacency topologies need no unroll. NULL for an
      * application GS, a point passthrough or one fed by tessellation. */
     struct msl_compile_data gs_rast_adjacency;
@@ -335,10 +315,9 @@ index 7a26615..69ca479 100644
 +   bool render_done;
 +   mesa_shader_stage render_vs_stage;
  };
-
+ 
 +mtl_render_pipeline_state *kk_shader_render_pipeline(struct kk_shader *vs);
 +
  VK_DEFINE_NONDISP_HANDLE_CASTS(kk_shader, vk.base, VkShaderEXT,
                                 VK_OBJECT_TYPE_SHADER_EXT);
-
- extern const struct vk_device_shader_ops kk_device_shader_ops;
+ 

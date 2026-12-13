@@ -1,4 +1,4 @@
-Base: Mesa main (0fe1e13) + 0010
+Base: mesa-26.3.1 (fec8830) + 0010
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_pool.h b/src/kosmickrisp/vulkan/kk_cmd_pool.h
