@@ -17,6 +17,7 @@
 //! described in [`agent`].
 
 pub mod agent;
+pub mod camera;
 pub mod clip;
 pub mod display;
 pub mod exec;
