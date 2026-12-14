@@ -370,6 +370,7 @@ final class App: NSObject, NSApplicationDelegate {
         p.terminationHandler = { [weak self] proc in
             NSLog("Underlay: underlayd exited with %d", proc.terminationStatus)
             DispatchQueue.main.async {
+                Camera.shared.machineExited()
                 guard let self else { return }
                 if self.restarting, !self.stopping {
                     self.restarting = false
@@ -394,7 +395,13 @@ final class App: NSObject, NSApplicationDelegate {
             FileManager.default.createFile(atPath: log.path, contents: nil)
             p.standardError = try? FileHandle(forWritingTo: log)
         }
-        do { try p.run() } catch { fail("starting \(options.underlayd): \(error.localizedDescription)") }
+        do {
+            try p.run()
+            if options.bundled, arguments.contains("--camera") {
+                Camera.shared.setSharing(Machines.current.camera ?? false)
+                Camera.shared.machineStarted(underlayd: p.processIdentifier)
+            }
+        } catch { fail("starting \(options.underlayd): \(error.localizedDescription)") }
         vm = p
     }
 
@@ -718,6 +725,8 @@ final class App: NSObject, NSApplicationDelegate {
         FileHandle.standardError.write("Underlay: \(msg)\n".data(using: .utf8)!)
         NSLog("Underlay: %@", msg)
         network?.terminate()
+        // exit skips applicationWillTerminate, so the camera's frame file is removed here.
+        Camera.shared.shutdown()
         exit(1)
     }
 
@@ -890,6 +899,7 @@ final class App: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ note: Notification) {
         ImageBuild.cancel()
+        Camera.shared.shutdown()
         openAgainAfterExit()
     }
 

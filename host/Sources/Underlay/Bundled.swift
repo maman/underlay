@@ -211,6 +211,7 @@ enum Bundled {
         // `underlay` command finds the machine, and gvproxy's API.
         let dir = net.deletingLastPathComponent()
         args += ["--exec", dir.appendingPathComponent("exec.sock").path]
+        args += Camera.shared.arguments(in: dir)
         if Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
         if Config.openOnMac {
             args += ["--host-open"]

@@ -25,6 +25,9 @@ struct Machine: Codable, Equatable, Identifiable {
     var memoryMiB = 0
     var diskGiB = 0
     var shares: [SharedFolder] = []
+    /// Whether Linux may use the Mac's camera. Optional so a machine.json
+    /// written before the switch existed still decodes: nil is off.
+    var camera: Bool?
     var created = Date()
 
     var folder: URL { Machines.root.appendingPathComponent(id) }
