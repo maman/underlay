@@ -139,6 +139,12 @@ Hypervisor.framework maps. Without it, `hv_vm_map` fails.
 Patches `0001` to `0005` in the same directory come from Arch Linux ARM's
 recipe and are not part of Underlay.
 
+Two things in the package serve the camera. The recipe builds the
+`v4l2loopback` module from its own source against the same kernel, so
+the module always matches it. `underlay.config` switches on memory
+hotplug and DAX for FUSE, without which the guest cannot mount the
+camera's share with `dax`.
+
 ## Guest environment
 
 The guest sets the following environment variables for every login.

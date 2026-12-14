@@ -42,6 +42,8 @@ instead.
 | Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, off by default |
 | Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, off by default |
 | Request the disk key | Any process | See [Disk encryption](#disk-encryption) | None |
+| A camera frame | The agent, which asks while a process in the guest streams from the camera's device | Answered only while camera sharing is on for the running machine and macOS has granted Underlay the camera, and only on a connection the app opened to its own `underlayd`. The picture goes into the frame file and nowhere else. The camera stops two seconds after the last request. | The machine's `camera`, off by default |
+| The camera's state | The agent | `listening` only makes the app connect to the agent's camera port. `unavailable` carries a reason, which the app cuts to its first 120 Unicode scalars. The settings window shows it as text while camera sharing is on. | The machine's `camera`, off by default |
 
 ### Notes
 
@@ -61,6 +63,14 @@ guest only when the user switches to it.
 
 **Media metadata.** The title, artist and album of what is playing on the
 Mac are sent to the guest only when `mediaInLinux` is enabled.
+
+**Camera.** While camera sharing is on for its machine, a compromised
+guest can ask for frames at any time, which turns the camera and its
+light on. With sharing off, or without the camera permission from macOS,
+no request starts the camera. The app answers requests only on a
+connection it made itself, to a socket whose peer it has checked to be
+its own `underlayd`, so no other process on the Mac can start the camera
+by taking that socket's place.
 
 ## Requests the guest accepts from the host
 
@@ -95,6 +105,21 @@ crosses to the guest once. It is held in memory by the app and by
 writes it to a root-only file on a tmpfs for the first-boot service,
 which reads it, deletes it and passes it to `chpasswd`. Only the hash
 reaches the disk. The guest creates the account only if it has none.
+
+**The camera.** Camera sharing is off by default and is switched on for
+each machine. While it is on, the guest receives the camera's picture
+only while a program in the guest streams from the camera's device, and
+any program there that may open the device can read it, as with a camera
+on any Linux system. The picture travels in one file in the app's
+directory, which the guest maps through a read-only share. `underlayd`
+enforces that the guest cannot write to it. The file holds zeros except
+during a stream.
+
+A program of the Mac's user can read that file, and so sees the picture
+during a stream without holding the camera permission itself. This gives
+it nothing it lacks: through the `underlay` command's socket in the same
+directory it can already run a program in the guest that reads the
+shared camera.
 
 ## Touch ID
 

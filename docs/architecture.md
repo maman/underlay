@@ -12,6 +12,7 @@ reasons behind the larger choices are in [design.md](design.md).
 - [Display](#display)
 - [Input](#input)
 - [Sound](#sound)
+- [Camera](#camera)
 - [Power, sleep and the clock](#power-sleep-and-the-clock)
 - [Shared folders](#shared-folders)
 - [Host and guest integration](#host-and-guest-integration)
@@ -87,7 +88,7 @@ packages are added to it:
 
 | Package | Contents |
 |---|---|
-| `linux-underlay` | The kernel, replacing the stock one |
+| `linux-underlay` | The kernel, replacing the stock one, and the `v4l2loopback` module for the camera |
 | `underlay-agent` | The agent, its service and the initcpio hook that unlocks an encrypted disk |
 | `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service and boot-time tuning |
 
@@ -239,6 +240,73 @@ and holds the microphone only while something in the guest is recording.
 
 The base image has no sound server. PipeWire with WirePlumber, installed
 by the desktop setup, detects the card as a stereo sink and source.
+
+## Camera
+
+A Mac camera appears in Linux as a V4L2 capture device, `/dev/video63`,
+under the name it has on the Mac. Sharing is off by default and is
+switched on for each machine in the Sharing tab of the settings window.
+The camera is the one macOS prefers, unless one is picked there. It runs
+only while a Linux application streams from the device.
+
+In the guest the device belongs to `v4l2loopback`, which is built with
+`linux-underlay` so that the module matches the kernel. `underlay-agent`
+loads the module, creates the device and listens for the app only while
+sharing is on. With sharing off the guest holds no module, no device and
+no listener. Loopback node 63 is reserved for Underlay: the agent
+creates its device there, adopts or removes a loopback device with its
+own configuration that it finds there, and leaves any other device at
+that number alone. A udev rule keeps users away from the node until the
+agent has attached to it, because PipeWire keeps what it sees at its
+first probe.
+
+The app and the agent use three channels.
+
+| Channel | Carries |
+|---|---|
+| The `camera` bridge topic | The app's configuration, which is `off` or `on` with the camera's name, and the agent's answer, which is `listening` or `unavailable` with a reason |
+| A connection from the app to the agent's vsock port 1005 | A greeting from the app and the agent's `accepted`, then a one-byte request from the agent for each frame and a nine-byte answer from the app |
+| The frame file | The pixels: one 1280×720 I420 frame, followed by the frame's sequence number |
+
+The frame file is 2 MiB and is the only file in a directory inside the
+app's runtime directory. `underlayd` shares that directory read-only as
+the virtio-fs device `underlay-camera` and gives it an 8 MiB mapping
+window, which it takes out of the GPU's window. The agent mounts the
+share with `dax=always` below a directory that only root can enter and
+maps the file. The guest then reads the Mac's pages as its own memory,
+and no frame crosses a socket.
+
+Frames are pulled. The agent asks for one only while a Linux application
+holds the device's capture stream. The app captures with AVFoundation
+and keeps at most 30 pictures per second. For each request it converts
+the newest picture to 1280×720 with letterboxing, packs it into the
+file, writes the sequence number and answers. The agent copies the frame
+out of its mapping, checks the sequence number before and after the
+copy, and writes the copy into the device.
+
+When the Linux application stops, the guest suspends or the connection
+is lost, the agent closes the connection and overwrites the device's two
+buffers with black. Closing the connection ends capture on the Mac, and
+the app fills the frame file with zeros. Capture also ends when the
+agent has asked for nothing for two seconds, so a guest that hangs does
+not keep the camera on. The app holds no connection while the Mac sleeps
+or while its login session is not the active one.
+
+Two states outlast their cause, because the driver refuses to remove a
+device that a program has open:
+
+- After sharing is switched off, the device and the module stay until
+  the last Linux program closes the device. Capture and the connection
+  stop at once.
+- After the camera changes, frames come from the new camera at once and
+  the device keeps its old name until no program has it open. The agent
+  then creates it again under the new name, which Linux sees as one
+  camera unplugged and another plugged in.
+
+The settings window shows the camera's state: what Linux has, whether an
+application is using it, and why sharing stopped or is unavailable. On a
+kernel older than 7.3.8-12 the share cannot be mapped and the module is
+missing, so the agent answers `unavailable`.
 
 ## Power, sleep and the clock
 

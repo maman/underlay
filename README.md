@@ -26,7 +26,7 @@ mirrors, builds the disk and boots it.
 | Graphics | Vulkan 1.4 on the Mac's GPU through Venus and KosmicKrisp, and OpenGL 4.6 through Zink. |
 | Input | Every key reaches Linux, including system shortcuts and media keys. The trackpad is passed through as a multitouch touchpad, so scrolling, tapping and gestures are handled by libinput. |
 | Boot | A login prompt in under a second. The guest boots by EFI and systemd-boot from its own disk. |
-| Hardware | Sound, the microphone, networking, the battery, the lid, sleep, the clock and the time zone. |
+| Hardware | Sound, the microphone, the camera, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk image that grows on demand, with optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
 | Shared folders | Selected Mac folders appear in Linux under `/mnt/mac`. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
@@ -37,7 +37,7 @@ mirrors, builds the disk and boots it.
 
 ### Known limitations
 
-- The camera is not available in Linux.
+- The camera reaches Linux at 1280×720 and at most 30 frames per second.
 - Video decoding is not hardware accelerated.
 - Touch ID does not unlock Linux screen lockers.
 

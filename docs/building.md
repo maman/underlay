@@ -219,6 +219,7 @@ cargo fmt --all --check
 | `UNDERLAY_UI=FIFO` | Reads interface actions from a FIFO, one per line, for scripted testing (`Remote.swift`) |
 | `UNDERLAY_SYNTH=FIFO` | Reads synthetic two-finger scroll strokes from a FIFO, as `scroll SECONDS RATE_HZ SPEED_MM_S [JITTER_MS]`. Real touches suspend it for three seconds. |
 | `UNDERLAY_INPUT_LOG=1` | Logs where pointer events are delivered and the trackpad's report rate |
+| `UNDERLAY_CAMERA_LOG=1` | Logs one line of counts, gaps and per-frame CPU time when a camera capture session ends, as [benchmarking.md](benchmarking.md) describes |
 | `UNDERLAY_TRACE_BRIDGE=1` | Logs every bridge message between the app and the guest's sessions |
 | `UNDERLAY_SLEEP_DRYRUN=1` | Logs what would put the Mac to sleep and wakes the guest two seconds later |
 | `UNDERLAY_PACE_EARLY_US`, `UNDERLAY_PACE_LEAD_US` | Tune when the guest is released relative to the display's vsync |

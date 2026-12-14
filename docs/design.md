@@ -36,11 +36,12 @@ the harness described in [benchmarking.md](benchmarking.md).
 13. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
 14. [Suspend goes through logind](#suspend-goes-through-logind)
 15. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
+16. [The camera is a V4L2 device fed through a mapped file](#the-camera-is-a-v4l2-device-fed-through-a-mapped-file)
 
 **Project**
 
-16. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
-17. [The harness uses public tools only](#the-harness-uses-public-tools-only)
+17. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
+18. [The harness uses public tools only](#the-harness-uses-public-tools-only)
 
 ---
 
@@ -463,6 +464,50 @@ desktop's settings. The first rule prevents them from affecting a Mac
 that is in use.
 
 ---
+
+## The camera is a V4L2 device fed through a mapped file
+
+**Context.** Linux applications read a camera through V4L2, and
+Chromium and Electron do so without flags. A 1280×720 stream at 30
+frames per second is 41 MB of pixels per second, and the path from the
+Mac to a Linux application has no codec to shrink it.
+
+**Decision.** The guest gets a `v4l2loopback` device, which the agent
+creates only while camera sharing is on. The agent asks the app for one
+frame at a time, and only while a Linux application streams. The pixels
+do not travel on a connection: the app packs each frame into one 2 MiB
+file, which the guest maps through a read-only virtio-fs share with a
+DAX window, and the vsock connection carries ten bytes per frame.
+
+**Alternatives.**
+
+- *Sending the frames as bytes over vsock.* The connection alone cost
+  21.6% to 42.5% of one core at this byte rate, in the three
+  configurations that were measured. Through the mapped file, a test
+  with stand-ins for the app and the agent cost about 3%.
+- *Compressing on the Mac* would use its hardware encoder and add a
+  decoder in the guest, where video decoding is not hardware
+  accelerated.
+- *A separate daemon in the guest* would be a second root service beside
+  the agent, which is where host and guest integration lives.
+
+**Consequences.**
+
+- Linux sees 1280×720 at no more than 30 frames per second, whatever the
+  camera offers.
+- A camera frame is in a file on the Mac's disk during a call. The app
+  fills the file with zeros when capture ends. A two-minute stream wrote
+  about 7 MB to the disk.
+- The guest kernel has memory hotplug switched on for every machine,
+  because a DAX mount depends on it, and a machine started with the
+  camera's share has a GPU window 8 MiB smaller.
+- After sharing is switched off, the device and the module stay in the
+  guest until the last Linux program closes the device.
+
+**Reconsider if** a measurement with a real camera misses the frame rate
+or the CPU budget described in [benchmarking.md](benchmarking.md), or if
+the guest gains hardware video decoding, which would make a compressed
+stream worth measuring.
 
 ## One Cargo workspace for host and guest
 
