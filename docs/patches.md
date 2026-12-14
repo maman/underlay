@@ -60,6 +60,7 @@ described below.
 | `0017` Cacheable shares | Adds `krun_set_virtiofs_simplified_owner`. A simplified share's files have one fixed owner, which allows the guest to cache attributes for a second and to keep cached pages of unchanged files. |
 | `0019` Read-only DAX windows | Upstream's `6c7b5d4`, which is newer than `stable-1.19.x`. The hypervisor maps no shared mapping of a file opened read-only into a guest, so a guest that mapped a file of a share without write access faulted on its first read. Such a file is opened for writing on the Mac and mapped into the guest without write access. |
 | `0020` No spin after a guest's close | Upstream's `801d948`, also newer than `stable-1.19.x`. When the guest closed a connection to a socket on the Mac, the socket stayed polled and reported end-of-file on every poll, so the vsock thread ran in a loop for the five seconds until the connection was dropped. The socket is no longer polled once the guest has closed both directions. |
+| `0021` An answer to the last request of an unmount | libkrun answered `FUSE_DESTROY`, the last request of an unmount, with no bytes, and the guest's kernel, which needs a reply header on every answer, logged `virtio-fs: response too short (0)` at every unmount of a share. It is now answered with a header and no error, as libfuse answers it. |
 
 ### Renderer flags
 
