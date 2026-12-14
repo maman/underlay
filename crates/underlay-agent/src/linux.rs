@@ -26,6 +26,7 @@ pub fn main() {
     let desks = crate::desk::Desks::default();
     desks.start();
     crate::touch::start(desks.clone());
+    crate::camera::start(desks.clone());
     let mut wait = Duration::from_secs(1);
     loop {
         match connect() {
@@ -150,7 +151,7 @@ fn serve_messages(
             Msg::Prefs(p) => follow.update(p),
             Msg::Account(a) => crate::account::received(&a),
             Msg::Bridge(b) => {
-                if !crate::touch::from_mac(&b) && !crate::unlock::from_mac(&b, desks) {
+                if !crate::touch::from_mac(&b) && !crate::camera::from_mac(&b) && !crate::unlock::from_mac(&b, desks) {
                     desks.mac_said(b);
                 }
             }

@@ -5,9 +5,9 @@
 //! of every Wayland session with the Mac's (see `sessions`), and follow the
 //! Mac's time zone and scrolling direction (see `prefs`), and tell the host
 //! which ports are listened on (see `ports`), and run the commands the
-//! Mac's `underlay` asks for (see `exec`). What a desktop
-//! may want from the host (the notch) it publishes on the system bus as
-//! `org.underlay.Host`.
+//! Mac's `underlay` asks for (see `exec`), and share the Mac's camera with
+//! Linux (see `camera`). What a desktop may want from the host (the notch)
+//! it publishes on the system bus as `org.underlay.Host`.
 //!
 //! It connects to the host over vsock, and connects again whenever the
 //! connection ends or cannot be made.
@@ -16,6 +16,8 @@
 mod account;
 #[cfg(target_os = "linux")]
 mod bus;
+#[cfg(target_os = "linux")]
+mod camera;
 #[cfg(target_os = "linux")]
 mod clipboard;
 #[cfg(target_os = "linux")]
