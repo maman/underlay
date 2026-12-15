@@ -66,10 +66,23 @@ enum Screens {
         return "display-\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
     }
 
+    /// The camera housing's depth at the top of a display, in points: the
+    /// safe area macOS reports for it. Zero for a display without one.
+    /// Connected displays are judged by this, not by being the built-in panel.
+    static func notchInset(_ screen: NSScreen) -> CGFloat {
+        max(0, screen.safeAreaInsets.top)
+    }
+
+    /// The connected displays that have a camera housing, by their names.
+    static var notchedDisplays: [String] {
+        var seen = Set<String>()
+        return NSScreen.screens.filter { notchInset($0) > 0 }.map(\.localizedName).filter { seen.insert($0).inserted }
+    }
+
     static func mode(_ screen: NSScreen, hideNotch: Bool) -> ScreenMode {
         let scale = screen.backingScaleFactor
         let mm = CGDisplayScreenSize(id(screen))
-        let top = hideNotch && CGDisplayIsBuiltin(id(screen)) != 0 ? screen.safeAreaInsets.top : 0
+        let top = hideNotch ? notchInset(screen) : 0
         let height = screen.frame.height - top
         return ScreenMode(width: Int(screen.frame.width * scale), height: Int(height * scale),
                           hz: max(screen.maximumFramesPerSecond, 60),
@@ -77,12 +90,12 @@ enum Screens {
                           topInset: top)
     }
 
-    /// The camera housing at the top of a MacBook's panel, in the scanout's
+    /// The camera housing at the top of a notched display, in the scanout's
     /// pixels, origin top left: the gap between the two unobscured top
     /// corners, as deep as the safe area's top inset. Nil for a screen
     /// without one.
     static func notch(_ screen: NSScreen) -> (x: Int, width: Int, height: Int)? {
-        let top = screen.safeAreaInsets.top
+        let top = notchInset(screen)
         guard top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
             return nil
         }

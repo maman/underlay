@@ -179,14 +179,16 @@ layer. Moving the pointer does not make the guest render a frame.
 
 ### The notch
 
-By default, Underlay leaves a black strip across the top of a notched
-MacBook panel and gives Linux only the rows below it. The host sets the
-virtual display mode, so Linux needs no Apple display driver. The agent
-reports no notch in this mode.
+Underlay can leave a black strip across the top of every connected display
+macOS reports a camera housing for, built-in or not, and give Linux only
+the rows below it. The host detects the notch from the display's safe area
+and sets the virtual display mode, so Linux needs no Apple display driver.
+The agent reports no notch in this mode.
 
-Turn off **Hide the notch** in **Settings → Displays** to use the full
-panel at the next boot. The agent then publishes the hidden rectangle
-on the system bus so the desktop can keep it clear:
+The first-run sheet suggests **Hide the notch** on; it is off unless chosen.
+It can also be changed in **Settings → Displays**, for the next boot. When
+it is off, the agent publishes the hidden rectangle on the system bus so
+the desktop can keep it clear:
 
 ```sh
 busctl get-property org.underlay.Host /org/underlay/Host org.underlay.Host1 Notches
@@ -543,6 +545,7 @@ When no machine exists, the app shows a window that collects:
 - which Linux: a distribution, or a disk image to import
 - the Linux account name and password
 - the desktop to install
+- whether to keep Linux below the notch, when a connected display has one
 - the Accessibility and microphone permissions
 - the folders and clipboard directions to share
 

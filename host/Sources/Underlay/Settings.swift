@@ -538,6 +538,11 @@ struct DisplaysTab: View {
     /// the way to macOS is the key for that.
     private var choice: Bool { displays.count > 1 }
 
+    private var notchNote: String {
+        let names = Screens.notchedDisplays
+        return names.isEmpty ? "No connected display has a notch." : "Notch detected on \(names.joined(separator: ", "))."
+    }
+
     var body: some View {
         Form {
             if machine {
@@ -587,8 +592,10 @@ struct DisplaysTab: View {
                 Section {
                     Toggle(isOn: $model.hideNotch) {
                         Text("Hide the notch")
-                        Text("Keep the Linux desktop below the camera notch on a MacBook. Applies the next time Linux starts.")
+                        Text("Keep the Linux desktop below the camera notch on a display that has one. Applies the next time Linux starts.")
                     }
+                } footer: {
+                    Text(notchNote).font(.callout).foregroundStyle(.secondary)
                 }
                 RestartNote(model: model)
             }

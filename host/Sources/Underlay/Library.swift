@@ -58,6 +58,7 @@ final class LibraryModel: ObservableObject {
         var password = ""
         var again = ""
         var autologin = true
+        var hideNotch = Config.hideNotch
 
         /// Why the account will not do; "" when it is only unfinished.
         var problem: String? {
@@ -265,6 +266,7 @@ final class LibraryModel: ObservableObject {
         d.distro = distro ?? offered.first ?? .arch
         d.image = image
         d.desktop = d.distro.desktops[0]
+        d.hideNotch = machines.isEmpty ? Config.hideNotchFirstRun : Config.hideNotch
         draft = d
         asking = true
     }
@@ -293,6 +295,7 @@ final class LibraryModel: ObservableObject {
             $0.desktop = d.image == nil ? "\(d.desktop)" : nil
             $0.importing = d.image?.path
         }
+        Config.hideNotch = d.hideNotch
         // A disk image of the user's has its own account.
         makeSettings()
         account = d.image != nil ? nil : FirstAccount(name: d.name, password: d.password, autologin: d.autologin,
@@ -959,6 +962,7 @@ private struct NewLinux: View {
 
     var body: some View {
         let d = model.draft
+        let notched = Screens.notchedDisplays
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 18) {
                 Text("New Machine").font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.text)
@@ -1029,6 +1033,20 @@ private struct NewLinux: View {
                         Text("sudo still asks for the password.").font(.system(size: 12.5)).foregroundStyle(Theme.text2)
                         Spacer(minLength: 0)
                         Text(d.problem ?? "").font(.system(size: 12.5)).foregroundStyle(Theme.red)
+                    }
+                }
+                if !notched.isEmpty {
+                    VStack(alignment: .leading, spacing: 6) {
+                        label("Display")
+                        HStack(alignment: .top, spacing: 10) {
+                            Toggle("", isOn: $model.draft.hideNotch).toggleStyle(.switch).controlSize(.small).labelsHidden()
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Hide the notch").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                                Text("Keep Linux below the notch on \(notched.joined(separator: ", ")). Applies the next time Linux starts.")
+                                    .font(.system(size: 12.5)).foregroundStyle(Theme.text2)
+                            }
+                            Spacer(minLength: 0)
+                        }
                     }
                 }
             }
