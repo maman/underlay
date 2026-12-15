@@ -160,6 +160,15 @@ final class ScreenView: NSView {
     }
 }
 
+/// A covering window's content when Linux stays below the notch: the black
+/// strip at the top is Linux's too. The captured pointer parks in the notch,
+/// so a click or a trackpad press there has to reach the screen view.
+private final class BelowNotch: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? subviews.first : nil
+    }
+}
+
 final class ScreenWindow: NSWindow, NSWindowDelegate {
     let view: ScreenView
 
@@ -175,7 +184,9 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         acceptsMouseMovedEvents = true
         backgroundColor = .black
         if covering {
-            contentView!.addSubview(view)
+            let below = BelowNotch(frame: NSRect(origin: .zero, size: screen.frame.size))
+            below.addSubview(view)
+            contentView = below
             view.clipsToBounds = true
         } else {
             contentView = view
