@@ -185,10 +185,11 @@ the rows below it. The host detects the notch from the display's safe area
 and sets the virtual display mode, so Linux needs no Apple display driver.
 The agent reports no notch in this mode.
 
-The first-run sheet suggests **Hide the notch** on; it is off unless chosen.
-It can also be changed in **Settings → Displays**, for the next boot. When
-it is off, the agent publishes the hidden rectangle on the system bus so
-the desktop can keep it clear:
+The option appears when a connected display has a notch. The first-run
+sheet suggests **Hide the notch** on; it is off unless chosen. It can also
+be changed in **Settings → Displays**, for the next boot. When it is off,
+the agent publishes the hidden rectangle on the system bus so the desktop
+can keep it clear:
 
 ```sh
 busctl get-property org.underlay.Host /org/underlay/Host org.underlay.Host1 Notches

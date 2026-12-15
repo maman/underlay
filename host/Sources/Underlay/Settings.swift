@@ -538,9 +538,10 @@ struct DisplaysTab: View {
     /// the way to macOS is the key for that.
     private var choice: Bool { displays.count > 1 }
 
+    private var notchedDisplays: [String] { Screens.notchedDisplays }
+
     private var notchNote: String {
-        let names = Screens.notchedDisplays
-        return names.isEmpty ? "No connected display has a notch." : "Notch detected on \(names.joined(separator: ", "))."
+        "Notch detected on \(notchedDisplays.joined(separator: ", "))."
     }
 
     var body: some View {
@@ -588,7 +589,7 @@ struct DisplaysTab: View {
                 Text("For every machine. A machine can keep its own on its Displays tab.")
                     .font(.callout).foregroundStyle(.secondary)
             } }
-            if !machine {
+            if !machine, !notchedDisplays.isEmpty {
                 Section {
                     Toggle(isOn: $model.hideNotch) {
                         Text("Hide the notch")

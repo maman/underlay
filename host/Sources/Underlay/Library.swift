@@ -256,6 +256,11 @@ final class LibraryModel: ObservableObject {
 
     // MARK: A new Linux
 
+    /// Hiding the notch is suggested only on a first run with a notched display.
+    var draftHideNotch: Bool {
+        machines.isEmpty && !Screens.notchedDisplays.isEmpty ? Config.hideNotchFirstRun : Config.hideNotch
+    }
+
     func new(_ distro: Distro? = nil, image: URL? = nil) {
         if let r = running {
             guard Ask.text("Create another machine?", "Only one machine runs at a time. \(r.name) will be powered off first.", button: "Power Off") != nil else { return }
@@ -266,7 +271,7 @@ final class LibraryModel: ObservableObject {
         d.distro = distro ?? offered.first ?? .arch
         d.image = image
         d.desktop = d.distro.desktops[0]
-        d.hideNotch = machines.isEmpty ? Config.hideNotchFirstRun : Config.hideNotch
+        d.hideNotch = draftHideNotch
         draft = d
         asking = true
     }

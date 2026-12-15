@@ -50,7 +50,7 @@ final class Remote {
             d.name = w[1]
             d.password = w[2]
             d.again = w[2]
-            d.hideNotch = model.machines.isEmpty ? Config.hideNotchFirstRun : Config.hideNotch
+            d.hideNotch = model.draftHideNotch
             model.draft = d
             model.create()
         case "start": app.library?.model.start()
