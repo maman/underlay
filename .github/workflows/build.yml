@@ -100,7 +100,7 @@ jobs:
       - name: The system
         run: sw_vers; xcodebuild -version; xcrun --sdk macosx --show-sdk-version; rustc --version
       - name: Tools
-        run: brew install meson ninja pkgconf llvm lld libepoxy vulkan-loader vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator libclc lua zstd go
+        run: brew install meson ninja pkgconf llvm lld libepoxy vulkan-loader vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator libclc lua zstd go acpica
       # The finished libraries only. A build tree holds the paths of the
       # machine that configured it, and the next runner is not that machine.
       - id: vendor
