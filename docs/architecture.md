@@ -192,7 +192,7 @@ there). The guest gets the new display mode at once, with no restart. The app fi
 display mode, or failing that its largest unscaled mode, and the frame layer
 fits the smaller scanout to the window. The cursor and notch sizes follow the
 scanout's pixels per point. Scanout sizes are rounded down to even numbers.
-The setting is also (read live) `defaults write io.github.seg6.underlay capScanoutToPanel -bool true`.
+The setting is also (read live) `defaults write me.mahardi.underlay capScanoutToPanel -bool true`.
 
 ### Frame statistics
 

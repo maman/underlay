@@ -35,7 +35,7 @@ final class DiskLock: ObservableObject {
 
     /// The passphrase of a volume about to be made, until it is.
     private var chosen: [String: Data] = [:]
-    private static let service = "io.github.seg6.underlay.disk"
+    private static let service = "me.mahardi.underlay.disk"
 
     private static func query(_ volume: String) -> [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: volume]
