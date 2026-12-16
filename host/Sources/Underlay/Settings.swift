@@ -324,7 +324,7 @@ private struct MachineTab: View {
                         Text("\(Int(model.cpus))").monospacedDigit()
                     }
                 }
-                Row("Memory", note: "Of \(model.maxMemoryGB) GB on this Mac. Linux takes it as it needs it.") {
+                Row("Memory", note: "Of \(model.maxMemoryGB) GB on this Mac. Linux takes it as it needs it and gives it back.") {
                     HStack {
                         Slider(value: $model.memoryGB, in: 2...Double(max(4, model.maxMemoryGB - 2)), step: 1).labelsHidden().frame(width: 220)
                         Text("\(Int(model.memoryGB)) GB").monospacedDigit()
