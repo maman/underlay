@@ -8,14 +8,15 @@
   Linux on an Apple silicon Mac, full screen, as a single Mac app.
 </p>
 
-Underlay runs Arch Linux ARM in a virtual machine and gives it the whole
+Underlay runs Arch Linux in a virtual machine and gives it the whole
 display, the keyboard and the trackpad. Linux renders on the Mac's GPU at
 the panel's refresh rate. macOS keeps running underneath and provides the
 drivers, the GPU and power management, and it is one keystroke away.
 
 There is nothing to install besides the app. On first launch Underlay
-asks for an account and a desktop, downloads Arch Linux ARM from its own
-servers, builds the disk and boots it.
+asks for an account and a desktop, downloads Arch Linux for aarch64 from
+Arch Linux Ports' community-run, unofficial repository, builds the disk
+and boots it.
 
 ## Features
 
@@ -85,15 +86,18 @@ underlay make -j8         # run one command; the exit status is the command's
 tar c . | underlay tar x  # pipes work in both directions
 ```
 
-The guest is an ordinary installation of Arch Linux ARM, updated with
-`pacman` as usual. It runs Underlay's kernel, which is a package:
+The guest is an ordinary installation of Arch Linux, updated with
+`pacman` as usual. Its stock packages come from Arch Linux Ports'
+community-run, unofficial aarch64 repository, built from upstream Arch's
+own PKGBUILDs; they require ARMv8.2 or newer, which every Apple silicon
+Mac meets. The guest runs Underlay's kernel, which is a package:
 `pacman -Syu` updates it too.
 
 ## Building from source
 
 Building needs Xcode's command-line tools, Rust and a few Homebrew
-packages on the Mac, and an Arch Linux ARM machine for the guest kernel
-and packages. [docs/building.md](docs/building.md) has the full
+packages on the Mac, and an Arch Linux (aarch64) machine for the guest
+kernel and packages. [docs/building.md](docs/building.md) has the full
 instructions.
 
 ```sh
@@ -129,5 +133,5 @@ licences: `patches/libkrun` is Apache-2.0, `patches/mesa`, `guest/mesa` and
 are GPL-2.0.
 
 Underlay is an independent project. It is not affiliated with Arch Linux,
-Arch Linux ARM or Apple. Their names are their owners' trademarks and are
+Arch Linux Ports or Apple. Their names are their owners' trademarks and are
 used here to say what the app installs.

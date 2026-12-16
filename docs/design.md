@@ -12,7 +12,7 @@ the harness described in [benchmarking.md](benchmarking.md).
 
 **Platform**
 
-1. [The guest is stock Arch Linux ARM, booted by EFI](#the-guest-is-stock-arch-linux-arm-booted-by-efi)
+1. [The guest is stock Arch Linux, booted by EFI](#the-guest-is-stock-arch-linux-booted-by-efi)
 2. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
 3. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
 4. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
@@ -46,15 +46,18 @@ the harness described in [benchmarking.md](benchmarking.md).
 
 ---
 
-## The guest is stock Arch Linux ARM, booted by EFI
+## The guest is stock Arch Linux, booted by EFI
 
 **Context.** The guest could be a purpose-built image with a kernel
 loaded by the VMM, or an ordinary distribution that manages itself.
 
-**Decision.** A machine's disk is the official Arch Linux ARM tarball,
-signature checked, with the kernel replaced and one settings package
-added. It boots through libkrun's embedded EDK2 firmware and systemd-boot
-from its own EFI system partition.
+**Decision.** A machine's disk is Arch Linux Ports' aarch64 bootstrap
+tarball, signature checked, with Underlay's kernel and packages added.
+Arch Linux Ports is a community-run, unofficial aarch64 port that builds
+from upstream Arch's own PKGBUILDs; its packages require ARMv8.2 or
+newer, which every Apple silicon Mac meets. The guest boots through
+libkrun's embedded EDK2 firmware and systemd-boot from its own EFI
+system partition.
 
 **Consequences.**
 

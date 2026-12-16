@@ -108,7 +108,7 @@ applying the curve.
 
 ## Build and check
 
-On Arch Linux ARM, run `makepkg -s` in `guest/underlay-pointer`, or
+On Arch Linux (aarch64), run `makepkg -s` in `guest/underlay-pointer`, or
 use the normal `guest/build.sh packages` build. Installation is inactive by
 default. The build generates `curve.h` with `calibrate.py`; its check compares
 the formula against 63 independent Swift reference samples and the table

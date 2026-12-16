@@ -3,7 +3,7 @@
 # toolchain with rustfmt and clippy, caches every crate in Cargo.lock, and
 # prebuilds underlay-proto and underlay-agent, the crates that build on Linux.
 # underlayd, underlay-cli, underlay-bench and the Swift app in host/ need
-# macOS; the guest packages need Arch Linux ARM (docs/building.md).
+# macOS; the guest packages need Arch Linux (aarch64) (docs/building.md).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -59,6 +59,6 @@ if ! grep -Fq '# Underlay orb notes' "$agents" 2>/dev/null; then
 # Underlay orb notes
 
 - Rust stable with rustfmt and clippy is installed. `cargo test -p underlay-proto -p underlay-agent` runs on Linux.
-- `underlayd`, `underlay-cli`, `underlay-bench` and the Swift app in `host/` need macOS; guest packages need Arch Linux ARM (see `docs/building.md`).
+- `underlayd`, `underlay-cli`, `underlay-bench` and the Swift app in `host/` need macOS; guest packages need Arch Linux (aarch64) (see `docs/building.md`).
 EOF
 fi

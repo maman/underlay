@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the app's unlock-only initramfs on Arch Linux ARM with the
+# Build the app's unlock-only initramfs on Arch Linux (aarch64) with the
 # matching linux-underlay installed. AGENT may point into an unpacked
 # package so the build machine need not install the guest's services.
 #   guest/unlock/build.sh OUT [AGENT]

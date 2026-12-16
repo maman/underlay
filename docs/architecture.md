@@ -29,7 +29,7 @@ Underlay consists of three parts.
 |---|---|---|
 | The app | Swift | Owns the windows, captures input, reads the Mac's hardware state and presents the settings and first-run interface. |
 | `underlayd` | Rust | The virtual machine monitor. It links libkrun, exposes each host resource as a virtio device and relays messages between the app and the guest. |
-| The guest | Linux | Stock Arch Linux ARM with a patched kernel, a settings package and `underlay-agent`, a small daemon that handles what no virtio device covers. |
+| The guest | Linux | Stock Arch Linux with a patched kernel, a settings package and `underlay-agent`, a small daemon that handles what no virtio device covers. |
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ flowchart LR
         vmm["underlayd<br/>libkrun, virglrenderer, KosmicKrisp"]
         net["gvproxy<br/>user-mode networking"]
     end
-    subgraph Guest["Arch Linux ARM guest"]
+    subgraph Guest["Arch Linux guest"]
         kernel["linux-underlay<br/>virtio drivers"]
         agent["underlay-agent"]
         desktop["Wayland desktop"]
@@ -75,7 +75,7 @@ top-level directory.
 | `guest/kernel` | The `linux-underlay` package: Arch Linux ARM's kernel recipe with Underlay's configuration and patches |
 | `guest/underlay-agent` | The package for the agent, its systemd service and its initcpio hook |
 | `guest/underlay-guest` | The package that holds the guest's configuration |
-| `guest/image` | The image builder, which installs Arch Linux ARM onto a disk from inside a VM |
+| `guest/image` | The image builder, which installs Arch Linux onto a disk from inside a VM |
 | `patches/` | The patch series for libkrun, virglrenderer and Mesa, described in [patches.md](patches.md) |
 | `vendor/build.sh` | Fetches those projects at pinned commits, applies the patches and builds them into `target/vendor/` |
 | `dist/` | Entitlements, code signing, and the scripts that build the image, the app bundle, the disk image and a release |
@@ -83,8 +83,8 @@ top-level directory.
 
 ## The guest
 
-The guest's disk holds a stock Arch Linux ARM installation. Four packages
-are added to it:
+The guest's disk holds a stock Arch Linux installation from Arch Linux
+Ports' aarch64 repository. Four packages are added to it:
 
 | Package | Contents |
 |---|---|
@@ -594,10 +594,9 @@ run `guest/image/build-image.sh` in a temporary VM. On the first run, the
 builder:
 
 1. partitions an empty disk
-2. downloads the current Arch Linux ARM tarball and verifies its
-   signature against the key in `guest/image/archlinuxarm.asc`
-3. replaces the stock kernel with `linux-underlay` and installs the
-   bundled packages
+2. downloads the current Arch Linux Ports aarch64 bootstrap tarball and
+   verifies its signature against the key in `guest/image/archports.asc`
+3. installs `linux-underlay` and the bundled packages
 4. installs systemd-boot
 
 The result is kept as `base.img` so a later install is a clone of it and

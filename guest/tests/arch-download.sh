@@ -51,7 +51,7 @@ curl() {
 }
 gpgv() {
     echo checked >> calls
-    [ "$1" = --keyring ] && [ "$2" = /etc/underlay/archlinuxarm.gpg ] &&
+    [ "$1" = --keyring ] && [ "$2" = /etc/underlay/archports.gpg ] &&
         cmp -s "$3" "$4" && [ "$scenario" != invalid ]
 }
 MOCK
@@ -64,7 +64,7 @@ attempt() {
     : >console
     scenario="$1" custom="${2:-}" "${TEST_SHELL:-sh}" run
 }
-archive=var/tmp/alarm.tar.gz
+archive=var/tmp/arch.tar.zst
 attempt fast
 grep -q 'de3.mirror' "$archive"
 grep -q checked calls
@@ -75,7 +75,7 @@ for failure in stalled missing; do
     [ "$(wc -l < "$archive")" -eq 1 ]
 done
 attempt blocked
-grep -q 'os.archlinuxarm.org' "$archive"
+grep -q 'arch-linux-repo.drzee.net' "$archive"
 if attempt offline; then echo "Ignored exhausted retries"; exit 1; fi
 [ "$(grep -c -- '--speed-time' calls)" -eq 3 ]
 if grep -qE 'checked|extracted' calls; then exit 1; fi
@@ -85,7 +85,7 @@ if grep -q extracted calls; then exit 1; fi
 url='file:///share/local image.tar.gz'
 attempt custom "$url"
 [ "$(cat "$archive")" = "$url" ]
-if grep -qE 'archlinuxarm.org|--range' calls || grep -q 'local image' console; then exit 1; fi
+if grep -qE 'arch-linux-repo.drzee.net|--range' calls || grep -q 'local image' console; then exit 1; fi
 if attempt offline "$url"; then echo "Ignored custom URL failure"; exit 1; fi
-if grep -q 'archlinuxarm.org' calls; then exit 1; fi
+if grep -q 'arch-linux-repo.drzee.net' calls; then exit 1; fi
 echo "Arch download tests passed"

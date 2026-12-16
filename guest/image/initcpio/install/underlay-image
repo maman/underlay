@@ -8,9 +8,9 @@ build() {
     map add_binary sfdisk mkfs.fat mkfs.ext4 blkid bsdtar curl gpgv chroot ip fstrim
     add_file "$src/build-image.sh" /usr/bin/underlay-image 755
     add_file "$src/udhcpc.script" /usr/share/udhcpc/default.script 755
-    gpg --dearmor < "$src/archlinuxarm.asc" > "$BUILDROOT/archlinuxarm.gpg.tmp"
-    add_file "$BUILDROOT/archlinuxarm.gpg.tmp" /etc/underlay/archlinuxarm.gpg 644
-    rm -f "$BUILDROOT/archlinuxarm.gpg.tmp"
+    gpg --dearmor < "$src/archports.asc" > "$BUILDROOT/archports.gpg.tmp"
+    add_file "$BUILDROOT/archports.gpg.tmp" /etc/underlay/archports.gpg 644
+    rm -f "$BUILDROOT/archports.gpg.tmp"
     add_file /etc/ssl/certs/ca-certificates.crt
     add_runscript
 }

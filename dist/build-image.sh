@@ -1,7 +1,7 @@
 #!/bin/bash
 # Builds the guest disk image in a VM: boots the kernel with the image
 # builder's initramfs (guest/image/make-builder.sh) against a new sparse
-# disk; the builder installs Arch Linux ARM and our packages onto it and
+# disk; the builder installs Arch Linux and our packages onto it and
 # powers off.
 #
 #   dist/build-image.sh -k Image -i builder.img -p PKGDIR -o disk.img

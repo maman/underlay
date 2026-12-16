@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Underlay</title>
-<meta name="description" content="Underlay is one Mac app that runs Arch Linux ARM full screen, at 120 Hz on the Mac's GPU. Drag it to Applications and open it.">
+<meta name="description" content="Underlay is one Mac app that runs Arch Linux full screen, at 120 Hz on the Mac's GPU. Drag it to Applications and open it.">
 <meta property="og:title" content="Underlay">
 <meta property="og:description" content="Linux on your Mac, as one app.">
 <meta property="og:image" content="media/poster.jpg">
@@ -181,10 +181,10 @@ footer a:hover { color: var(--ink); }
 <main>
   <section class="row a">
     <div class="panel pad app">
-      <p class="two lede">Underlay is an app that runs Linux on your Mac. <span>Drag it to Applications and open it. The first time, it downloads Arch Linux ARM and installs it for you. After that, Linux starts in under a second.</span></p>
+      <p class="two lede">Underlay is an app that runs Linux on your Mac. <span>Drag it to Applications and open it. The first time, it downloads Arch Linux and installs it for you. After that, Linux starts in under a second.</span></p>
       <ol>
         <li><b>Open it</b>Pick a username, a desktop and the Mac folders you want in Linux.</li>
-        <li><b>Wait a few minutes</b>It downloads Arch Linux ARM from its own servers and installs it. This happens once.</li>
+        <li><b>Wait a few minutes</b>It downloads Arch Linux from Arch Linux Ports' aarch64 repository and installs it. This happens once.</li>
         <li><b>Use Linux</b>You land in your desktop. ⌃⌥⌘H takes you back to macOS, and Linux keeps running.</li>
       </ol>
     </div>
@@ -261,7 +261,7 @@ footer a:hover { color: var(--ink); }
         <li><code>sudo</code><span>Touch ID works for sudo.</span></li>
         <li><code>Encryption</code><span>The Linux disk can be encrypted and unlocked with Touch ID.</span></li>
         <li><code>Media keys</code><span>Play, pause and skip control Spotify and Music on the Mac.</span></li>
-        <li><code>pacman</code><span>It's stock Arch Linux ARM. Install and update packages the usual way.</span></li>
+        <li><code>pacman</code><span>It's stock Arch Linux. Install and update packages the usual way.</span></li>
         <li><code>⌃⌥⌘H</code><span>Jump back to macOS. Linux keeps running.</span></li>
       </ul>
     </div>
@@ -274,7 +274,7 @@ footer a:hover { color: var(--ink); }
         <p class="two">What's inside. <span>Everything involved, from your desktop down to macOS.</span></p>
         <ul class="parts">
           <li style="--c:#f6f5ef"><b>Your desktop</b><span class="mono">yours</span><span>Hyprland, Plasma, GNOME or whatever you set up.</span></li>
-          <li style="--c:#62c6f6"><b>Your Linux</b><span class="mono">unmodified packages</span><span>Arch Linux ARM, from its own servers.</span></li>
+          <li style="--c:#62c6f6"><b>Your Linux</b><span class="mono">unmodified packages</span><span>Arch Linux, from the Arch Linux Ports repository.</span></li>
           <li style="--c:#3b78e7"><b>underlayd</b><span class="mono">Rust, libkrun, virtio</span><span>The virtual machine: GPU, disk, network, sound and input.</span></li>
           <li style="--c:#7257d6"><b>The app</b><span class="mono">Swift, Metal</span><span>Puts Linux on the display and sends it your keys and touches.</span></li>
           <li style="--c:#4a4a43"><b>macOS</b><span class="mono">drivers, GPU, power</span><span>Runs underneath and manages the hardware.</span></li>

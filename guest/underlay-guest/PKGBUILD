@@ -9,8 +9,8 @@
 # choice.
 pkgname=underlay-guest
 pkgver=1
-pkgrel=37
-pkgdesc="Settings for Arch Linux ARM running under Underlay"
+pkgrel=38
+pkgdesc="Settings for Arch Linux running under Underlay"
 arch=('aarch64')
 url="https://github.com/seg6/underlay"
 license=('GPL-3.0-only' 'MIT AND BSD-3-Clause AND SGI-B-2.0')

@@ -38,7 +38,7 @@ jobs:
         run: |
           mkdir -p target/guest
           sudo guest/build.sh container
-          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out alarm /src/guest/build.sh kernel
+          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out archports /src/guest/build.sh kernel
           sudo chown -R "$(id -u)" target/guest
       - uses: actions/upload-artifact@v7
         with:
@@ -74,7 +74,7 @@ jobs:
         run: |
           sudo guest/build.sh container
           sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out ubuntu:24.04 /src/guest/build.sh sandbox
-          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out alarm /src/guest/build.sh packages
+          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out archports /src/guest/build.sh packages
           sudo chown -R "$(id -u)" target/guest
       - name: Check the cached guest uses this kernel
         run: cmp target/guest/kernel/linux-underlay-[0-9]*.pkg.tar.* target/guest/pkgs/linux-underlay-[0-9]*.pkg.tar.*

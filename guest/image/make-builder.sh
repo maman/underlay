@@ -1,5 +1,5 @@
 #!/bin/bash
-# Makes the image builder's initramfs. Runs on Arch Linux ARM with
+# Makes the image builder's initramfs. Runs on Arch Linux (aarch64) with
 # linux-underlay, dosfstools and gnupg installed; writes builder.img.
 #   make-builder.sh [OUT]
 set -euo pipefail

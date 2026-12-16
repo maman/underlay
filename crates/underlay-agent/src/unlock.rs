@@ -360,7 +360,7 @@ pub fn prepare(uuid: &str) -> Result<(), String> {
     write(
         ENTRY,
         format!(
-            "title   Arch Linux ARM (encrypted)\nlinux   {kernel}\ninitrd  /initramfs-linux.img\noptions {}\n",
+            "title   Arch Linux (encrypted)\nlinux   {kernel}\ninitrd  /initramfs-linux.img\noptions {}\n",
             options(old, uuid, &partuuid)
         ),
     )?;

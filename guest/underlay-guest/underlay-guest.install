@@ -5,7 +5,7 @@ set_font() {
     fi
 }
 
-# Arch Linux ARM ships with LANG=C and no locale generated: not UTF-8, so
+# Arch's bootstrap ships with no locale set or generated: not UTF-8, so
 # Qt warns at every start and falls back, and terminals garble what is not
 # ASCII. A UTF-8 locale in its place, unless one was chosen already.
 set_locale() {

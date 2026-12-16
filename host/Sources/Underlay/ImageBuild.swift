@@ -1,7 +1,7 @@
 // The Linux system of a new machine, where the bundle carries no image of
 // it: the bundle has the image builder instead (a kernel, the builder's
 // initramfs and its script, guest/image/), and the app runs it in a VM of
-// its own against an empty disk. The builder downloads Arch Linux ARM,
+// its own against an empty disk. The builder downloads Arch Linux,
 // checks its signature, updates it and installs the app's packages, as
 // dist/build-image.sh has it do for a development image. The app is some
 // 500 MB smaller for it, and the system is current when it is made.
@@ -194,20 +194,20 @@ enum ImageBuild {
     /// Where the builder is, from what it last said on the console.
     private static func stage(_ line: String) -> (Double, String)? {
         if line.hasPrefix("partitioning") { return (0.01, "Preparing the disk") }
-        if line.hasPrefix("downloading") { return (0.02, "Downloading Arch Linux ARM") }
+        if line.hasPrefix("downloading") { return (0.02, "Downloading Arch Linux") }
         if line.hasPrefix("downloaded ") {
             // "downloaded 123 of 456 MiB"
             let n = line.split(separator: " ").compactMap { Double($0) }
-            guard n.count == 2 else { return (0.02, "Downloading Arch Linux ARM") }
+            guard n.count == 2 else { return (0.02, "Downloading Arch Linux") }
             // No size from the mirror: the megabytes alone.
             // No size from the mirror: the megabytes alone, against what
             // the download has weighed of late.
             guard n[1] > 0 else {
-                return (0.02 + 0.48 * min(1, n[0] / 850), "Downloading Arch Linux ARM · \(Int(n[0])) MB")
+                return (0.02 + 0.48 * min(1, n[0] / 140), "Downloading Arch Linux · \(Int(n[0])) MB")
             }
-            return (0.02 + 0.48 * min(1, n[0] / n[1]), "Downloading Arch Linux ARM · \(Int(n[0])) of \(Int(n[1])) MB")
+            return (0.02 + 0.48 * min(1, n[0] / n[1]), "Downloading Arch Linux · \(Int(n[0])) of \(Int(n[1])) MB")
         }
-        if line.hasPrefix("extracting") { return (0.52, "Unpacking Arch Linux ARM") }
+        if line.hasPrefix("extracting") { return (0.52, "Unpacking Arch Linux") }
         if line.hasPrefix("updating") { return (0.62, "Updating the system") }
         if line.hasPrefix("installing") { return (0.86, "Installing Underlay's packages") }
         if line.hasPrefix("boot loader") { return (0.93, "Installing the boot loader") }

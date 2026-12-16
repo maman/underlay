@@ -5,7 +5,7 @@
 - Read `CONTRIBUTING.md` before branch maintenance or publishing; it owns the checkout configuration, merge procedure and verification checklist.
 - For Rust, follow `crates/AGENTS.md`. For Swift app work in `host/`, guest packaging in `guest/`, and build changes in `vendor/`, `patches/` or `dist/`, read the scoped guidance present in those directories before editing.
 - Use `docs/architecture.md` for process and subsystem ownership, `docs/design.md` for design choices, `docs/security.md` for host/guest trust boundaries, `docs/building.md` for platform-specific builds, and `docs/patches.md` for vendored changes. Cross-check implementation claims against this branch's sources and build scripts: some documents retain upstream-only flows or historical patch inventories.
-- Keep platform boundaries explicit: `host/` is the macOS Swift app; `underlayd` is the macOS Rust VMM; `underlay-agent` runs inside Linux. Host builds require Apple silicon/macOS and patched native libraries; guest packages build on Arch Linux ARM. Linux protocol/agent tests do not verify the Mac app, VMM or a booted guest.
+- Keep platform boundaries explicit: `host/` is the macOS Swift app; `underlayd` is the macOS Rust VMM; `underlay-agent` runs inside Linux. Host builds require Apple silicon/macOS and patched native libraries; guest packages build on Arch Linux (aarch64). Linux protocol/agent tests do not verify the Mac app, VMM or a booted guest.
 
 ## Maintain the fork's ancestry
 

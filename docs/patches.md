@@ -226,7 +226,7 @@ Stock Zink 26.3.1 captures all five values but counts only the two points
 after resume. Expect `Captured five points, query reported 5` with the patch.
 
 Underlay's repository takes priority over Arch's for `mesa`. Keep the guest
-package current with Arch Linux ARM's Mesa and LLVM updates. Arch still
+package current with Arch's Mesa and LLVM updates. Arch still
 supplies `vulkan-virtio`. Once stock Mesa passes both checks, remove the
 guest Mesa package and replace the `underlay-zink` dependency with `mesa`.
 

@@ -122,7 +122,7 @@ exit 0'
 session=""
 case $distro in
     arch)
-        mirror=archlinuxarm.org
+        mirror=arch-linux-repo.drzee.net
         packages=(pipewire pipewire-pulse pipewire-alsa wireplumber rtkit networkmanager
                   noto-fonts noto-fonts-emoji ttf-jetbrains-mono xdg-user-dirs chromium)
         case $desktop in

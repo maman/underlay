@@ -1,5 +1,5 @@
 #!/bin/ash
-# Builds the guest image: installs Arch Linux ARM onto the VM's empty disk,
+# Builds the guest image: installs Arch Linux onto the VM's empty disk,
 # which then ships as is. Arch rolls, so any image catches up with one
 # `pacman -Syu`; the image only has to boot. Runs in the builder's
 # initramfs, as root, with a virtio-fs share holding:
@@ -9,20 +9,22 @@
 #   /share/customize.sh       optional: run last, chrooted in the new system,
 #                             with the share at /share (development images)
 #
-# The ALARM build system's key, which signs the tarball, is in the
-# initramfs at /etc/underlay/archlinuxarm.gpg (archlinuxarm.asc here).
+# The tarball and packages come from Arch Linux Ports' aarch64 repository
+# (arch-linux-repo.drzee.net), community-built from Arch's own recipes.
+# Its key, which signs the tarball and the packages, is in the initramfs
+# at /etc/underlay/archports.gpg (archports.asc here).
 #
 # Settings and their defaults:
 #   DISK=/dev/vda  HOSTNAME=  USERNAME=  PASSWORD_HASH=  SSH_KEY=
 #   EXTRA_PACKAGES=   from the repositories, for development images
 #   ROOT_SSH_KEY=     lets that key log in as root, for development images
-#   TARBALL_URL=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+#   TARBALL_URL=https://arch-linux-repo.drzee.net/arch/tarballs/os/aarch64/archlinux-bootstrap-latest-aarch64.tar.zst
 #   ESP_MIB=512
 # With no HOSTNAME, the tarball's stays. With no USERNAME, no user is made
 # (the shipped image has none; underlay-guest makes one on first boot).
-# Root stays locked either way. sshd, which the tarball enables, is left
-# enabled only when a key is given (a development image); in the shipped
-# image it is off, as on a fresh Arch install.
+# Root stays locked either way. sshd is installed and enabled only when a
+# key is given (a development image); in the shipped image it is not
+# installed, as on a fresh Arch install.
 set -eu
 
 log() { echo "underlay-image: $*" > /dev/console; }
@@ -36,7 +38,10 @@ HOSTNAME=
 USERNAME=
 PASSWORD_HASH=
 SSH_KEY=
-TARBALL_URL=http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz
+TARBALL_URL=https://arch-linux-repo.drzee.net/arch/tarballs/os/aarch64/archlinux-bootstrap-latest-aarch64.tar.zst
+# The key's fingerprint, which pacman trusts locally until archports-keyring
+# is installed.
+PORTS_KEY=9B2C213B21883BB65CE2FB900CF25682E6BA0751
 ESP_MIB=512
 EXTRA_PACKAGES=
 ROOT_SSH_KEY=
@@ -78,7 +83,7 @@ mount "$ESP" /mnt/boot
 
 log "downloading $TARBALL_URL"
 mkdir -p /mnt/var/tmp
-T=/mnt/var/tmp/alarm.tar.gz
+T=/mnt/var/tmp/arch.tar.zst
 # How far the download is, each second, for whoever shows it. The size
 # is in the headers, the last of them after the redirects; 0 if the mirror
 # does not say.
@@ -91,48 +96,40 @@ total=$(curl -fsSLI --retry 3 "$TARBALL_URL" 2>/dev/null | size) || total=
       log "downloaded $(( $(stat -c %s "$T") >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
   done ) &
 watch=$!
-curl -fsSL --retry 3 -D "$T.hdr" -o "$T" "$TARBALL_URL" || { kill $watch; die "Could not download Arch Linux ARM. Check that the Mac is online, then try again."; }
+curl -fsSL --retry 3 -D "$T.hdr" -o "$T" "$TARBALL_URL" || { kill $watch; die "Could not download Arch Linux. Check that the Mac is online, then try again."; }
 kill $watch 2>/dev/null || true
 rm -f "$T.hdr"
-curl -fsSL --retry 3 -o "$T.sig" "$TARBALL_URL.sig" || die "Could not download the signature for Arch Linux ARM. Try again."
-gpgv --keyring /etc/underlay/archlinuxarm.gpg "$T.sig" "$T" 2>/dev/null || die "The Arch Linux ARM download has a bad signature, so it was not used."
+curl -fsSL --retry 3 -o "$T.sig" "$TARBALL_URL.sig" || die "Could not download the signature for Arch Linux. Try again."
+gpgv --keyring /etc/underlay/archports.gpg "$T.sig" "$T" 2>/dev/null || die "The Arch Linux download has a bad signature, so it was not used."
 
 log "extracting"
-# The stock kernel's files in /boot are left out; its package is dropped
-# from the database below and ours installs into the ESP.
-bsdtar -xpf "$T" -C /mnt --exclude './boot/*' --exclude 'boot/*'
+# A bootstrap tarball: the system is under root.aarch64/, and it has no
+# kernel. Ours installs into the ESP.
+bsdtar -xpf "$T" -C /mnt --strip-components 1
 rm -f "$T" "$T.sig"
 
 for d in proc sys dev run; do mount --rbind /$d /mnt/$d; done
 mkdir -p /mnt/share && mount --bind /share /mnt/share
-resolv=$(readlink /mnt/etc/resolv.conf || true)
 rm -f /mnt/etc/resolv.conf
 cp /etc/resolv.conf /mnt/etc/resolv.conf
 chr() { chroot /mnt /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root LANG=C.UTF-8 "$@"; }
-# The stock list enables only the redirector, so one stalled download
-# fails the whole transaction. With the direct mirrors on after it,
-# pacman retries the file on the next server.
-sed -i 's/^# Server = /Server = /' /mnt/etc/pacman.d/mirrorlist
 
 log "updating"
+# The bootstrap's keyring holds Arch's keys, not the Ports builder's that
+# signs these packages. Trust the key the tarball was checked against,
+# then let archports-keyring keep it current.
 chr pacman-key --init >/dev/null
-chr pacman-key --populate archlinuxarm >/dev/null
-# Ours replaces the stock kernel (whose /boot files were never extracted),
-# with the module indexes generated for it.
-if chr pacman -Qq linux-aarch64 >/dev/null 2>&1; then
-    kmods=$(chr pacman -Qlq linux-aarch64 | grep -m1 '^/usr/lib/modules/[^/]*/$')
-    chr pacman -Rdd --noconfirm --noscriptlet linux-aarch64 >/dev/null 2>&1
-    rm -rf "/mnt${kmods:?}"
-fi
-# Firmware for hardware a virtual machine never has: over a gigabyte, and
-# most of what the image would weigh. `pacman -S linux-firmware` brings it
-# back for whoever passes a device through.
-fw=$(chr pacman -Qq | grep '^linux-firmware' || true)
-[ -n "$fw" ] && chr pacman -Rdd --noconfirm $fw >/dev/null
+cp /etc/underlay/archports.gpg /mnt/var/tmp/archports.gpg
+chr pacman-key --add /var/tmp/archports.gpg >/dev/null 2>&1
+rm -f /mnt/var/tmp/archports.gpg
+chr pacman-key --lsign-key "$PORTS_KEY" >/dev/null 2>&1
+chr pacman -Sy --noconfirm --needed archports-keyring || die "Could not reach Arch Linux's package servers. Try again."
+chr pacman-key --populate archlinux archports >/dev/null
 chr pacman -Syu --noconfirm || die "Could not update the system from Arch's mirrors. Try again."
 log "installing our packages"
 chr sh -c 'pacman -U --noconfirm /share/pkgs/*.pkg.tar.*'
 [ -n "$EXTRA_PACKAGES" ] && chr pacman -S --noconfirm --needed $EXTRA_PACKAGES
+[ -n "$SSH_KEY$ROOT_SSH_KEY" ] && chr pacman -S --noconfirm --needed openssh
 # pacman-key leaves a gpg-agent running, which would keep /mnt busy.
 chr gpgconf --homedir /etc/pacman.d/gnupg --kill all 2>/dev/null || true
 
@@ -161,12 +158,12 @@ CONF
 # the console for its size and name with escape sequences, and the serial
 # console, a log file on the Mac, never answers. Each wait cost a second.
 cat > /mnt/boot/loader/entries/arch.conf <<CONF
-title   Arch Linux ARM
+title   Arch Linux
 linux   /Image
 options root=PARTUUID=$ROOT_PARTUUID ro rootwait console=hvc0 quiet TERM=dumb
 CONF
 cat > /mnt/boot/loader/entries/arch-initramfs.conf <<CONF
-title   Arch Linux ARM (initramfs)
+title   Arch Linux (initramfs)
 linux   /Image
 initrd  /initramfs-linux.img
 options root=UUID=$ROOT_UUID rw console=hvc0 TERM=dumb
@@ -181,7 +178,22 @@ CONF
 log "system"
 [ -n "$HOSTNAME" ] && echo "$HOSTNAME" > /mnt/etc/hostname
 chr passwd -l root >/dev/null
-chr sh -c 'id alarm >/dev/null 2>&1 && userdel -r alarm' 2>/dev/null || true
+# The VMM's network answers DHCP. A desktop set up by the app replaces
+# this with NetworkManager (setup-desktop).
+mkdir -p /mnt/etc/systemd/network
+cat > /mnt/etc/systemd/network/80-underlay.network <<CONF
+# From Underlay's image builder: this machine's network answers DHCP.
+[Match]
+Type=ether
+
+[Network]
+DHCP=yes
+CONF
+chr systemctl enable systemd-networkd.service systemd-resolved.service >/dev/null 2>&1
+# The bootstrap's machine-id is empty, so the first boot is a first boot,
+# and systemd-firstboot would stop on the console to ask for a keymap and
+# a time zone. underlay-guest sets the locale and the agent the time zone.
+chr systemctl mask systemd-firstboot.service >/dev/null 2>&1
 if [ -n "$USERNAME" ]; then
     chr useradd -m -G wheel,video,input,audio -s /bin/bash "$USERNAME"
     # root is locked: the user administers the system through sudo.
@@ -211,7 +223,7 @@ if [ -x /share/customize.sh ]; then
     chr /share/customize.sh
 fi
 rm -f /mnt/etc/resolv.conf
-[ -n "$resolv" ] && ln -s "$resolv" /mnt/etc/resolv.conf
+ln -s ../run/systemd/resolve/stub-resolv.conf /mnt/etc/resolv.conf
 
 umount /mnt/share
 rmdir /mnt/share

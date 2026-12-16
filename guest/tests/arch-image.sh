@@ -6,7 +6,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 base=${1:?disk.img} kernel=${2:?Image} kit=${3:?kit}
 bin=${BIN:-$root/target/release}
 grep -Fxq 'distro=arch' "$base.conf"
-grep -Fxq 'name=Arch Linux ARM' "$base.conf"
+grep -Fxq 'name=Arch Linux' "$base.conf"
 args=$(sed -n 's/^arguments=//p' "$base.conf")
 [[ $args == 'root=/dev/vda rootfstype=ext4 rootwait' ]]
 tmp=$(mktemp -d /tmp/underlay-arch.XXXXXXXX)
@@ -88,7 +88,7 @@ guest sh -ec '
     test -d /home/archtest
     id -Gn archtest | grep -qw wheel
     visudo -c
-    if id alarm 2>/dev/null || grep -Fqx "[underlay]" /etc/pacman.conf; then exit 1; fi
+    if id builder 2>/dev/null || grep -Fqx "[underlay]" /etc/pacman.conf; then exit 1; fi
     for p in underlay-agent underlay-guest linux-underlay linux-aarch64; do
         if pacman -Qq "$p" 2>/dev/null; then exit 1; fi
     done

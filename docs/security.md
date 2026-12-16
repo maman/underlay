@@ -94,9 +94,9 @@ signature checks (`SigLevel = Optional TrustAll`), because the guest
 already trusts its host and the bundle is signed as a whole. The guest
 cannot write to the share.
 
-**The system itself.** The app downloads Arch Linux ARM's tarball over
-HTTPS and checks it before use against its detached signature. The key is
-in `guest/image`.
+**The system itself.** The app downloads the Arch Linux Ports aarch64
+bootstrap tarball over HTTPS and checks it before use against its
+detached signature. The key is in `guest/image`.
 
 **Shared folders.** Only the folders selected by the user are shared.
 None are shared by default. Root in the guest can do in a writable share

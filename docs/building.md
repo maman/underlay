@@ -1,8 +1,8 @@
 # Building
 
 This document covers building Underlay from source: the host components
-on a Mac, the guest packages on Arch Linux ARM, and the app bundle that
-combines them.
+on a Mac, the guest packages on Arch Linux (aarch64), and the app bundle
+that combines them.
 
 ## Contents
 
@@ -30,7 +30,7 @@ On the Mac:
 
 For the guest kernel and packages:
 
-- A machine running Arch Linux ARM with `base-devel`. An existing
+- A machine running Arch Linux (aarch64) with `base-devel`. An existing
   Underlay guest works.
 
 ## Host components
@@ -95,9 +95,12 @@ each build.
 
 ## Guest packages
 
-Build the guest packages with `makepkg` on Arch Linux ARM. Build the
-sandbox drivers in Ubuntu 24.04 first so they link against the libraries
-available in core24. Run each command from the repository root:
+Build the guest packages with `makepkg` on Arch Linux (aarch64). Underlay
+uses Arch Linux Ports' community-run, unofficial aarch64 repository, built
+from upstream Arch's own PKGBUILDs; its packages require ARMv8.2 or newer,
+which every Apple silicon Mac meets. Build the sandbox drivers in Ubuntu
+24.04 first so they link against the libraries available in core24. Run
+each command from the repository root:
 
 ```sh
 (cd guest/kernel && makepkg -s)          # linux-underlay
@@ -118,10 +121,11 @@ run `(cd guest/underlay-pointer && makepkg -s)`.
 ## Disk images
 
 macOS cannot write ext4 or chroot into a Linux tree, so images are built
-inside a VM. The builder is a small initramfs made on Arch Linux ARM:
+inside a VM. The builder is a small initramfs made on Arch Linux
+(aarch64):
 
 ```sh
-# On Arch Linux ARM, with linux-underlay, dosfstools and gnupg installed:
+# On Arch Linux (aarch64), with linux-underlay, dosfstools and gnupg installed:
 guest/image/make-builder.sh builder.img
 ```
 
@@ -169,9 +173,10 @@ Releases are built by `.github/workflows/build.yml` on GitHub's runners,
 from the repository alone:
 
 1. On Linux (arm64), `guest/build.sh` builds the kernel, the guest
-   packages and the image builder in an Arch Linux ARM container, with
-   the sandbox drivers built separately in Ubuntu 24.04. The
-   kernel package is cached until `guest/kernel` changes.
+   packages and the image builder in an Arch Linux (aarch64) container
+   made from Arch Linux Ports' bootstrap tarball, with the sandbox
+   drivers built separately in Ubuntu 24.04. The kernel package is cached
+   until `guest/kernel` changes.
 2. On macOS 26, the oldest release the app runs on, the workflow builds
    the libraries, `underlayd` and the app, bundles them with the Linux
    parts and makes `Underlay.dmg`. It then checks that every library in
