@@ -1,68 +1,65 @@
-# The guest side of Underlay that is not the kernel: GPU environment,
-# pacing, growing the disk, the console font, making the first account, a
-# boot without waits, how libinput takes the Mac's trackpad, no sleep of
-# the guest's own, the Mac's battery, the app's packages as a pacman
-# repository, Chromium's GPU flags, and the desktops the app's first run
-# offers: setup-desktop installs one from Arch's repositories when asked,
-# with the starting configuration under desktop/, and setup-flatpak-gl gives
-# Flatpak applications Venus. Nothing of a desktop is
-# a dependency: without the app's asking, what to install is the user's
-# choice.
+# Desktop defaults and first-boot tools staged into the shared guest kit.
+# Each distribution installs its own runtime dependencies when building
+# the image. Arch uses the official repositories in image/build-image.sh.
 pkgname=underlay-guest
 pkgver=1
-pkgrel=20
+pkgrel=37
 pkgdesc="Settings for Arch Linux ARM running under Underlay"
 arch=('any')
 url="https://github.com/seg6/underlay"
 license=('GPL-3.0-only')
-depends=('linux-underlay' 'underlay-agent' 'mesa' 'vulkan-virtio' 'systemd' 'sudo' 'terminus-font')
-install=underlay-guest.install
-backup=('etc/environment.d/50-underlay-mesa.conf' 'etc/environment.d/50-underlay-flatpak.conf' 'etc/chromium-flags.conf')
+depends=('underlay-agent' 'mesa' 'vulkan-virtio' 'systemd' 'sudo' 'terminus-font')
+backup=('etc/environment.d/50-underlay-mesa.conf' 'etc/environment.d/50-underlay-flatpak.conf')
 source=('50-underlay-mesa.conf'
         '50-underlay-flatpak.conf'
         'setup-flatpak-gl'
         'underlay.modprobe.conf'
-        '50-root.conf'
         'underlay-mesa.sh'
         'firstboot'
         'underlay-firstboot.service'
-        'underlay-esp.service'
         '50-underlay-logind.conf'
         'serial-getty-term.conf'
         '50-underlay.quirks'
         '50-underlay-sleep.conf'
         'suspend-underlay.conf'
+        'stop-plasma-keyboard'
+        'plasma-kwin-stop.conf'
         'underlay-modules.conf'
-        'sync-repo'
-        'underlay-repo.service'
         'mount-shares'
         'underlay-shares.service'
         'setup-desktop'
         'underlay-session.sh'
-        'chromium-flags.conf')
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+        'chromium-flags.conf'
+        'chromium-flags.sh')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 package() {
   install -Dm644 50-underlay-mesa.conf "$pkgdir/etc/environment.d/50-underlay-mesa.conf"
   install -Dm644 50-underlay-flatpak.conf "$pkgdir/etc/environment.d/50-underlay-flatpak.conf"
   install -Dm755 setup-flatpak-gl "$pkgdir/usr/lib/underlay/setup-flatpak-gl"
   install -Dm644 underlay.modprobe.conf "$pkgdir/usr/lib/modprobe.d/underlay.conf"
-  install -Dm644 50-root.conf "$pkgdir/usr/lib/repart.d/50-root.conf"
   install -Dm644 underlay-mesa.sh "$pkgdir/etc/profile.d/underlay-mesa.sh"
   install -Dm755 firstboot "$pkgdir/usr/lib/underlay/firstboot"
   install -Dm644 underlay-firstboot.service "$pkgdir/usr/lib/systemd/system/underlay-firstboot.service"
-  install -Dm644 underlay-esp.service "$pkgdir/usr/lib/systemd/system/underlay-esp.service"
   install -Dm644 50-underlay-logind.conf "$pkgdir/usr/lib/systemd/logind.conf.d/50-underlay.conf"
   install -Dm644 serial-getty-term.conf "$pkgdir/usr/lib/systemd/system/serial-getty@hvc0.service.d/50-underlay.conf"
   install -Dm644 50-underlay.quirks "$pkgdir/usr/share/libinput/50-underlay.quirks"
   install -Dm644 50-underlay-sleep.conf "$pkgdir/usr/lib/systemd/sleep.conf.d/50-underlay.conf"
   install -Dm644 suspend-underlay.conf "$pkgdir/usr/lib/systemd/system/systemd-suspend.service.d/50-underlay.conf"
+  install -Dm755 stop-plasma-keyboard "$pkgdir/usr/lib/underlay/stop-plasma-keyboard"
+  install -Dm644 plasma-kwin-stop.conf "$pkgdir/usr/lib/systemd/user/plasma-kwin_wayland.service.d/50-underlay.conf"
   install -Dm644 underlay-modules.conf "$pkgdir/usr/lib/modules-load.d/underlay.conf"
-  install -Dm755 sync-repo "$pkgdir/usr/lib/underlay/sync-repo"
-  install -Dm644 underlay-repo.service "$pkgdir/usr/lib/systemd/system/underlay-repo.service"
   install -Dm755 mount-shares "$pkgdir/usr/lib/underlay/mount-shares"
   install -Dm644 underlay-shares.service "$pkgdir/usr/lib/systemd/system/underlay-shares.service"
-  install -Dm644 chromium-flags.conf "$pkgdir/etc/chromium-flags.conf"
+  install -Dm644 chromium-flags.conf "$pkgdir/usr/share/underlay/chromium-flags.conf"
+  install -Dm644 chromium-flags.sh "$pkgdir/etc/chromium.d/underlay"
+  install -Dm644 chromium-flags.sh "$pkgdir/etc/profile.d/underlay-chromium.sh"
+  # The same flags for sessions a display manager starts, which read no
+  # profile: environment.d takes a value, not a script.
+  install -d "$pkgdir/etc/environment.d"
+  { echo "# Underlay's Chromium flags (/usr/share/underlay/chromium-flags.conf); see /etc/profile.d/underlay-chromium.sh."
+    printf 'CHROMIUM_FLAGS=%s\n' "$(grep -v '^#' chromium-flags.conf | grep . | paste -sd ' ' -)"
+  } > "$pkgdir/etc/environment.d/50-underlay-chromium.conf"
   install -Dm755 setup-desktop "$pkgdir/usr/lib/underlay/setup-desktop"
   install -Dm644 underlay-session.sh "$pkgdir/etc/profile.d/underlay-session.sh"
   # A tree, which source= cannot name: straight from beside this file.
