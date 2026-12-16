@@ -139,7 +139,7 @@ final class App: NSObject, NSApplicationDelegate {
     let framesLock = NSLock()
     lazy var awake = Awake(
         frames: { [unowned self] in framesLock.lock(); defer { framesLock.unlock() }; return frames },
-        inFront: { [weak self] in NSApp.isActive && self?.away == false })
+        inFront: { [weak self] in NSApp.isActive && self?.guestVisible == true })
     /// The app's own interface (Interface.swift).
     var statusItem: NSStatusItem?
     var remote: Remote?
@@ -171,6 +171,14 @@ final class App: NSObject, NSApplicationDelegate {
     /// The guest's screens are put away for the settings window.
     var away = false
     var settingsFromLinux = false
+    // Closing a guest window or suspending hides the desktop independently
+    // of whether the library is open. App activation alone must not undo it.
+    var desktopReturn = DesktopReturn()
+    var desktopHistory = DesktopHistory()
+    var parked = false
+    private var sessionActive = true
+    private var hostSleeping = false
+    var guestVisible: Bool { !away && !parked && !sleep.paused }
     /// The guest is shutting down to be started again.
     var restarting = false
     /// Two fingers or more are on the trackpad (see `scrolling`).
@@ -186,6 +194,10 @@ final class App: NSObject, NSApplicationDelegate {
     var term: DispatchSourceSignal?
 
     init(options: Options) { self.options = options }
+
+    func applicationWillFinishLaunching(_ note: Notification) {
+        if options.bundled, !options.background { Notices.shared.start() }
+    }
 
     func applicationDidFinishLaunching(_ note: Notification) {
         remote = Remote(app: self)
@@ -240,10 +252,7 @@ final class App: NSObject, NSApplicationDelegate {
                     practice.state.update(ShortcutPractice.modifiers, key: UInt16(kVK_ANSI_H))
                     return
                 }
-                // In front with the guest showing: to macOS. So too with the
-                // pointer on a display of macOS's beside Linux's. Else: to Linux.
-                let beside = mixed && !NSApp.isHidden && !windows.isEmpty
-                if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
+                switchDesktop()
             }
             flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in
                 guard self?.library?.model.practice?.active != true else { return }
@@ -292,11 +301,12 @@ final class App: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             Gamepads.shared.focusChanged()
+            self?.desktopReturn.cancel()
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.hideEscape()
             self?.hideEdgeBar()
             self?.releasePointer()
-            if self?.away == false { self?.clipboard.leaving() }
+            if self?.guestVisible == true { self?.clipboard.leaving() }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
@@ -319,14 +329,25 @@ final class App: NSObject, NSApplicationDelegate {
             if note.object is ScreenWindow { self?.takePointer() }
             Gamepads.shared.focusChanged()
         }
+        NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification,
+                                               object: nil, queue: .main) { [weak self] note in
+            guard note.object is ScreenWindow else { return }
+            self?.recordDesktop(.visibility)
+            self?.reconcileInput()
+        }
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification,
+                                                          object: nil, queue: .main) { [weak self] _ in
+            self?.recordDesktop(.space)
+            self?.reconcileInput()
+        }
         // The guest's counter stopped while the Mac slept; its agent sets
         // the clock again.
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
-            self?.sleep.manual = false
-            self?.control.send(Proto.wake())
+            self?.recordDesktop(.wake)
+            self?.hostSleeping = false
+            self?.sleep.macWoke()
             Gamepads.shared.sleeping = false
-            CameraSharing.shared.suspended = false
             CameraSharing.shared.sleeping = false
             self?.releasePointer()
             self?.capture.trackpad?.connect()
@@ -340,6 +361,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            self?.sessionActive = false
             Gamepads.shared.sessionActive = false
             CameraSharing.shared.sessionActive = false
             self?.windows.values.forEach { $0.view.input.releaseAll() }
@@ -347,32 +369,38 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
+            self?.sessionActive = true
             Gamepads.shared.sessionActive = true
             CameraSharing.shared.sessionActive = true
             self?.takePointer()
         }
         sleep.onWillSleep = { [weak self] in
+            self?.desktopReturn.cancel()
+            self?.recordDesktop(.sleep)
+            self?.hostSleeping = true
             Gamepads.shared.sleeping = true
             CameraSharing.shared.sleeping = true
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.releasePointer()
-            self?.control.send(Proto.sleep())
+            guard let self, self.agentUp, !self.stopping, !self.restarting else { return false }
+            self.control?.send(Proto.sleep())
+            return true
         }
-        sleep.onNoSleep = { [weak self] in
-            CameraSharing.shared.sleeping = false
-            self?.control.send(Proto.wake())
-            Gamepads.shared.sleeping = false
+        sleep.onPause = { [weak self] in
+            self?.recordDesktop(.suspend)
+            self?.parkGuest()
         }
-        sleep.guestInFront = { [weak self] in NSApp.isActive && self?.away == false }
+        sleep.onWake = { [weak self] in
+            NSLog("Underlay: waking Linux")
+            self?.control?.send(Proto.wake())
+        }
         sleep.start()
         power.start()
         prefs.start()
-        Focus.shared.has = { [weak self] in NSApp.isActive && self?.away == false }
+        Focus.shared.has = { [weak self] in NSApp.isActive && self?.guestVisible == true }
         Gamepads.shared.hasFocus = { [weak self] in
-            guard let self, !self.options.background, !self.away, !self.stopping, !self.restarting, !self.sleep.manual,
-                  NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
-                  let screen = NSApp.keyWindow as? ScreenWindow else { return false }
-            return screen.isKeyWindow && screen.isVisible && screen.attachedSheet == nil
+            guard let self, !self.options.background, !self.stopping, !self.restarting else { return false }
+            return self.inputWindow != nil
         }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
@@ -522,11 +550,12 @@ final class App: NSObject, NSApplicationDelegate {
             if let a = self?.firstAccount { self?.control.send(Proto.account(a)) }
             Stutter.newBoot()
             if NSApp.isActive { self?.sendClipboard() }
-        }, onFrame: { [clipboard, sleep] kind, payload in
+        }, onFrame: { [weak self, clipboard] kind, payload in
             if kind == Proto.Kind.clip.rawValue { clipboard.feed(payload, from: bootControl) }
             if kind == Proto.Kind.suspended.rawValue {
                 DispatchQueue.main.async {
-                    if Bridge.current === bootControl { sleep.guestSuspended() }
+                    guard let self, Bridge.current === bootControl, !self.stopping, !self.restarting else { return }
+                    self.sleep.guestSuspended()
                 }
             }
             if kind == Proto.Kind.stats.rawValue { Stutter.stats(payload) }
@@ -537,6 +566,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private func finishBoot() {
+        desktopReturn.cancel()
+        sleep.reset()
         firstBootWatch?.invalidate()
         firstBootWatch = nil
         Bridge.setupReply = nil
@@ -577,6 +608,8 @@ final class App: NSObject, NSApplicationDelegate {
                 } else if !self.stopping, proc.terminationReason != .exit || proc.terminationStatus != 0 {
                     self.vmFailed(proc)
                 } else {
+                    // A normal shutdown inside Linux returns to the library.
+                    if !self.stopping, self.options.bundled { self.openAgain = true }
                     self.vmGone()
                 }
             }
@@ -600,7 +633,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     var canChangePresentation: Bool {
-        launched && !options.background && !away && !sleep.manual && !stopping && !restarting &&
+        launched && !options.background && guestVisible && !stopping && !restarting &&
             !changingPresentation && !windows.isEmpty && NSApp.modalWindow == nil &&
             library?.window.attachedSheet == nil && !windows.values.contains { $0.attachedSheet != nil }
     }
@@ -616,7 +649,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func changePresentation() {
+    func changePresentation(recovering: Bool = false) {
+        if !recovering { desktopReturn.cancel() }
         let screens = Screens.current()
         guard screens.count == windows.count,
               windows.allSatisfy({ screens[$0.key]?.id == slotDisplay[$0.key] }),
@@ -642,7 +676,7 @@ final class App: NSObject, NSApplicationDelegate {
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
         if options.windowed {
             windows.values.forEach { $0.orderFront(nil) }
-            focus.makeKeyAndOrderFront(nil)
+            if recovering { focus.recoverOnCurrentSpace() } else { focus.makeKeyAndOrderFront(nil) }
         } else {
             GuestSpace.restore(Array(windows.values), focus: focus)
         }
@@ -653,6 +687,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
         takeInput()
+        if !options.windowed { verifyReturn() }
         Gamepads.shared.focusChanged()
     }
 
@@ -714,7 +749,7 @@ final class App: NSObject, NSApplicationDelegate {
             control.send(Proto.displays(changes))
             sendNotches()
         }
-        guard !away else {
+        guard guestVisible else {
             // Screens that came while the settings show wait with the rest.
             windows.values.forEach { $0.orderOut(nil) }
             return
@@ -758,7 +793,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// system. In Linux that is the display the guest's cursor is on.
     func flipDisplayUnderPointer() {
         // With one display there is nothing to give: H is the way to macOS.
-        guard !options.windowed, !away, !NSApp.isHidden, NSScreen.screens.count > 1 else { return }
+        guard !options.windowed, guestVisible, !NSApp.isHidden, NSScreen.screens.count > 1 else { return }
         if NSApp.isActive, capture.on {
             let latest = cursorWindow().flatMap { w in windows.first { $0.value === w }?.key }
             guard let slot = latest ?? windows.keys.first, let id = slotDisplay[slot] else { return }
@@ -824,7 +859,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// The Mac's pointer came onto a display of Linux's while macOS had it:
     /// Linux takes it there, and the keys with it.
     func enterFromMac(_ w: ScreenWindow, at point: NSPoint) {
-        guard mixed, !options.windowed, !away, !NSApp.isHidden, !NSApp.isActive, !capture.on,
+        guard mixed, !options.windowed, guestVisible, !NSApp.isHidden, !NSApp.isActive, !capture.on,
               vm?.isRunning == true else { return }
         NSLog("Underlay: the pointer comes over to Linux")
         // The guest's cursor to where the Mac's came in, by the absolute
@@ -840,7 +875,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// another app is in front (a long first boot) takes over as its
     /// picture does.
     func takeInput() {
-        guard !away, !windows.isEmpty, !NSApp.isHidden, !options.background else { return }
+        guard guestVisible, !windows.isEmpty, !NSApp.isHidden, !options.background else { return }
         // Not from under a window of the app's own that has them (an alert).
         if NSApp.keyWindow == nil, NSApp.modalWindow == nil {
             (windows.values.first { $0.screen == NSScreen.main } ?? windows.values.first)?.makeKeyAndOrderFront(nil)
@@ -867,14 +902,32 @@ final class App: NSObject, NSApplicationDelegate {
         clipboardQueue.async { frames.forEach(control.send) }
     }
 
+    private var inputWindow: ScreenWindow? {
+        guard guestVisible, sessionActive, !hostSleeping, !changingPresentation,
+              NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
+              let window = NSApp.keyWindow as? ScreenWindow, window.attachedSheet == nil,
+              window.presentedOnCurrentDesktop else { return nil }
+        return window
+    }
+
+    private func reconcileInput() {
+        if inputWindow == nil {
+            if capture.on { windows.values.forEach { $0.view.input.releaseAll() } }
+            releasePointer()
+        } else {
+            takePointer()
+        }
+        Gamepads.shared.focusChanged()
+    }
+
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
-        guard !changingPresentation, !options.windowed, !options.background, !away, !capture.on, edgeBar == nil,
-              NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
-              let w = NSApp.keyWindow as? ScreenWindow, let screen = w.screen else { return }
+        guard !options.windowed, !options.background, !capture.on, edgeBar == nil,
+              let screen = inputWindow?.screen else { return }
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
         guard capture.on else { return }
+        recordDesktop(.capture)
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
         // A cursor set as the app comes to the front can be lost: set it
         // again once activation has settled.
@@ -903,6 +956,7 @@ final class App: NSObject, NSApplicationDelegate {
             w.view.overlay.hotSpot().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
         }
         capture.end(at: point)
+        recordDesktop(.release)
         windows.values.forEach { $0.view.overlay.show(false); $0.view.refreshCursor() }
     }
 
@@ -968,6 +1022,7 @@ final class App: NSObject, NSApplicationDelegate {
             self?.sendInput(device, events)
         }
         let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed)
+        win.onUserClose = { [weak self] in self?.parkGuest() }
         if options.windowed {
             win.installBar(on: screen, machine: options.bundled ? Machines.current : nil) { [weak self] action in
                 self?.performGuestAction(action)
@@ -981,13 +1036,14 @@ final class App: NSObject, NSApplicationDelegate {
         pacers[slot] = pacer
         win.view.overlay.show(capture.on)
         display.setLayer(win.view.tiles, pacer: pacer, overlay: win.view.overlay, for: UInt32(slot))
+        if !options.background { pacer.trackVisibility(of: win) }
         windows[slot] = win
         win.view.onRateChange = { [weak self] in self?.reattachLinks(slot) }
         display.trace.attach(slot, to: win.view)
         showHUD(slot)
         // Not while on macOS: showing a window would bring the app back.
         // Coming back to Linux shows every one of them.
-        if !away, !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
+        if guestVisible, !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
     }
 
     /// The stutter figures over a screen, as the "hud" default says.
@@ -1014,6 +1070,16 @@ final class App: NSObject, NSApplicationDelegate {
         exit(1)
     }
 
+    func switchDesktop() {
+        let showing = windows.values.contains { $0.presentedOnCurrentDesktop }
+        if guestVisible, showing, !NSApp.isHidden, NSApp.isActive || mixed {
+            hideEscape()
+            NSApp.hide(nil)
+        } else {
+            goToLinux()
+        }
+    }
+
     /// The app's own shortcuts, Ctrl-Opt-Cmd with: Q shuts the guest down
     /// and quits (again: stops it at once), H hides Underlay to get back to
     /// macOS, comma opens the settings, S suspends the guest, R restarts
@@ -1038,12 +1104,12 @@ final class App: NSObject, NSApplicationDelegate {
                 NSLog("Underlay: stopping the guest at once")
                 vm?.terminate()
             } else {
+                quitting = true
                 stop()
             }
             hideEscape()
         case 0x04:
-            hideEscape()
-            NSApp.hide(nil)
+            switchDesktop()
         case 0x2B:
             showLibrary(settings: true)
         case 0x01:
@@ -1158,7 +1224,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func startKeyTap() {
-        let tap = KeyTap(target: { NSApp.keyWindow.flatMap { ($0 as? ScreenWindow)?.view } },
+        let tap = KeyTap(target: { [weak self] in self?.inputWindow?.view },
                          chord: { [weak self] in self?.chord($0) == true })
         keyTap = tap
         tap.refresh()
@@ -1190,7 +1256,7 @@ final class App: NSObject, NSApplicationDelegate {
         NSApp.activate()
         switch alert.runModal() {
         case .alertFirstButtonReturn:
-            if !options.windowed, !away { NSApp.presentationOptions = App.guestPresentation }
+            if !options.windowed, guestVisible { NSApp.presentationOptions = App.guestPresentation }
             reboot()
         case .alertThirdButtonReturn:
             NSWorkspace.shared.activateFileViewerSelecting([Bundled.underlaydLog, Bundled.consoleLog])
@@ -1200,8 +1266,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// The guest has ended. With the library showing, the app opens again
-    /// on it, for another start; else the guest's end is the app's.
+    /// Each run owns one machine. Power Off reopens the library in a
+    /// fresh process. Explicit Quit ends both the guest and the app.
     func vmGone() {
         finishBoot()
         if vm?.isRunning == true { vm?.terminate() }
@@ -1211,10 +1277,29 @@ final class App: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    // Cmd-Tab has no reopen event. Give an empty activation a window
+    // without treating it as permission to resume a suspended desktop.
+    func applicationDidBecomeActive(_ notification: Notification) {
+        guard options.bundled, options.snapshots == nil, !options.background, !launched || parked else { return }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.launched || self.parked, !self.stopping, !self.quitting,
+                  NSApp.isActive, !NSApp.isHidden, NSApp.keyWindow == nil,
+                  NSApp.modalWindow == nil, self.library?.isVisible != true else { return }
+            self.showLibrary()
+        }
+    }
+
     /// A click on the Dock's icon: the library if it shows, else Linux.
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        if library?.isVisible == true { library?.window.makeKeyAndOrderFront(nil) } else if away { goToLinux() }
-        return true
+        guard options.bundled, !options.background else { return true }
+        if !launched || library?.isVisible == true {
+            if let library, library.isVisible { library.show() } else { showLibrary() }
+        } else {
+            goToLinux()
+        }
+        return false
     }
 
     func applicationWillTerminate(_ note: Notification) {
@@ -1225,7 +1310,9 @@ final class App: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if library?.model.cancelWriteBeforeQuit({ NSApp.terminate(nil) }) == true { return .terminateCancel }
         guard preparingBoot || vm?.isRunning == true else { return .terminateNow }
-        quitting = !openAgain
+        // Quit can arrive while a menu Power Off is still in progress.
+        openAgain = false
+        quitting = true
         stop()
         return .terminateCancel
     }
