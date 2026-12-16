@@ -1,0 +1,51 @@
+Mesa's static drirc generator drops kernel_driver. Without it the sandbox
+loader would select Zink even for a device other than virtio_gpu.
+
+--- a/src/util/driconf_static.py
++++ b/src/util/driconf_static.py
+@@ -69,6 +69,7 @@
+     def __init__(self, xml):
+         self.cname = cname('device')
+         self.driver = xml.attrib.get('driver', None)
++        self.kernel_driver = xml.attrib.get('kernel_driver', None)
+         self.device = xml.attrib.get('device', None)
+         self.applications = []
+         self.engines = []
+@@ -137,6 +138,7 @@
+ 
+ struct driconf_device {
+     const char *driver;
++    const char *kernel_driver;
+     const char *device;
+     unsigned num_engines;
+     const struct driconf_engine *engines;
+@@ -205,6 +207,9 @@
+ %    if device.driver:
+     .driver = "${device.driver}",
+ %    endif
++%    if device.kernel_driver:
++    .kernel_driver = "${device.kernel_driver}",
++%    endif
+ %    if device.device:
+     .device = "${device.device}",
+ %    endif
+--- a/src/util/xmlconfig.c
++++ b/src/util/xmlconfig.c
+@@ -1352,6 +1352,7 @@
+       const struct driconf_device *d = driconf[i];
+       const char *devattr[] = {
+          "driver", d->driver,
++         "kernel_driver", d->kernel_driver,
+          "device", d->device,
+          NULL
+       };
+--- a/src/util/meson.build
++++ b/src/util/meson.build
+@@ -252,6 +252,7 @@
+   endif
+ endforeach
+ 
++files_drirc += files('50-underlay-venus.conf')
+ drirc_gen = files('drirc_gen.py')
+ 
+ if with_tests

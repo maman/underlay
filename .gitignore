@@ -7,5 +7,6 @@
 # Package and image build outputs.
 /guest/*/src/
 /guest/*/pkg/
+/guest/underlay-guest/sandbox.tar
 *.pkg.tar.*
 /guest/image/builder.img
