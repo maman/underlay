@@ -5,9 +5,9 @@
 //! of every Wayland session with the Mac's (see `sessions`), and follow the
 //! Mac's time zone and scrolling direction (see `prefs`), and tell the host
 //! which ports are listened on (see `ports`), and run the commands the
-//! Mac's `underlay` asks for (see `exec`). What a desktop
-//! may want from the host (the notch) it publishes on the system bus as
-//! `org.underlay.Host`.
+//! Mac's `underlay` asks for (see `exec`), and share the Mac's camera with
+//! Linux (see `camera`). What a desktop may want from the host (the notch)
+//! it publishes on the system bus as `org.underlay.Host`.
 //!
 //! It connects to the host over vsock, and connects again whenever the
 //! connection ends or cannot be made.
@@ -17,11 +17,17 @@ mod account;
 #[cfg(target_os = "linux")]
 mod bus;
 #[cfg(target_os = "linux")]
+mod camera;
+#[cfg(target_os = "linux")]
 mod clipboard;
+#[cfg(target_os = "linux")]
+mod create;
 #[cfg(target_os = "linux")]
 mod desk;
 #[cfg(target_os = "linux")]
 mod exec;
+#[cfg(target_os = "linux")]
+mod gamepad;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
@@ -43,9 +49,15 @@ mod scroll;
 #[cfg(target_os = "linux")]
 mod sessions;
 #[cfg(target_os = "linux")]
+mod setup;
+#[cfg(any(target_os = "linux", test))]
+mod shares;
+#[cfg(target_os = "linux")]
 mod touch;
 #[cfg(target_os = "linux")]
 mod unlock;
+#[cfg(target_os = "linux")]
+mod usb;
 #[cfg(target_os = "linux")]
 mod xselection;
 #[cfg(target_os = "linux")]
@@ -71,14 +83,13 @@ fn main() {
         Some("touch") => touch::main(),
         // From the initramfs: the Mac's key for an encrypted disk.
         Some("unlock") => unlock::main(&args[2..]),
-        // What the app's "Encrypt" does, by hand.
-        Some("disk-prepare") => match unlock::prepare(args.get(2).map(String::as_str).unwrap_or("")) {
-            Ok(()) => println!("the next start encrypts the disk"),
-            Err(e) => {
-                eprintln!("underlay-agent: {e}");
+        Some("share-change") => println!("{}", shares::change(&args[2..])),
+        Some("disk-create") => {
+            if let Err(e) = create::create(&args[2..]) {
+                eprintln!("underlay-agent: {e:#}");
                 std::process::exit(1);
             }
-        },
+        }
         // One session's scrolling direction, as that session's user.
         Some("scroll") => scroll::main(),
         // One session's Plasma panels, after the outputs changed.

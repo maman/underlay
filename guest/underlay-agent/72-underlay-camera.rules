@@ -1,0 +1,5 @@
+# PipeWire keeps the capabilities it saw at its first probe. Keep users away
+# from the camera's device until the agent has attached its producer and
+# v4l_id reports capture. Loopback devices have no parent, so hardware that
+# gets the name video63 is left alone.
+ACTION=="add|change", SUBSYSTEM=="video4linux", KERNEL=="video63", DEVPATH=="/devices/virtual/video4linux/*", ENV{ID_V4L_CAPABILITIES}!="*:capture:*", MODE:="0600", TAG-="uaccess"

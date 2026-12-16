@@ -3,10 +3,9 @@
 # command as helpers, the
 # vendored libraries with every non-system library they load, the Vulkan
 # driver's manifest, the guest image packed for first run, our guest
-# packages as a pacman repository the guest updates from and as the kit a
-# guest that is not Arch takes them from, and Metal shader sources to
-# compile at start. Signed ad hoc; a release signs again with a
-# Developer ID.
+# packages as a pacman repository the guest updates from, and Metal shader
+# sources to compile at start. Signed ad hoc; a release signs again with
+# a Developer ID.
 #
 #   dist/bundle.sh [-i disk.img | -k Image -b builder.img] [-p packages-dir]
 #                  [-s shaders-dir] [-o target/Underlay.app]
@@ -15,7 +14,7 @@
 # the bundle, some 500 MB of it. -k and -b put the image builder there
 # instead (the kernel and guest/image/make-builder.sh's initramfs), and the
 # app builds the image on first run from the network, with the packages of
-# -p: Arch from its tarball, the other distributions from their own images. With neither the bundle only runs with arguments. Without -p the guest
+# -p. With neither the bundle only runs with arguments. Without -p the guest
 # keeps the packages it has. -s takes a shader log (underlayd --shader-log) gathered
 # with the same Mesa; without it a new install compiles shaders as it
 # meets them.
@@ -31,6 +30,7 @@ rm -rf "$app"
 c=$app/Contents
 mkdir -p "$c/MacOS" "$c/Helpers" "$c/Frameworks" "$c/Resources/vulkan"
 
+cp "$root/host/.build/release/underlay-usb" "$c/Helpers/"
 cp "$root/host/.build/release/Underlay" "$c/MacOS/Underlay"
 cp "$root/target/release/underlayd" "$root/target/release/underlay" "$prefix/bin/gvproxy" "$c/Helpers/"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
@@ -51,6 +51,8 @@ cat > "$c/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppleEventsUsageDescription</key><string>Linux's media keys and panels pause, play and skip what plays in this application.</string>
     <key>NSMicrophoneUsageDescription</key><string>Linux apps that record sound get the microphone while they record.</string>
+    <key>NSCameraUsageDescription</key><string>Linux apps that use a camera get the Mac's camera while they use it.</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key><true/>
 </dict>
 </plist>
 EOF
@@ -61,15 +63,23 @@ swift "$root/dist/icon/icon.swift" "$root/dist/icon/tux.svg" "$iconset"
 iconutil -c icns "$iconset" -o "$c/Resources/AppIcon.icns"
 rm -rf "$(dirname "$iconset")"
 cp "$root/dist/icon/tux.svg" "$c/Resources/logo.svg"
-# Each distribution's logo, where the app has one; Tux stands for the rest.
-mkdir -p "$c/Resources/distros"
-cp "$root"/dist/distros/*.svg "$c/Resources/distros/"
 
 # Libraries: the vendored ones and, transitively, whatever they load from
 # outside the system, each referred to as @rpath/<name>.
 python3 - "$c" "$prefix/lib" <<'EOF'
-import os, shutil, subprocess, sys
+import hashlib, os, plistlib, shutil, subprocess, sys
 contents, vendor = sys.argv[1:]
+info = os.path.join(contents, "Info.plist")
+with open(info, "rb") as f:
+    metadata = plistlib.load(f)
+builds = {}
+for label, name in (("KosmicKrisp", "libvulkan_kosmickrisp.dylib"),
+                    ("libkrun", "libkrun-efi.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib")):
+    with open(os.path.join(vendor, name), "rb") as f:
+        builds[label] = hashlib.sha256(f.read()).hexdigest()[:16]
+metadata["UnderlayGraphicsBuilds"] = builds
+with open(info, "wb") as f:
+    plistlib.dump(metadata, f)
 fw = os.path.join(contents, "Frameworks")
 def deps(path):
     out = subprocess.run(["otool", "-L", path], capture_output=True, text=True, check=True).stdout
@@ -154,7 +164,11 @@ if not sdks:
 if sdks:
     have = {"dyld_stub_binder"}
     for t in glob.glob(sdks[-1] + "/usr/lib/system/*.tbd") + [sdks[-1] + "/usr/lib/libSystem.B.tbd"]:
-        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", open(t, errors="ignore").read()))
+        exports = open(t, errors="ignore").read()
+        have |= set(re.findall(r"[\s\[,'\"](_[\w$.]+)", exports))
+        for group in re.findall(r"objc-classes:\s*\[([^]]*)\]", exports):
+            for name in re.findall(r"[\w$.]+", group):
+                have.update(["_OBJC_CLASS_$_" + name, "_OBJC_METACLASS_$_" + name])
     bad = []
     for p in [os.path.join(fw, b) for b in names.values()] + glob.glob(os.path.join(contents, "Helpers", "*")):
         out = subprocess.run(["nm", "-m", "-u", p], capture_output=True, text=True).stdout
@@ -191,23 +205,7 @@ if [ -n "$kernel$builder" ]; then
     mkdir -p "$c/Resources/builder"
     "$c/MacOS/Underlay" --pack-image "$kernel" "$c/Resources/builder/Image.lzfse"
     cp "$builder" "$c/Resources/builder/builder.img"
-    cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$c/Resources/builder/"
-    cp -R "$root/guest/image/keys" "$c/Resources/builder/keys"
-    # What a guest that is not Arch has of ours, and the kernel's modules.
-    echo "guest kit from $packages"
-    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit"
-    # The app boots the kernel of -k with the modules of -p's package: a
-    # guest whose kernel has none of its modules has no display and no agent.
-    release=$(cat "$c/Resources/kit/release")
-    grep -aq "Linux version $release " "$kernel" || {
-        echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
-    # The installer loads its network driver from its own modules: of
-    # another release, it has no network and no download succeeds.
-    zstd -dqc < <(python3 -c '
-import sys; d = open(sys.argv[1], "rb").read(); i = d.find(b"TRAILER!!!") + 10
-while d[i] == 0: i += 1
-sys.stdout.buffer.write(d[i:])' "$builder") | cpio -it 2>/dev/null | grep -q "^usr/lib/modules/$release/" || {
-        echo "$builder does not hold the modules of $release" >&2; exit 1; }
+    cp "$root/guest/image/build-image.sh" "$c/Resources/builder/build-image.sh"
 fi
 
 if [ -n "$packages" ]; then
@@ -227,11 +225,18 @@ fi
 # name), in SIGN_KEYCHAIN if that is set. macOS keeps an app's permissions
 # (Accessibility, the microphone) by its signature: an ad hoc build is a
 # new app to it each time, one signed with the same certificate is not.
+#
+# SIGN_RUNTIME=1 signs with the hardened runtime and a timestamp, which
+# Apple asks of what it notarizes. Only with a Developer ID: the runtime
+# loads a library only if the same team signed it, and an ad hoc or
+# self-signed signature has no team. It also takes the microphone and
+# AppleScript from a process without the entitlement for them.
 sign=(-s "${SIGN_IDENTITY:--}" -f)
 [ -n "${SIGN_KEYCHAIN:-}" ] && sign+=(--keychain "$SIGN_KEYCHAIN")
+[ -n "${SIGN_RUNTIME:-}" ] && sign+=(--options runtime --timestamp)
 for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay"; do
     codesign "${sign[@]}" "$f"
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
-codesign "${sign[@]}" "$app"
+codesign "${sign[@]}" --entitlements "$root/dist/underlay.entitlements" "$app"
 echo "built $app"

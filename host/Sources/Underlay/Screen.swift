@@ -5,6 +5,18 @@ import AppKit
 final class ScreenView: NSView {
     let input: InputTranslator
     let capture: PointerCapture
+    /// A hidden view may have no window.screen. Remember the panel's
+    /// requested rate across ordering out, reattachment and sleep.
+    private(set) var preferredRate: CAFrameRateRange = .default
+    var onRateChange: (() -> Void)?
+
+    func setRefreshRate(_ hz: Int) {
+        guard hz > 0, Float(hz) != preferredRate.preferred else { return }
+        let fps = Float(hz)
+        preferredRate = CAFrameRateRange(minimum: fps, maximum: fps, preferred: fps)
+        onRateChange?()
+    }
+
     /// The guest's cursor, drawn while the guest owns the pointer.
     let overlay = CursorOverlay()
     /// The guest's screen.
@@ -44,7 +56,7 @@ final class ScreenView: NSView {
     required init?(coder: NSCoder) { fatalError() }
 
     /// Motion while the guest has the pointer, as the event gives it.
-    var onCapturedMotion: ((CGFloat, CGFloat) -> Void)?
+    var onCapturedMotion: ((CGFloat, CGFloat, Bool) -> Void)?
     /// The Mac's pointer came onto the view, at this point of it.
     var onEntered: ((NSPoint) -> Void)?
 
@@ -58,18 +70,30 @@ final class ScreenView: NSView {
     /// The guest's cursor as the host's, while macOS has the pointer: it
     /// follows the mouse with no frame of delay. Hidden while the guest
     /// draws its own or has none.
-    private var cursor: NSCursor?
+    private(set) var cursor: NSCursor?
+    private var cursorShape: (image: CGImage, hot: CGPoint)?
+    private var cursorScale: CGFloat = 0
 
     /// Sets the guest's cursor from its pixels, which are the scanout's.
     func setCursor(_ c: (image: CGImage, hot: CGPoint)?) {
-        if let c {
-            let scale = window?.backingScaleFactor ?? 2
-            let size = NSSize(width: CGFloat(c.image.width) / scale, height: CGFloat(c.image.height) / scale)
-            cursor = NSCursor(image: NSImage(cgImage: c.image, size: size),
-                              hotSpot: NSPoint(x: c.hot.x / scale, y: c.hot.y / scale))
-        } else {
+        cursorShape = c
+        cursorScale = 0
+        if c == nil {
             cursor = nil
+            refreshCursor()
+        } else {
+            fitCursor()
         }
+    }
+
+    private func fitCursor() {
+        guard let c = cursorShape else { return }
+        let scale = tiles.pointsPerPixel(in: bounds) ?? 1 / (window?.backingScaleFactor ?? 2)
+        guard scale != cursorScale else { return }
+        cursorScale = scale
+        let size = NSSize(width: CGFloat(c.image.width) * scale, height: CGFloat(c.image.height) * scale)
+        cursor = NSCursor(image: NSImage(cgImage: c.image, size: size),
+                          hotSpot: NSPoint(x: c.hot.x * scale, y: c.hot.y * scale))
         refreshCursor()
     }
 
@@ -106,6 +130,7 @@ final class ScreenView: NSView {
         super.layout()
         tiles.relayout()
         overlay.relayout()
+        fitCursor()
         hud.place(in: bounds, scale: window?.backingScaleFactor ?? 2)
     }
 
@@ -115,7 +140,7 @@ final class ScreenView: NSView {
             // front, and the parked cursor never moves to ask again.
             if NSCursor.current != blank { blank.set() }
             capture.moved(e)
-            onCapturedMotion?(e.deltaX, e.deltaY)
+            onCapturedMotion?(e.deltaX, e.deltaY, capture.dragging(e.type, buttons: NSEvent.pressedMouseButtons))
         } else {
             input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds))
         }
@@ -171,6 +196,96 @@ private final class BelowNotch: NSView {
 
 final class ScreenWindow: NSWindow, NSWindowDelegate {
     let view: ScreenView
+    private var bar: WindowBar?
+    private var windowedPlacement: (frame: NSRect, display: String)?
+    private static let titledStyle: NSWindow.StyleMask = [.titled, .resizable, .closable, .miniaturizable]
+
+    /// Keep the view and its live scanout, cursor, input translator and HUD.
+    /// The covering frame must never become the saved window position.
+    func setCovering(_ covering: Bool, on screen: NSScreen, machine: Machine?,
+                     action: @escaping (GuestAction) -> Void) {
+        guard styleMask.contains(.titled) == covering else { return }
+        view.input.releaseAll()
+        if isMiniaturized { deminiaturize(nil) }
+        if covering {
+            windowedPlacement = (frame, Screens.key(self.screen ?? screen))
+            if !frameAutosaveName.isEmpty {
+                saveFrame(usingName: frameAutosaveName)
+                setFrameAutosaveName("")
+            }
+            toolbar = nil
+            bar = nil
+            styleMask = .borderless
+            configureCovering()
+            cover(screen)
+        } else {
+            level = .normal
+            collectionBehavior = [.fullScreenNone]
+            styleMask = Self.titledStyle
+            hasShadow = true
+            installBar(on: screen, machine: machine, action: action)
+        }
+        makeFirstResponder(view)
+        view.refreshCursor()
+    }
+
+    private func configureCovering() {
+        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+        // GuestSpace.restore orders each off-Space scanout back in.
+        collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
+        hasShadow = false
+    }
+
+    func installBar(on screen: NSScreen, machine: Machine?, action: @escaping (WindowBar.Action) -> Void) {
+        guard styleMask.contains(.titled) else { return }
+        let desktop = machine?.desktop.flatMap(Desktop.init(name:))
+        let detail = desktop.flatMap { $0 == .none ? nil : $0.title }
+        let logo = machine.flatMap { DistroMark.logo($0.distro ?? "linux") }
+        bar = WindowBar(window: self, name: machine?.name ?? "Linux", desktop: detail,
+                        logo: logo, managed: machine != nil, action: action)
+        // Each scanout remembers its window independently of fullscreen.
+        cover(screen)
+        let key = machine.map { "Guest-\($0.id)-\(Screens.key(screen))" }
+        defer { if let key { setFrameAutosaveName(key) } }
+        let initial = frame
+        let chrome = frame.height - contentRect(forFrameRect: frame).height
+        let saved: NSRect
+        let destination: NSScreen
+        if let placement = windowedPlacement {
+            saved = placement.frame
+            destination = NSScreen.screens.first { Screens.key($0) == placement.display } ?? screen
+        } else if let key, setFrameUsingName(key, force: true) {
+            saved = frame
+            destination = self.screen ?? screen
+        } else {
+            return
+        }
+        let restored = WindowPlacement.guest(saved, in: destination.visibleFrame, aspect: screen.frame.size, chrome: chrome)
+        setFrame(restored ?? initial, display: true)
+    }
+
+    func windowDidResize(_ notification: Notification) {
+        bar?.resize(to: frame.width)
+    }
+
+    // Switching to a sheet or another scanout can take the key window
+    // away without the app itself resigning active.
+    func windowDidResignKey(_ notification: Notification) {
+        view.input.releaseAll()
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        view.input.releaseAll()
+    }
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        guard let bar, bar.managed else { return }
+        let name = Machines.current.name
+        if title != name {
+            title = name
+            bar.rename(name)
+        }
+    }
 
     /// Covering windows take the whole panel, the rows beside the notch
     /// included; macOS's own full screen stops below the notch. They sit
@@ -178,7 +293,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
     init(screen: NSScreen, input: InputTranslator, capture: PointerCapture, covering: Bool, topInset: CGFloat) {
         view = ScreenView(frame: NSRect(origin: .zero, size: screen.frame.size), input: input, capture: capture)
         super.init(contentRect: screen.frame,
-                   styleMask: covering ? [.borderless] : [.titled, .resizable, .closable, .miniaturizable],
+                   styleMask: covering ? [.borderless] : Self.titledStyle,
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true

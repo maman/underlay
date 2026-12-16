@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use underlay_proto::agent::Msg;
 
@@ -30,10 +30,29 @@ struct Inner {
     host: Option<File>,
     /// `underlay-agent suspend` processes waiting for the Mac to wake.
     waiting: Vec<UnixStream>,
+    /// How many times every suspend has ended: the Mac woke, or the host
+    /// came or went. Only [`Suspend::woke`] and [`Suspend::set_host`] count
+    /// it. A suspend reads it when it is asked for, and gives up if it has
+    /// moved by the time the host would be told: the end it would wait for
+    /// has already come.
+    endings: u64,
+}
+
+#[derive(Default)]
+struct Shared {
+    state: Mutex<Inner>,
+    /// Held by one suspend at a time, from before it asks the camera until
+    /// it has told the host or given up. Two suspends can overlap, as when
+    /// the Mac's sleep arrives while the guest's own suspend is under way;
+    /// one at a time, the later one never sees the earlier one's steps. A
+    /// wake and a host change never take it: a suspend holds it across the
+    /// camera wait, and the agent's main loop must not wait for the camera.
+    /// It is never taken while `state` is held.
+    gate: Mutex<()>,
 }
 
 #[derive(Clone, Default)]
-pub struct Suspend(Arc<Mutex<Inner>>);
+pub struct Suspend(Arc<Shared>);
 
 impl Suspend {
     pub fn start(&self) {
@@ -56,45 +75,98 @@ impl Suspend {
     }
 
     pub fn set_host(&self, host: Option<File>) {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.state.lock().unwrap();
         inner.host = host;
+        inner.endings += 1;
         if inner.host.is_none() {
             // Nobody is left to say the Mac woke.
             inner.waiting.clear();
+            crate::camera::woke();
         }
     }
 
     /// systemd reached the sleep itself: tell the host, and keep the
     /// caller waiting. Without a host it returns at once.
+    ///
+    /// The camera is blanked first, since the Mac may sleep as soon as the
+    /// host is told (see [`Suspend::prepare`]). A suspend the Mac woke from
+    /// in the meantime ends at once, and the host is not told.
     fn suspended(&self, caller: UnixStream) {
-        let mut inner = self.0.lock().unwrap();
+        let asked = self.endings();
+        let Some((_gate, mut inner)) = self.prepare(asked) else {
+            return eprintln!("the Mac woke while suspending; the suspend ends at once");
+        };
         if tell(&mut inner.host) {
             eprintln!("suspended; waiting for the Mac to wake");
             inner.waiting.push(caller);
         } else {
             eprintln!("no host to sleep; the suspend ends at once");
+            crate::camera::woke();
         }
     }
 
-    /// The Mac woke (the host set the clock): suspends end.
+    /// The count of endings, read when a suspend is asked for.
+    fn endings(&self) -> u64 {
+        self.0.state.lock().unwrap().endings
+    }
+
+    /// Has the camera blank its device for a suspend asked for when the
+    /// count of endings was `asked`, then returns the gate and the state,
+    /// which the caller holds while it tells the host. `None` if a wake or
+    /// a host change came after the ask, so that suspend has already ended.
+    ///
+    /// The count is read by the caller when the suspend is asked for, before
+    /// the gate, so a wake while this suspend waits in line ends it too. The
+    /// camera is waited for without the state, which the agent's main loop
+    /// takes, so a wake can also come during that wait. Its wake to the
+    /// camera may then have gone before the suspend, so the camera is woken
+    /// again.
+    fn prepare(&self, asked: u64) -> Option<(MutexGuard<'_, ()>, MutexGuard<'_, Inner>)> {
+        let gate = self.0.gate.lock().unwrap();
+        if self.0.state.lock().unwrap().endings != asked {
+            // The camera was not asked, so it owes no wake.
+            return None;
+        }
+        crate::camera::suspended();
+        let inner = self.0.state.lock().unwrap();
+        if inner.endings == asked {
+            Some((gate, inner))
+        } else {
+            crate::camera::woke();
+            None
+        }
+    }
+
+    /// The Mac woke (the host set the clock): suspends end, also one still
+    /// waiting for the camera.
     pub fn woke(&self) {
-        let mut inner = self.0.lock().unwrap();
+        let mut inner = self.0.state.lock().unwrap();
+        inner.endings += 1;
         if !inner.waiting.is_empty() {
             eprintln!("the Mac woke; resuming");
             inner.waiting.clear();
         }
+        crate::camera::woke();
     }
 
     /// The Mac is about to sleep: suspend as the desktop sees it. If
     /// logind will not (an inhibitor, sleep turned off), the Mac is not
     /// kept waiting.
     pub fn mac_sleeping(&self) {
+        // Read now, not after systemctl, which can take a while: a wake in
+        // that time ends this suspend before the host is told of it.
+        let ask = self.endings();
         let me = self.clone();
         let _ = std::thread::Builder::new().name("mac-sleeping".into()).spawn(move || {
             let asked = Command::new("systemctl").args(["suspend", "--no-block"]).status();
             if !asked.is_ok_and(|s| s.success()) {
                 eprintln!("the Mac is sleeping and systemd would not suspend; letting it go");
-                tell(&mut me.0.lock().unwrap().host);
+                let Some((_gate, mut inner)) = me.prepare(ask) else {
+                    return eprintln!("the Mac woke before the host was told");
+                };
+                if !tell(&mut inner.host) {
+                    crate::camera::woke();
+                }
             }
         });
     }

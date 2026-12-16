@@ -1,0 +1,17 @@
+Underlay 0.3.0
+
+The setup and library views were captured from Underlay on macOS with
+sample machines. The demo combines a ScreenCaptureKit window recording,
+Fedora Linux 45 with KDE Plasma in Underlay, and the Arch Linux Hyprland
+and macOS sequence from the original Underlay demo. The spinning cube
+is the Vulkan Tools vkcube sample.
+
+Altai by Alesya Khoteeva, from KDE Plasma Workspace Wallpapers
+https://invent.kde.org/plasma/plasma-workspace-wallpapers/-/tree/master/Altai
+https://creativecommons.org/licenses/by-sa/4.0/
+
+Altai appears as the desktop wallpaper in the recording and screenshots.
+The wallpaper is available under CC BY-SA 4.0.
+
+The distribution logos come from the Underlay app. Arch Linux, Fedora,
+Ubuntu and Debian retain their respective marks.

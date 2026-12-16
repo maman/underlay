@@ -6,6 +6,7 @@
 // cable out, given to macOS) is reported to the guest as disconnected.
 import AppKit
 import CoreGraphics
+import IOKit.graphics
 
 struct ScreenMode: Equatable {
     var width: Int
@@ -15,10 +16,49 @@ struct ScreenMode: Equatable {
     var heightMM: Int
     var topInset: CGFloat = 0
 
+    /// A scaled macOS desktop can have a backing store much larger than
+    /// the actual panel. Keep its aspect ratio, rotation, refresh and EDID.
+    func capped(to panel: CGSize) -> Self {
+        guard width > 0, height > 0, panel.width > 0, panel.height > 0 else { return self }
+        let landscape = width >= height
+        let long = max(panel.width, panel.height), short = min(panel.width, panel.height)
+        let factor = min((landscape ? long : short) / CGFloat(width),
+                         (landscape ? short : long) / CGFloat(height))
+        guard factor < 1 else { return self }
+        var mode = self
+        mode.width = max(1, Int((CGFloat(width) * factor).rounded()))
+        mode.height = max(1, Int((CGFloat(height) * factor).rounded()))
+        return mode
+    }
+
     /// underlayd's --display: the size goes into the display's EDID, from
     /// which Linux's desktops choose a scale.
     var arg: String {
         "\(width)x\(height)@\(hz)" + (widthMM > 0 && heightMM > 0 ? "/\(widthMM)x\(heightMM)" : "")
+    }
+}
+
+/// A mode’s backing pixels can exceed the physical panel. A mode
+/// matching its logical size gives us an unscaled fallback for monitors
+/// whose driver does not identify a native timing.
+struct PanelTiming {
+    let pixels: CGSize
+    let points: CGSize
+    let native: Bool
+
+    static func panel(in timings: [Self], desktop: CGSize) -> CGSize? {
+        func largest(_ candidates: [Self]) -> CGSize? {
+            candidates.map(\.pixels).max { $0.width * $0.height < $1.width * $1.height }
+        }
+        let valid = timings.filter { $0.pixels.width > 0 && $0.pixels.height > 0 }
+        if let native = largest(valid.filter(\.native)) { return native }
+        // Some incomplete lists contain only small compatibility modes.
+        // Never shrink below the visible desktop based on those.
+        return largest(valid.filter {
+            $0.points == $0.pixels &&
+                max($0.pixels.width, $0.pixels.height) >= max(desktop.width, desktop.height) &&
+                min($0.pixels.width, $0.pixels.height) >= min(desktop.width, desktop.height)
+        })
     }
 }
 
@@ -66,23 +106,10 @@ enum Screens {
         return "display-\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
     }
 
-    /// The camera housing's depth at the top of a display, in points: the
-    /// safe area macOS reports for it. Zero for a display without one.
-    /// Connected displays are judged by this, not by being the built-in panel.
-    static func notchInset(_ screen: NSScreen) -> CGFloat {
-        max(0, screen.safeAreaInsets.top)
-    }
-
-    /// The connected displays that have a camera housing, by their names.
-    static var notchedDisplays: [String] {
-        var seen = Set<String>()
-        return NSScreen.screens.filter { notchInset($0) > 0 }.map(\.localizedName).filter { seen.insert($0).inserted }
-    }
-
     static func mode(_ screen: NSScreen, hideNotch: Bool) -> ScreenMode {
         let scale = screen.backingScaleFactor
         let mm = CGDisplayScreenSize(id(screen))
-        let top = hideNotch ? notchInset(screen) : 0
+        let top = hideNotch && CGDisplayIsBuiltin(id(screen)) != 0 ? screen.safeAreaInsets.top : 0
         let height = screen.frame.height - top
         return ScreenMode(width: Int(screen.frame.width * scale), height: Int(height * scale),
                           hz: max(screen.maximumFramesPerSecond, 60),
@@ -90,12 +117,12 @@ enum Screens {
                           topInset: top)
     }
 
-    /// The camera housing at the top of a notched display, in the scanout's
+    /// The camera housing at the top of a MacBook's panel, in the scanout's
     /// pixels, origin top left: the gap between the two unobscured top
     /// corners, as deep as the safe area's top inset. Nil for a screen
     /// without one.
     static func notch(_ screen: NSScreen) -> (x: Int, width: Int, height: Int)? {
-        let top = notchInset(screen)
+        let top = screen.safeAreaInsets.top
         guard top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
             return nil
         }
@@ -145,18 +172,7 @@ enum Screens {
         UserDefaults.standard.set(known.mapValues(\.dictionary), forKey: storeKey)
     }
 
-    /// A machine with displays of its own keeps the choice in its record;
-    /// otherwise it is the app's, for every machine.
     static func setOwner(_ owner: Owner, of key: String) {
-        if var own = Machines.current.displays {
-            own[key] = owner.rawValue
-            Machines.update { $0.displays = own }
-        } else {
-            setDefaultOwner(owner, of: key)
-        }
-    }
-
-    static func setDefaultOwner(_ owner: Owner, of key: String) {
         var known = load()
         var k = known[key] ?? Known([:], fallback: newOwner)
         k.owner = owner
@@ -168,12 +184,8 @@ enum Screens {
     /// its scanout. A display keeps the scanout it had; one that never had
     /// any takes a scanout no known display remembers, and failing that the
     /// one of the display that has been away longest.
-    /// `defaults`: as the app's settings have it, whatever the current
-    /// machine's own say; nothing is written then.
-    static func connected(defaults: Bool = false) -> [ConnectedDisplay] {
+    static func connected() -> [ConnectedDisplay] {
         var known = load()
-        let own = defaults ? nil : Machines.current.displays
-        func owner(_ key: String) -> Owner { own?[key].flatMap(Owner.init) ?? known[key]!.owner }
         let before = known.mapValues(\.dictionary) as NSDictionary
         let now = Date().timeIntervalSince1970
         let screens = NSScreen.screens.map { (key: key($0), screen: $0) }
@@ -187,7 +199,7 @@ enum Screens {
         let present = Set(screens.map(\.key))
         var taken = Set<Int>()
         var slots: [String: Int] = [:]
-        let linux = screens.filter { owner($0.key) == .linux }
+        let linux = screens.filter { known[$0.key]!.owner == .linux }
         for s in linux where s.key == "built-in" {
             slots[s.key] = builtIn
             taken.insert(builtIn)
@@ -214,11 +226,33 @@ enum Screens {
             taken.insert(slot)
         }
         for (key, slot) in slots { known[key]!.slot = slot }
-        if !defaults, !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
+        if !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
         return screens.map {
             ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
-                             owner: owner($0.key), slot: slots[$0.key])
+                             owner: known[$0.key]!.owner, slot: slots[$0.key])
         }
+    }
+
+    /// Reserve existing Linux outputs before assigning new ones. A screen
+    /// temporarily handed to macOS still has a remembered slot. Reuse that
+    /// slot only when no unused or older one is available.
+    static func assignSlots(_ linux: [String], remembered: [String: (slot: Int?, seen: Double)]) -> [String: Int] {
+        var free = Set(1..<count)
+        var slots: [String: Int] = [:]
+        if linux.contains("built-in") { slots["built-in"] = builtIn }
+        for key in linux where slots[key] == nil {
+            if let slot = remembered[key]?.slot, free.remove(slot) != nil { slots[key] = slot }
+        }
+        var claims: [Int: Double] = [:]
+        for k in remembered.values {
+            if let slot = k.slot { claims[slot] = max(claims[slot] ?? 0, k.seen) }
+        }
+        for key in linux where slots[key] == nil {
+            guard let slot = free.min(by: { (claims[$0] ?? 0, $0) < (claims[$1] ?? 0, $1) }) else { break }
+            free.remove(slot)
+            slots[key] = slot
+        }
+        return slots
     }
 
     /// The display on each scanout now.

@@ -14,8 +14,10 @@ mod hostopen;
 mod input;
 mod krun;
 mod mach;
+mod lan;
 mod pacing;
 mod shaders;
+mod shares;
 
 use anyhow::{Context, Result, bail};
 use clap::Parser;
@@ -32,11 +34,10 @@ enum Pace {
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// Guest kernel, a raw arm64 Image, booted directly. Without one the
-    /// VM's EFI firmware boots the disk, as a PC would.
+    /// Guest kernel, a raw arm64 Image, booted directly.
     #[arg(long)]
-    kernel: Option<PathBuf>,
-    #[arg(long, requires = "kernel")]
+    kernel: PathBuf,
+    #[arg(long)]
     initrd: Option<PathBuf>,
     /// Kernel command line, with --kernel.
     #[arg(long, default_value = "console=hvc0 root=/dev/vda rw rootwait")]
@@ -49,6 +50,12 @@ struct Args {
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 8192)]
     memory: u32,
+    /// Use libkrun’s default page reporting for diagnostic comparisons.
+    #[arg(long)]
+    no_reclaim_memory: bool,
+    /// Expose EL2 to Linux for KVM on supported Apple Silicon.
+    #[arg(long)]
+    nested: bool,
     /// Displays, as WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT mm][,off], one scanout
     /// each in order. The app turns them on and off as screens come and go;
     /// ",off" starts one disconnected. The size in millimetres goes into
@@ -63,6 +70,9 @@ struct Args {
     /// Network through a vfkit-style unixgram socket (gvproxy -listen-vfkit).
     #[arg(long)]
     net: Option<PathBuf>,
+    /// Use an existing socket_vmnet bridge in place of gvproxy.
+    #[arg(long, conflicts_with_all = ["net", "forward"])]
+    bridge_socket: Option<PathBuf>,
     /// Where KosmicKrisp logs the shaders it compiles; compiled again at
     /// start so Metal's cache has them before the guest asks (shaders.rs).
     #[arg(long)]
@@ -70,6 +80,9 @@ struct Args {
     /// More shader sources to compile at start, as the log holds them.
     #[arg(long = "shader-seed")]
     shader_seeds: Vec<PathBuf>,
+    /// Enable live folder changes on the authenticated app control channel.
+    #[arg(long, requires = "control")]
+    live_shares: bool,
     /// Shares a host directory as virtiofs: TAG=PATH.
     #[arg(long = "share")]
     shares: Vec<String>,
@@ -91,6 +104,14 @@ struct Args {
     /// command to place itself.
     #[arg(long)]
     exec: Option<PathBuf>,
+    /// A socket to make, whose connections reach the camera port of the
+    /// guest's agent: the app asks there which frame Linux wants next.
+    #[arg(long)]
+    camera: Option<PathBuf>,
+    /// The folder of the camera's frame file, which the app writes each
+    /// frame into and the guest maps, read-only.
+    #[arg(long, value_name = "DIR")]
+    camera_share: Option<PathBuf>,
     /// Lets the guest have the Mac open a web address, or show a shared
     /// file in the Finder (`mac-open` there).
     #[arg(long)]
@@ -99,6 +120,13 @@ struct Args {
     /// to the front (`mac-open --app`): `apps.tsv` and an icon for each.
     #[arg(long, value_name = "DIR")]
     mac_apps: Option<PathBuf>,
+    /// Provision just this LUKS volume in the isolated installer. Read
+    /// the random key and recovery passphrase from the app's stdin pipe.
+    #[arg(long, requires = "initrd", conflicts_with_all = ["unlock_volume", "disk_key_file", "disk_pass_file"])]
+    create_volume: Option<String>,
+    /// Let the app answer early boot requests only for this LUKS volume.
+    #[arg(long, requires = "initrd", conflicts_with_all = ["disk_key_file", "disk_pass_file"])]
+    unlock_volume: Option<String>,
     /// A file holding the key of the guest's encrypted disk, for its
     /// initramfs, in place of asking the app (and so the keychain).
     #[arg(long, value_name = "FILE")]
@@ -210,6 +238,7 @@ fn parse_owner(s: &str) -> Result<(u32, u32), String> {
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let args = Args::parse();
+    let shares = shares::parse(&args.shares, &args.shares_ro)?;
     if args.displays.len() > underlay_proto::MAX_SCANOUTS as usize {
         bail!("at most {} displays", underlay_proto::MAX_SCANOUTS);
     }
@@ -231,6 +260,7 @@ fn main() -> Result<()> {
     // SAFETY: still single-threaded; the Vulkan loader reads this when
     // virglrenderer starts, after krun_start_enter.
     unsafe { std::env::set_var("VK_DRIVER_FILES", &icd) };
+    shaders::configure_cache();
     shaders::count();
     if let Some(log) = &args.shader_log {
         shaders::start(log, &args.shader_seeds);
@@ -252,15 +282,36 @@ fn main() -> Result<()> {
             "krun_set_vm_config",
             krun::krun_set_vm_config(ctx, args.cpus, args.memory),
         )?;
+        if args.nested {
+            if krun::krun_check_nested_virt() != 1 {
+                bail!("This Mac cannot run nested virtual machines. Turn off nested virtualization in Resources.");
+            }
+            k("krun_set_nested_virt", krun::krun_set_nested_virt(ctx, true))?;
+        }
+        if !args.no_reclaim_memory {
+            let rc = krun::krun_set_balloon_free_page_reporting_mode(ctx, krun::KRUN_FREE_PAGE_REPORTING_MODE_REPLACE);
+            if rc < 0 {
+                log::warn!("memory reclamation unavailable ({rc}), using default page reporting");
+            }
+        }
         let flags = krun::VIRGLRENDERER_VENUS
             | krun::VIRGLRENDERER_NO_VIRGL
             | krun::VIRGLRENDERER_RENDER_SERVER
             | krun::VIRGLRENDERER_THREAD_SYNC
             | krun::VIRGLRENDERER_USE_ASYNC_FENCE_CB;
         // Host-visible GPU memory the guest can map: 4 GiB of address space.
+        // libkrun lays a share's window out in that same address space, so
+        // with --camera-share the GPU's is smaller by the camera's and the
+        // guest's total stays what it was. The option alone decides this, not
+        // whether the share registers below.
+        let gpu_window = if args.camera_share.is_some() {
+            (4 << 30) - underlay_proto::camera::WINDOW_LEN
+        } else {
+            4 << 30
+        };
         k(
             "krun_set_gpu_options2",
-            krun::krun_set_gpu_options2(ctx, flags, 4 << 30),
+            krun::krun_set_gpu_options2(ctx, flags, gpu_window),
         )?;
         for d in &args.displays {
             let id = k("krun_add_display", krun::krun_add_display(ctx, d.width, d.height))? as u32;
@@ -285,7 +336,6 @@ fn main() -> Result<()> {
             refresh_hz: d.hz,
             width_mm: d.mm.0,
             height_mm: d.mm.1,
-            ..Default::default()
         })
         .collect();
     let displays: &'static display::Displays = Box::leak(Box::new(display::Displays::new(states)?));
@@ -316,6 +366,9 @@ fn main() -> Result<()> {
             krun::krun_add_disk(ctx, c"root".as_ptr(), disk.as_ptr(), false),
         )?
     };
+    if let Some(socket) = &args.bridge_socket {
+        lan::attach(ctx, socket, &args.disk)?;
+    }
     if let Some(net) = &args.net {
         let path = cstr(net)?;
         let mut mac = [0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee];
@@ -348,19 +401,9 @@ fn main() -> Result<()> {
         agent.set_forward(api.clone());
     }
     // The Mac's folders the guest has, by the name under /mnt/mac.
-    let mac_shares: Vec<(String, PathBuf)> = args
-        .shares
-        .iter()
-        .chain(&args.shares_ro)
-        .filter_map(|s| s.split_once('='))
-        .filter_map(|(tag, path)| Some((tag.strip_prefix("mac-")?.to_string(), PathBuf::from(path))))
-        .collect();
+    let (mac_shares, live) = shares::live::install(&shares, args.exec.as_deref(), args.live_shares)?;
     if let Some(path) = &args.exec {
         let _ = std::fs::remove_file(path);
-        let list: String = mac_shares.iter().map(|(name, path)| format!("{name}\t{}\n", path.display())).collect();
-        let mut beside = path.clone().into_os_string();
-        beside.push(".shares");
-        std::fs::write(&beside, list).with_context(|| format!("writing {}", Path::new(&beside).display()))?;
         let path = cstr(path)?;
         unsafe {
             k(
@@ -368,6 +411,20 @@ fn main() -> Result<()> {
                 krun::krun_add_vsock_port2(ctx, underlay_proto::exec::PORT, path.as_ptr(), true),
             )?
         };
+    }
+    if let Some(path) = &args.camera {
+        // Unlike --exec, a socket that cannot be made does not stop the
+        // machine, which then has no camera: libkrun refuses any path that
+        // exists, and a directory there is not ours to remove.
+        let _ = std::fs::remove_file(path);
+        let added = cstr(path).and_then(|c| {
+            krun::check("krun_add_vsock_port2", unsafe {
+                krun::krun_add_vsock_port2(ctx, underlay_proto::camera::PORT, c.as_ptr(), true)
+            })
+        });
+        if let Err(e) = added {
+            log::warn!("no camera at {}: {e:#}", path.display());
+        }
     }
     {
         let files = diskkey::Files { key: args.disk_key_file.clone(), pass: args.disk_pass_file.clone() };
@@ -388,7 +445,6 @@ fn main() -> Result<()> {
             )?
         };
     }
-    let shares = args.shares.iter().map(|s| (s, false));
     // A Mac folder's files belong to the Mac's user, whose ids mean nothing
     // in the guest. There they all have one owner, the guest's first
     // account unless told otherwise: with one owner, not whoever asks, the
@@ -396,11 +452,31 @@ fn main() -> Result<()> {
     // makes a shared folder quick.
     let (uid, gid) = args.share_owner;
     unsafe { k("krun_set_virtiofs_simplified_owner", krun::krun_set_virtiofs_simplified_owner(uid, gid))? };
-    for (share, read_only) in shares.chain(args.shares_ro.iter().map(|s| (s, true))) {
-        let (tag, path) = share
-            .split_once('=')
-            .with_context(|| format!("--share {share:?} is not TAG=PATH"))?;
-        let (tag, path) = (CString::new(tag)?, cstr(Path::new(path))?);
+    if live {
+        anyhow::ensure!(
+            !shares.iter().any(|s| s.tag.starts_with("underlay-slot-")),
+            "reserved live share tag"
+        );
+        for slot in 0..shares::live::SLOTS {
+            let tag = CString::new(format!("underlay-slot-{slot}"))?;
+            // SAFETY: libkrun copies the tag. A null path attaches no host directory.
+            unsafe {
+                k(
+                    "krun_add_virtiofs4",
+                    krun::krun_add_virtiofs4(
+                        ctx,
+                        tag.as_ptr(),
+                        std::ptr::null(),
+                        0,
+                        true,
+                        krun::KRUN_SEMANTICS_LINUX_SIMPLIFIED,
+                    ),
+                )?;
+            }
+        }
+    }
+    for shares::Share { tag, path, read_only } in shares {
+        let (tag, path) = (CString::new(tag)?, cstr(path)?);
         // The simplified semantics: the guest's users can write where the
         // Mac's can, and nothing is recorded in extended attributes.
         unsafe {
@@ -417,14 +493,44 @@ fn main() -> Result<()> {
             )?
         };
     }
+    if let Some(dir) = &args.camera_share {
+        use std::os::unix::fs::OpenOptionsExt;
+        // The guest maps the frame file through a window of WINDOW_LEN, the
+        // space the GPU gave up above. libkrun takes any path here and opens
+        // it only when the machine starts, where a missing one is a panic,
+        // so the folder is opened first: without it the machine starts, and
+        // has no camera.
+        let tag = CString::new(underlay_proto::camera::SHARE_TAG).expect("no NUL in the share tag");
+        let added = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(dir)
+            .with_context(|| format!("opening {}", dir.display()))
+            .and_then(|_| cstr(dir))
+            .and_then(|c| {
+                krun::check("krun_add_virtiofs4", unsafe {
+                    krun::krun_add_virtiofs4(
+                        ctx,
+                        tag.as_ptr(),
+                        c.as_ptr(),
+                        underlay_proto::camera::WINDOW_LEN,
+                        true,
+                        krun::KRUN_SEMANTICS_LINUX_SIMPLIFIED,
+                    )
+                })
+            });
+        if let Err(e) = added {
+            log::warn!("no camera share from {}: {e:#}", dir.display());
+        }
+    }
     unsafe {
         k(
             "krun_set_reset_exit_code",
             krun::krun_set_reset_exit_code(ctx, underlay_proto::RESET_EXIT_CODE),
         )?;
     }
-    if let Some(kernel) = &args.kernel {
-        let kernel = cstr(kernel)?;
+    {
+        let kernel = cstr(&args.kernel)?;
         let initrd = args.initrd.as_deref().map(cstr).transpose()?;
         let cmdline = CString::new(args.cmdline.clone())?;
         unsafe {
@@ -463,4 +569,20 @@ fn main() -> Result<()> {
     let ret = unsafe { krun::krun_start_enter(ctx) };
     krun::check("krun_start_enter", ret)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod boot_tests {
+    use super::*;
+
+    #[test]
+    fn all_machines_require_a_kernel() {
+        let args = ["underlayd", "--disk", "disk.img", "--nested"];
+        assert!(Args::try_parse_from(&args[..3]).is_err());
+        let error = Args::try_parse_from(args).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        assert!(error.to_string().contains("--kernel"));
+        let direct = Args::try_parse_from(args.into_iter().chain(["--kernel", "Image"])).unwrap();
+        assert!(direct.nested);
+    }
 }
