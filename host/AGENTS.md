@@ -1,0 +1,21 @@
+# Host app
+
+## Build and verify on macOS
+
+- Use Apple silicon with macOS 26+ for host builds and runs. [Package.swift](Package.swift) uses Swift tools 6 but Swift 5 language mode; keep that distinction when changing compiler settings.
+- From the repository root, use `dist/dev-build.sh` for the app and signed VM helper; it reapplies the hypervisor entitlement after linking. Follow [building.md](../docs/building.md#host-components) for native dependencies. Run `swift test -c release --package-path host`, as [CI](../.github/workflows/build.yml) does; the suites cover both `Underlay` and `underlay-usb`.
+- For native UI changes, run `host/.build/release/Underlay --ui-snapshots DIR` on a Mac and inspect the affected images. [Snapshots.swift](Sources/Underlay/Snapshots.swift) starts no guest, requires Screen Recording permission for its launcher, and covers onboarding, selected settings tabs, shortcuts and lock states. Exercise omitted tabs and changed interactions in the actual app; snapshots alone do not verify focus, capture or hardware behavior.
+- Use the [development launch](../docs/building.md#running-a-development-build) with `--windowed` or `--background` when appropriate. [Remote.swift](Sources/Underlay/Remote.swift) exposes scripted actions through `UNDERLAY_UI`; `UNDERLAY_SUPPORT` isolates bundled app data. Ad hoc rebuilds need Accessibility permission again. Report unavailable Mac, permissions, peripherals or EL2 verification explicitly rather than treating unit tests as hardware proof.
+
+## Keep ownership and fork behavior intact
+
+- Keep the single-installation flow: [Machines.swift](Sources/Underlay/Machines.swift) persists `machines/linux`, [main.swift](Sources/Underlay/main.swift) owns the VM lifecycle, and [Settings.swift](Sources/Underlay/Settings.swift) edits that machine. This fork has no `Library.swift` multi-machine UI; check local sources before adapting upstream changes.
+- Keep control and rendering separate: [Control.swift](Sources/Underlay/Control.swift) accepts a connection per boot; [DisplayChannel.swift](Sources/Underlay/DisplayChannel.swift) receives Mach/IOSurface frames on its own queue. Preserve boot invalidation and the direct frame-to-tiles path rather than routing frames through UI state.
+- Change [Protocol.swift](Sources/Underlay/Protocol.swift) with [underlay-proto](../crates/underlay-proto/src), including wire layouts, message IDs and camera constants. The USB helper's [Wire.swift](Sources/UnderlayUSB/Wire.swift) instead speaks Linux USB/IP; preserve its big-endian framing and Linux error numbers.
+- Preserve MacBook notch controls: display changes must retain the agreement between [Screens.swift](Sources/Underlay/Screens.swift), settings and `App.sendNotches()`. Keep capability-gated `--nested` in [Bundled.swift](Sources/Underlay/Bundled.swift); for boot changes, consult the [EFI build and test procedure](../docs/building.md#tests-and-checks). EFI handoff tests require an EL2-capable Mac and do not prove a full boot or nested KVM guest.
+
+## Input and camera boundaries
+
+- Preserve input release on focus loss, sleep and session changes in [main.swift](Sources/Underlay/main.swift); settings and lock windows must return the pointer to macOS. Exercise both captured fullscreen input and windowed absolute input when changing routing, using the existing [input tests](Tests/UnderlayTests/InputTests.swift) for regressions.
+- Keep camera policy in [CameraMachine.swift](Sources/Underlay/CameraMachine.swift) and effects in [Camera.swift](Sources/Underlay/Camera.swift). Sharing defaults off; capture requires permission and guest demand, and ends when sharing, permission, wake/session eligibility or the machine ends. Preserve stale-link rejection and effect ordering covered by [CameraMachineTests.swift](Tests/UnderlayTests/CameraMachineTests.swift).
+- Preserve the shared-frame-file camera path: [CameraLink.swift](Sources/Underlay/CameraLink.swift) authenticates the peer as the launched `underlayd` before greeting it and exchanges frame requests/sequence replies, not pixel payloads. Keep capture stopped before the frame file is cleared and removed at shutdown. Retain the usage descriptions in [Info.plist](Info.plist), also embedded for unbundled execution by `Package.swift`; consult these sources before relying on camera prose elsewhere.
