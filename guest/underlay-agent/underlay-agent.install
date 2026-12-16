@@ -1,3 +1,8 @@
 post_install() {
     systemctl enable underlay-agent.service >/dev/null 2>&1 || true
 }
+
+post_upgrade() {
+    # Camera capture is owned by the Rust agent, not the former C receiver.
+    systemctl disable --now underlay-webcam.socket underlay-webcam.service 'underlay-webcam@*.service' >/dev/null 2>&1 || true
+}
