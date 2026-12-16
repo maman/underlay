@@ -23,6 +23,7 @@
 // forwards that port on 127.0.0.1 to the guest's SSH.
 import Compression
 import Foundation
+import Hypervisor
 
 enum Bundled {
     static var contents: URL { Bundle.main.bundleURL.appendingPathComponent("Contents") }
@@ -33,13 +34,14 @@ enum Bundled {
     }
 
     static var underlayd: URL { contents.appendingPathComponent("Helpers/underlayd") }
-    static var gvproxy: URL { contents.appendingPathComponent("Helpers/gvproxy") }
-    // A copied USB command must not work after switching machines.
     private(set) static var usbSocket: URL?
     static weak var usbProcess: Process?
     static var usbHelper: URL { contents.appendingPathComponent("Helpers/underlay-usb") }
+    static var gvproxy: URL { contents.appendingPathComponent("Helpers/gvproxy") }
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
     static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
+    static var packedImage: URL { contents.appendingPathComponent("Resources/disk.img.lzfse") }
+    static var repo: URL { contents.appendingPathComponent("Resources/repo") }
     static var shaderSeeds: URL { contents.appendingPathComponent("Resources/shaders") }
 
     static var support: URL {
@@ -53,9 +55,6 @@ enum Bundled {
 
     /// The guest's serial console, for when the screen shows nothing useful.
     static var consoleLog: URL {
-        if ProcessInfo.processInfo.environment["UNDERLAY_SUPPORT"] != nil {
-            return support.appendingPathComponent("Logs/console.log")
-        }
         let base = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         return base.appendingPathComponent("Logs/Underlay/console.log")
     }
@@ -63,24 +62,37 @@ enum Bundled {
     /// What underlayd logged in its last run.
     static var underlaydLog: URL { consoleLog.deletingLastPathComponent().appendingPathComponent("underlayd.log") }
 
-    static var cpus: Int { Machines.current.effectiveCPUs }
-    static var memoryMiB: Int { Machines.current.effectiveMemoryMiB }
-    static var diskBytes: UInt64 { UInt64(Machines.current.effectiveDiskGB) << 30 }
+    static var cpus: Int {
+        let n = Machines.current.cpus
+        // Leave two cores to macOS and the app.
+        return n > 0 ? n : max(2, ProcessInfo.processInfo.activeProcessorCount - 2)
+    }
 
-    /// Publish a disk only after its boot metadata is safely on disk.
-    static func prepareDisk(encryption: DiskCreation? = nil, progress: ((Double, String) -> Void)? = nil) throws {
+    static var memoryMiB: Int {
+        let n = Machines.current.memoryMiB
+        return n > 0 ? n : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20))
+    }
+
+    /// Whether this Mac's processor lets a guest run virtual machines of
+    /// its own: an M3 or later.
+    static let nestedSupported: Bool = {
+        var supported = false
+        return hv_vm_config_get_el2_supported(&supported) == HV_SUCCESS && supported
+    }()
+
+    static var diskBytes: UInt64 {
+        let n = Machines.current.diskGiB
+        return UInt64(n > 0 ? n : 128) << 30
+    }
+
+    /// Makes the disk on first run, from the bundle's image or, where the
+    /// bundle has the builder instead, from the network, and grows it to
+    /// its set size; the guest grows its root partition into it at boot.
+    /// `progress` gets how far (0 to 1) and what is being done.
+    static func prepareDisk(progress: ((Double, String) -> Void)? = nil) throws {
         let fm = FileManager.default
-        try prepareKernel()
-        if encryption != nil || Machines.current.encryptedVolume != nil {
-            guard fm.isReadableFile(atPath: ImageBuild.unlock.path) else {
-                throw NSError(domain: "Underlay", code: 6, userInfo: [
-                    NSLocalizedDescriptionKey: "The disk unlock image is missing. Reinstall Underlay."
-                ])
-            }
-        }
         try fm.createDirectory(at: disk.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !fm.fileExists(atPath: disk.path) {
-            let machine = Machines.current
             let partial = disk.appendingPathExtension("partial")
             try? fm.removeItem(at: partial)
             if fm.fileExists(atPath: packedImage.path) {
@@ -92,21 +104,10 @@ enum Bundled {
                 NSLog("Underlay: building the system for %@", disk.path)
                 try ImageBuild.make(partial, progress: progress)
             } else {
-                found = try ImageBuild.make(partial, distro: machine.kind ?? .arch, encryption: encryption, progress: progress)
-            }
-            _ = try Machines.edit(machine.id) {
-                $0.distro = found.distro
-                $0.system = found.name
-                $0.kernelArguments = found.arguments
-                $0.encryptedVolume = encryption?.volume
+                throw NSError(domain: "Underlay", code: 5,
+                              userInfo: [NSLocalizedDescriptionKey: "the app has neither a disk image nor its builder"])
             }
             try fm.moveItem(at: partial, to: disk)
-            if machine.importing != nil { Machines.update { $0.importing = nil } }
-        }
-        guard let arguments = Machines.current.kernelArguments, !arguments.isEmpty else {
-            throw NSError(domain: "Underlay", code: 5, userInfo: [
-                NSLocalizedDescriptionKey: "This disk has no direct boot information. Create a new machine or open this disk with the version of Underlay that made it."
-            ])
         }
         let size = (try fm.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)?.uint64Value ?? 0
         if size < diskBytes {
@@ -116,20 +117,16 @@ enum Bundled {
         }
     }
 
-    static func networkPath() throws -> URL {
+    /// Starts gvproxy listening at `net.sock` in a directory of the app's
+    /// own. The same path each time, so a restarted gvproxy is found by the
+    /// VM's network device again. No port forwards unless asked for: nothing
+    /// on the Mac reaches into the guest.
+    static func startNetwork() throws -> (Process, URL) {
         sweepStale()
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("underlay-\(getpid())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        return dir.appendingPathComponent("net.sock")
-    }
-
-    /// The socket stays at the same path across proxy restarts.
-    static func startNetwork() throws -> (Process, URL) {
-        let sock = try networkPath()
-        let dir = sock.deletingLastPathComponent()
-        let api = dir.appendingPathComponent("api.sock")
-        unlink(api.path)
+        let sock = dir.appendingPathComponent("net.sock")
         unlink(sock.path)
         let p = Process()
         p.executableURL = gvproxy
@@ -137,20 +134,16 @@ enum Bundled {
         // Its API socket is for underlayd, which forwards the Mac's
         // localhost to the guest's ports through it.
         p.arguments = ["-listen-vfkit", "unixgram://\(sock.path)", "-ssh-port", ssh,
-                       "-listen", "unix://\(api.path)",
+                       "-listen", "unix://\(dir.appendingPathComponent("api.sock").path)",
                        "-pid-file", dir.appendingPathComponent("gvproxy.pid").path]
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         try p.run()
-        func ready() -> Bool {
-            FileManager.default.fileExists(atPath: sock.path) && FileManager.default.fileExists(atPath: api.path)
-        }
-        for _ in 0..<100 where !ready() {
+        for _ in 0..<100 where !FileManager.default.fileExists(atPath: sock.path) {
             guard p.isRunning else { break }
             usleep(20_000)
         }
-        guard p.isRunning, ready() else {
-            if p.isRunning { p.terminate() }
+        guard p.isRunning, FileManager.default.fileExists(atPath: sock.path) else {
             throw NSError(domain: "Underlay", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "gvproxy did not start"])
         }
@@ -177,7 +170,37 @@ enum Bundled {
         }
     }
 
-    static let terminal = TerminalCommand(executable: command, link: URL(fileURLWithPath: "/usr/local/bin/underlay"))
+    /// Where the `underlay` command is linked for the terminal to find.
+    static let commandLink = URL(fileURLWithPath: "/usr/local/bin/underlay")
+
+    static var commandInstalled: Bool {
+        (try? FileManager.default.destinationOfSymbolicLink(atPath: commandLink.path)) == command.path
+    }
+
+    /// Links the command into /usr/local/bin, which is on every shell's
+    /// path; with an administrator's password where the folder is not the
+    /// user's to write. Returns what went wrong, if anything.
+    static func installCommand() -> String? {
+        let fm = FileManager.default
+        let dir = commandLink.deletingLastPathComponent()
+        if fm.isWritableFile(atPath: dir.path) {
+            try? fm.removeItem(at: commandLink)
+            do { try fm.createSymbolicLink(at: commandLink, withDestinationURL: command) } catch {
+                return error.localizedDescription
+            }
+            return nil
+        }
+        // Paths in single quotes for the shell, the whole in double for AppleScript.
+        let quote = { (s: String) in "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
+        let shell = "mkdir -p \(quote(dir.path)) && ln -sfn \(quote(command.path)) \(quote(commandLink.path))"
+        let source = "do shell script \"\(shell.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\""))\" with administrator privileges"
+        var failure: NSDictionary?
+        NSAppleScript(source: source)?.executeAndReturnError(&failure)
+        guard let failure else { return nil }
+        // Cancelled at the password: not a failure to report.
+        if (failure[NSAppleScript.errorNumber] as? Int) == -128 { return nil }
+        return failure[NSAppleScript.errorMessage] as? String ?? "the link could not be made"
+    }
 
     private static func isGvproxy(_ pid: Int32) -> Bool {
         var buf = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
@@ -185,20 +208,26 @@ enum Bundled {
         return (String(cString: buf) as NSString).lastPathComponent == "gvproxy"
     }
 
-    static func underlaydArguments(net: URL, bridge: String? = nil) -> [String] {
+    static func underlaydArguments(net: URL) -> [String] {
         try? FileManager.default.createDirectory(at: consoleLog.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
+        var args = ["--disk", disk.path, "--net", net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
+        if Config.reclaimMemory { args.append("--reclaim-memory") }
+        if nestedSupported { args.append("--nested") }
         if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
             args += ["--share-ro", "underlay-repo=\(repo.path)"]
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
-        args += ["--live-shares"] + Config.shareArguments
+        args += Config.shareArguments
         // Beside the network's socket, in the app's own folder: where the
         // `underlay` command finds the machine, and gvproxy's API.
         let dir = net.deletingLastPathComponent()
         args += ["--exec", dir.appendingPathComponent("exec.sock").path]
+        let socket = dir.appendingPathComponent("usb-" + UUID().uuidString.prefix(12))
+        usbProcess = nil
+        usbSocket = socket.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) ? socket : nil
+        if let usbSocket { args += ["--usb", usbSocket.path] }
         args += Camera.shared.arguments(in: dir)
         if Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
         if Config.openOnMac {

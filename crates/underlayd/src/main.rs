@@ -34,10 +34,11 @@ enum Pace {
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// Guest kernel, a raw arm64 Image, booted directly.
+    /// Guest kernel, a raw arm64 Image, booted directly. Without one the
+    /// guest boots through EFI from its disk.
     #[arg(long)]
-    kernel: PathBuf,
-    #[arg(long)]
+    kernel: Option<PathBuf>,
+    #[arg(long, requires = "kernel")]
     initrd: Option<PathBuf>,
     /// Kernel command line, with --kernel.
     #[arg(long, default_value = "console=hvc0 root=/dev/vda rw rootwait")]
@@ -50,10 +51,14 @@ struct Args {
     /// Guest memory in MiB.
     #[arg(long, default_value_t = 8192)]
     memory: u32,
-    /// Use libkrun’s default page reporting for diagnostic comparisons.
+    /// Gives memory the guest has freed back to the Mac. The guest reports
+    /// free pages through its balloon (a kernel with PAGE_REPORTING and
+    /// virtio_balloon), 2 MiB at a time, and faults them in again when it
+    /// next uses them.
     #[arg(long)]
-    no_reclaim_memory: bool,
-    /// Expose EL2 to Linux for KVM on supported Apple Silicon.
+    reclaim_memory: bool,
+    /// Lets the guest run virtual machines of its own (KVM), on a Mac whose
+    /// processor can: an M3 or later. On any other the guest starts without.
     #[arg(long)]
     nested: bool,
     /// Displays, as WIDTHxHEIGHT[@HZ][/WIDTHxHEIGHT mm][,off], one scanout
@@ -104,6 +109,9 @@ struct Args {
     /// command to place itself.
     #[arg(long)]
     exec: Option<PathBuf>,
+    /// Local socket for explicit USB device offers to the guest.
+    #[arg(long)]
+    usb: Option<PathBuf>,
     /// A socket to make, whose connections reach the camera port of the
     /// guest's agent: the app asks there which frame Linux wants next.
     #[arg(long)]
@@ -120,13 +128,6 @@ struct Args {
     /// to the front (`mac-open --app`): `apps.tsv` and an icon for each.
     #[arg(long, value_name = "DIR")]
     mac_apps: Option<PathBuf>,
-    /// Provision just this LUKS volume in the isolated installer. Read
-    /// the random key and recovery passphrase from the app's stdin pipe.
-    #[arg(long, requires = "initrd", conflicts_with_all = ["unlock_volume", "disk_key_file", "disk_pass_file"])]
-    create_volume: Option<String>,
-    /// Let the app answer early boot requests only for this LUKS volume.
-    #[arg(long, requires = "initrd", conflicts_with_all = ["disk_key_file", "disk_pass_file"])]
-    unlock_volume: Option<String>,
     /// A file holding the key of the guest's encrypted disk, for its
     /// initramfs, in place of asking the app (and so the keychain).
     #[arg(long, value_name = "FILE")]
@@ -282,16 +283,20 @@ fn main() -> Result<()> {
             "krun_set_vm_config",
             krun::krun_set_vm_config(ctx, args.cpus, args.memory),
         )?;
-        if args.nested {
-            if krun::krun_check_nested_virt() != 1 {
-                bail!("This Mac cannot run nested virtual machines. Turn off nested virtualization in Resources.");
-            }
-            k("krun_set_nested_virt", krun::krun_set_nested_virt(ctx, true))?;
+        if args.reclaim_memory {
+            k(
+                "krun_set_balloon_free_page_reporting_mode",
+                krun::krun_set_balloon_free_page_reporting_mode(ctx, krun::KRUN_FREE_PAGE_REPORTING_MODE_REPLACE),
+            )?;
         }
-        if !args.no_reclaim_memory {
-            let rc = krun::krun_set_balloon_free_page_reporting_mode(ctx, krun::KRUN_FREE_PAGE_REPORTING_MODE_REPLACE);
-            if rc < 0 {
-                log::warn!("memory reclamation unavailable ({rc}), using default page reporting");
+        if args.nested {
+            // Asking for it where it cannot be had fails the start, and a
+            // machine set up on another Mac should still come up.
+            if k("krun_check_nested_virt", krun::krun_check_nested_virt())? == 1 {
+                k("krun_set_nested_virt", krun::krun_set_nested_virt(ctx, true))?;
+                log::info!("nested virtualization: on");
+            } else {
+                log::warn!("nested virtualization: this Mac cannot; starting without");
             }
         }
         let flags = krun::VIRGLRENDERER_VENUS
@@ -412,6 +417,16 @@ fn main() -> Result<()> {
             )?
         };
     }
+    if let Some(path) = &args.usb {
+        let _ = std::fs::remove_file(path);
+        let path = cstr(path)?;
+        unsafe {
+            k(
+                "krun_add_vsock_port2",
+                krun::krun_add_vsock_port2(ctx, underlay_proto::usb::PORT, path.as_ptr(), true),
+            )?
+        };
+    }
     if let Some(path) = &args.camera {
         // Unlike --exec, a socket that cannot be made does not stop the
         // machine, which then has no camera: libkrun refuses any path that
@@ -529,8 +544,8 @@ fn main() -> Result<()> {
             krun::krun_set_reset_exit_code(ctx, underlay_proto::RESET_EXIT_CODE),
         )?;
     }
-    {
-        let kernel = cstr(&args.kernel)?;
+    if let Some(kernel) = &args.kernel {
+        let kernel = cstr(kernel)?;
         let initrd = args.initrd.as_deref().map(cstr).transpose()?;
         let cmdline = CString::new(args.cmdline.clone())?;
         unsafe {
@@ -576,13 +591,14 @@ mod boot_tests {
     use super::*;
 
     #[test]
-    fn all_machines_require_a_kernel() {
+    fn efi_and_direct_boot_both_support_nested_virtualization() {
         let args = ["underlayd", "--disk", "disk.img", "--nested"];
-        assert!(Args::try_parse_from(&args[..3]).is_err());
-        let error = Args::try_parse_from(args).err().unwrap();
-        assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
-        assert!(error.to_string().contains("--kernel"));
+        let efi = Args::try_parse_from(args).unwrap();
+        assert!(efi.kernel.is_none());
+        assert!(efi.nested);
+        assert!(Args::try_parse_from(args.into_iter().chain(["--initrd", "initramfs"])).is_err());
         let direct = Args::try_parse_from(args.into_iter().chain(["--kernel", "Image"])).unwrap();
+        assert_eq!(direct.kernel.as_deref(), Some(Path::new("Image")));
         assert!(direct.nested);
     }
 }
