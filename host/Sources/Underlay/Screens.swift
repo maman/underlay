@@ -6,7 +6,6 @@
 // cable out, given to macOS) is reported to the guest as disconnected.
 import AppKit
 import CoreGraphics
-import IOKit.graphics
 
 struct ScreenMode: Equatable {
     var width: Int
@@ -16,49 +15,10 @@ struct ScreenMode: Equatable {
     var heightMM: Int
     var topInset: CGFloat = 0
 
-    /// A scaled macOS desktop can have a backing store much larger than
-    /// the actual panel. Keep its aspect ratio, rotation, refresh and EDID.
-    func capped(to panel: CGSize) -> Self {
-        guard width > 0, height > 0, panel.width > 0, panel.height > 0 else { return self }
-        let landscape = width >= height
-        let long = max(panel.width, panel.height), short = min(panel.width, panel.height)
-        let factor = min((landscape ? long : short) / CGFloat(width),
-                         (landscape ? short : long) / CGFloat(height))
-        guard factor < 1 else { return self }
-        var mode = self
-        mode.width = max(1, Int((CGFloat(width) * factor).rounded()))
-        mode.height = max(1, Int((CGFloat(height) * factor).rounded()))
-        return mode
-    }
-
     /// underlayd's --display: the size goes into the display's EDID, from
     /// which Linux's desktops choose a scale.
     var arg: String {
         "\(width)x\(height)@\(hz)" + (widthMM > 0 && heightMM > 0 ? "/\(widthMM)x\(heightMM)" : "")
-    }
-}
-
-/// A mode’s backing pixels can exceed the physical panel. A mode
-/// matching its logical size gives us an unscaled fallback for monitors
-/// whose driver does not identify a native timing.
-struct PanelTiming {
-    let pixels: CGSize
-    let points: CGSize
-    let native: Bool
-
-    static func panel(in timings: [Self], desktop: CGSize) -> CGSize? {
-        func largest(_ candidates: [Self]) -> CGSize? {
-            candidates.map(\.pixels).max { $0.width * $0.height < $1.width * $1.height }
-        }
-        let valid = timings.filter { $0.pixels.width > 0 && $0.pixels.height > 0 }
-        if let native = largest(valid.filter(\.native)) { return native }
-        // Some incomplete lists contain only small compatibility modes.
-        // Never shrink below the visible desktop based on those.
-        return largest(valid.filter {
-            $0.points == $0.pixels &&
-                max($0.pixels.width, $0.pixels.height) >= max(desktop.width, desktop.height) &&
-                min($0.pixels.width, $0.pixels.height) >= min(desktop.width, desktop.height)
-        })
     }
 }
 
@@ -106,12 +66,39 @@ enum Screens {
         return "display-\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
     }
 
-    static func mode(_ screen: NSScreen, hideNotch: Bool) -> ScreenMode {
+    /// The panel's own pixels: its native mode, or failing that the
+    /// largest mode that is not scaled.
+    static func panelPixels(_ d: CGDirectDisplayID) -> (width: Int, height: Int)? {
+        let options = [kCGDisplayShowDuplicateLowResolutionModes: kCFBooleanTrue] as CFDictionary
+        guard let modes = CGDisplayCopyAllDisplayModes(d, options) as? [CGDisplayMode], !modes.isEmpty else { return nil }
+        let nativeFlag: UInt32 = 0x0200_0000 // kDisplayModeNativeFlag
+        if let native = modes.first(where: { $0.ioFlags & nativeFlag != 0 }) {
+            return (native.pixelWidth, native.pixelHeight)
+        }
+        let unscaled = modes.filter { $0.pixelWidth == $0.width }
+        return unscaled.max { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight }
+            .map { ($0.pixelWidth, $0.pixelHeight) }
+    }
+
+    /// Scanout pixels per point on this screen: the backing scale, or with
+    /// `cap`, no more than the panel has. A display in a scaled mode
+    /// ("looks like 3200×1800" on a 4K panel) has a backing store of twice
+    /// the "looks like" size, 6400×3600 there; capped, the guest gets the
+    /// panel's 3840×2160 and the frame layer fits it to the window.
+    static func scanoutScale(_ screen: NSScreen, cap: Bool) -> CGFloat {
         let scale = screen.backingScaleFactor
+        guard cap, let panel = panelPixels(id(screen)), screen.frame.width > 0, screen.frame.height > 0 else { return scale }
+        let fit = min(CGFloat(panel.width) / screen.frame.width, CGFloat(panel.height) / screen.frame.height)
+        return min(scale, fit)
+    }
+
+    static func mode(_ screen: NSScreen, hideNotch: Bool, cap: Bool) -> ScreenMode {
+        let scale = scanoutScale(screen, cap: cap)
         let mm = CGDisplayScreenSize(id(screen))
         let top = hideNotch && CGDisplayIsBuiltin(id(screen)) != 0 ? screen.safeAreaInsets.top : 0
         let height = screen.frame.height - top
-        return ScreenMode(width: Int(screen.frame.width * scale), height: Int(height * scale),
+        // Even sizes: some guest compositors and encoders want them.
+        return ScreenMode(width: Int(screen.frame.width * scale) & ~1, height: Int(height * scale) & ~1,
                           hz: max(screen.maximumFramesPerSecond, 60),
                           widthMM: Int(mm.width.rounded()), heightMM: Int((mm.height * height / screen.frame.height).rounded()),
                           topInset: top)
@@ -121,14 +108,14 @@ enum Screens {
     /// pixels, origin top left: the gap between the two unobscured top
     /// corners, as deep as the safe area's top inset. Nil for a screen
     /// without one.
-    static func notch(_ screen: NSScreen) -> (x: Int, width: Int, height: Int)? {
+    static func notch(_ screen: NSScreen, cap: Bool) -> (x: Int, width: Int, height: Int)? {
         let top = screen.safeAreaInsets.top
         guard top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
             return nil
         }
         // The left area starts at the screen's left edge, so its width is
         // where the notch starts, whatever coordinates the areas are in.
-        let scale = screen.backingScaleFactor
+        let scale = scanoutScale(screen, cap: cap)
         let width = screen.frame.width - left.width - right.width
         guard width > 0 else { return nil }
         return (Int((left.width * scale).rounded()), Int((width * scale).rounded()), Int((top * scale).rounded()))
@@ -231,28 +218,6 @@ enum Screens {
             ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
                              owner: known[$0.key]!.owner, slot: slots[$0.key])
         }
-    }
-
-    /// Reserve existing Linux outputs before assigning new ones. A screen
-    /// temporarily handed to macOS still has a remembered slot. Reuse that
-    /// slot only when no unused or older one is available.
-    static func assignSlots(_ linux: [String], remembered: [String: (slot: Int?, seen: Double)]) -> [String: Int] {
-        var free = Set(1..<count)
-        var slots: [String: Int] = [:]
-        if linux.contains("built-in") { slots["built-in"] = builtIn }
-        for key in linux where slots[key] == nil {
-            if let slot = remembered[key]?.slot, free.remove(slot) != nil { slots[key] = slot }
-        }
-        var claims: [Int: Double] = [:]
-        for k in remembered.values {
-            if let slot = k.slot { claims[slot] = max(claims[slot] ?? 0, k.seen) }
-        }
-        for key in linux where slots[key] == nil {
-            guard let slot = free.min(by: { (claims[$0] ?? 0, $0) < (claims[$1] ?? 0, $1) }) else { break }
-            free.remove(slot)
-            slots[key] = slot
-        }
-        return slots
     }
 
     /// The display on each scanout now.

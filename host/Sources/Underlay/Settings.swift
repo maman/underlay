@@ -14,7 +14,6 @@ struct MachineSettings: Equatable {
     var memoryMiB = Bundled.memoryMiB
     var diskBytes = Bundled.diskBytes
     var shares = Config.shares
-    var hideNotch = Config.hideNotch
 }
 
 final class SettingsModel: ObservableObject {
@@ -23,13 +22,14 @@ final class SettingsModel: ObservableObject {
     @Published var cpus: Double { didSet { Machines.update { $0.cpus = Int(cpus) } } }
     @Published var memoryGB: Double { didSet { Machines.update { $0.memoryMiB = Int(memoryGB) * 1024 } } }
     @Published var diskGB: Int { didSet { Machines.update { $0.diskGiB = diskGB } } }
-    @Published var shares: [SharedFolder] { didSet { Config.shares = shares } }
+    @Published var shares: [SharedFolder] { didSet { Config.shares = shares; liveShares?.update(shares) } }
+    var liveShares: LiveShares?
     @Published var clipToLinux: Bool { didSet { Config.clipboardToLinux = clipToLinux } }
     @Published var clipToMac: Bool { didSet { Config.clipboardToMac = clipToMac } }
     @Published var forwardPorts: Bool { didSet { Config.forwardPorts = forwardPorts } }
     @Published var openOnMac: Bool { didSet { Config.openOnMac = openOnMac } }
     @Published var macApps = MacApps.all
-    @Published var touchID = Touch.enabled { didSet { if touchID != Touch.enabled { Touch.enabled = touchID } } }
+    @Published var touchID = Touch.shared.enabled { didSet { if touchID != Touch.shared.enabled { Touch.shared.enabled = touchID } } }
     @Published var noticesOnMac = Notices.enabled { didSet { Notices.enabled = noticesOnMac } }
     @Published var mediaInLinux = Media.enabled { didSet { if mediaInLinux != Media.enabled { Media.enabled = mediaInLinux } } }
     @Published var commandInstalled = Bundled.commandInstalled
@@ -65,7 +65,12 @@ final class SettingsModel: ObservableObject {
     /// The displays connected now; whose each is, is kept by Screens.
     @Published var displays = Screens.connected()
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
-    @Published var hideNotch = Config.hideNotch { didSet { Config.hideNotch = hideNotch } }
+    /// Both reshape the guest's screens at once: the Mac's windows and the
+    /// guest's modes follow (App.syncScreens).
+    @Published var hideNotch = Config.hideNotch { didSet { Config.hideNotch = hideNotch; onDisplays() } }
+    @Published var capScanoutToPanel = Config.capScanoutToPanel {
+        didSet { Config.capScanoutToPanel = capScanoutToPanel; onDisplays() }
+    }
     var onDisplays: () -> Void = {}
 
     func give(_ display: String, to owner: Owner) {
@@ -85,34 +90,18 @@ final class SettingsModel: ObservableObject {
     let maxCPUs = ProcessInfo.processInfo.activeProcessorCount
     let maxMemoryGB = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
+    var onPrefs: () -> Void = {}
+    var onHUD: () -> Void = {}
     var onRestart: () -> Void = {}
+    var onLogs: () -> Void = {}
+    var diagnostics: () -> Diagnostics = { Diagnostics(text: "No machine running") }
 
-    private func edit(_ change: (inout Machine) -> Void) {
-        guard !restoring else { return }
-        do {
-            target = try Machines.edit(target.id, change)
-        } catch {
-            restoring = true
-            cpus = Double(target.effectiveCPUs)
-            memoryGB = Double(max(1, target.effectiveMemoryMiB / 1024))
-            diskGB = max(target.effectiveDiskGB, minDiskGB)
-            bridgeInterface = target.bridgeInterface
-            nested = target.startNested
-            shares = target.shares
-            restoring = false
-            DispatchQueue.main.async { Ask.failed("Couldn’t save machine settings", error) }
-        }
-    }
-
-    init(target: Machine = Machines.current) {
-        self.target = target
-        ownDisplays = target.displays != nil
-        displays = Screens.connected(machine: target)
-        diskUsed = target.diskUsedBytes
-        cpus = Double(target.effectiveCPUs)
-        memoryGB = Double(max(1, target.effectiveMemoryMiB / 1024))
-        let disk = target.effectiveDiskGB
-        let size = (try? FileManager.default.attributesOfItem(atPath: target.disk.path)[.size] as? NSNumber)?.intValue ?? 0
+    init() {
+        let flag = { (key: String, value: Bool) in UserDefaults.standard.object(forKey: key) as? Bool ?? value }
+        cpus = Double(Bundled.cpus)
+        memoryGB = Double(max(1, Bundled.memoryMiB / 1024))
+        let disk = Int(Bundled.diskBytes >> 30)
+        let size = (try? FileManager.default.attributesOfItem(atPath: Bundled.disk.path)[.size] as? NSNumber)?.intValue ?? 0
         // The disk only grows: never offer less than it is.
         minDiskGB = max(16, (size + (1 << 30) - 1) >> 30)
         diskGB = max(disk, minDiskGB)
@@ -130,32 +119,17 @@ final class SettingsModel: ObservableObject {
 
     var machine: MachineSettings {
         MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30,
-                        shares: shares, hideNotch: hideNotch)
+                        shares: shares)
     }
 
-    var pendingSections: [String] {
-        guard let running = booted else { return [] }
-        let next = machine
-        var sections = [String]()
-        if running.cpus != next.cpus || running.memoryMiB != next.memoryMiB || running.diskBytes != next.diskBytes
-            || running.nested != next.nested || running.bridgeInterface != next.bridgeInterface {
-            sections.append(LibraryModel.Tab.resources.title)
-        }
-        if running.shares != next.shares, liveShares?.pending == nil {
-            sections.append(LibraryModel.Tab.sharing.title)
-        }
-        if running.forwardPorts != next.forwardPorts || running.openOnMac != next.openOnMac || running.appIDs != next.appIDs {
-            sections.append(LibraryModel.SettingsTab.integrations.title)
-        }
-        return sections
-    }
-
-    var needsRestart: Bool { !pendingSections.isEmpty }
+    var needsRestart: Bool { booted.map { $0 != machine } ?? false }
 
     /// Once a second while the window shows. Only what changed is set:
     /// setting a published value redraws the window whether or not it
     /// differs.
     func refresh() {
+        Touch.shared.refreshEnrollment()
+        if touchID != Touch.shared.enabled { touchID = Touch.shared.enabled }
         if tab == 6 { refreshDisplays() }
         let keys = Permissions.keys
         if keys != keysAllowed { keysAllowed = keys }
@@ -174,6 +148,23 @@ final class SettingsModel: ObservableObject {
         if status != cameraStatus { cameraStatus = status }
         let used = Config.diskUsedBytes
         if used != diskUsed { diskUsed = used }
+        let h = d.bool(forKey: "hud")
+        if h != hud { hud = h }
+    }
+
+    func addApp(in window: NSWindow?) {
+        let panel = NSOpenPanel()
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add"
+        panel.message = "Choose applications Linux may open or bring to the front."
+        let add = { [weak self] (r: NSApplication.ModalResponse) in
+            guard r == .OK, let self else { return }
+            panel.urls.forEach(MacApps.add)
+            self.macApps = MacApps.all
+        }
+        if let window { panel.beginSheetModal(for: window, completionHandler: add) } else { add(panel.runModal()) }
     }
 
     func addFolder(in window: NSWindow?) {
@@ -185,7 +176,8 @@ final class SettingsModel: ObservableObject {
         panel.message = "Choose folders for Linux to see under /mnt/mac."
         let add = { [weak self] (r: NSApplication.ModalResponse) in
             guard r == .OK, let self else { return }
-            self.shares = SharedFolder.adding(panel.urls, to: self.shares)
+            for url in panel.urls { Config.share(url, readOnly: false) }
+            self.shares = Config.shares
         }
         if let window { panel.beginSheetModal(for: window, completionHandler: add) } else { add(panel.runModal()) }
     }
@@ -298,7 +290,6 @@ private struct Separator: View {
 
 private struct RestartNote: View {
     @ObservedObject var model: SettingsModel
-    let machineName: String
 
     var body: some View {
         if model.needsRestart {
@@ -343,6 +334,7 @@ private struct MachineTab: View {
             Section {
                 Row("Login") { Check(title: "Open Underlay when I log in", isOn: $model.startAtLogin) }
             }
+            RestartNote(model: model)
         }
     }
 }
@@ -414,27 +406,18 @@ private struct EncryptionRow: View {
                 SecureField("Passphrase", text: $first)
                 SecureField("Again", text: $second)
                 HStack {
-                    Text(saved ? "Touch ID or passphrase" : "Passphrase")
-                        .foregroundStyle(.secondary)
-                    if saved {
-                        Button("Forget Saved Key…") { confirming = true }
-                            .confirmationDialog("Forget the key for this disk and its copies?", isPresented: $confirming) {
-                                Button("Forget Key", role: .destructive) {
-                                    do {
-                                        try DiskLock.forget(volume)
-                                        saved = false
-                                    } catch {
-                                        Ask.failed("Couldn’t remove the saved disk key", error)
-                                    }
-                                }
-                            } message: {
-                                Text("The disk passphrase will be required at startup.")
-                            }
+                    Spacer()
+                    Button("Cancel") { asking = false; first = ""; second = "" }.keyboardShortcut(.cancelAction)
+                    Button("Encrypt") {
+                        lock.encrypt(passphrase: first)
+                        asking = false; first = ""; second = ""
                     }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(first.count < 8 || first != second)
                 }
             }
+            .padding(20).frame(width: 380)
         }
-        .onAppear { saved = DiskLock.hasKey(volume) }
     }
 }
 
@@ -500,6 +483,9 @@ private struct GeneralSegment: View {
                                     VStack(alignment: .leading, spacing: 1) {
                                         Text((share.path as NSString).abbreviatingWithTildeInPath).lineLimit(1).truncationMode(.middle)
                                         Text("/mnt/mac/\(share.name)").font(.system(size: 11).monospaced()).foregroundStyle(.secondary)
+                                        if let message = model.liveShares?.messages[share.name] {
+                                            Text(message).font(.caption).foregroundStyle(.secondary)
+                                        }
                                     }
                                     Spacer()
                                     Picker("", selection: $share.readOnly) {
@@ -520,6 +506,17 @@ private struct GeneralSegment: View {
                             model.shares.removeAll { $0.path == path }
                             folder = nil
                         } })
+                        ForEach((model.booted?.shares ?? []) + (model.liveShares?.unconfirmed ?? [])) { old in
+                            if !model.shares.contains(where: { $0.path == old.path && $0.name == old.name }) {
+                                Text("\(old.name): \(model.liveShares?.messages[old.name] ?? "Linux still has access.")")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        ForEach(Array((model.liveShares?.messages ?? [:]).keys.sorted()), id: \.self) { name in
+                            if model.liveShares?.canRetry(name) == true {
+                                Button("Retry \(name)") { model.liveShares?.retry(name) }
+                            }
+                        }
                     }
                 }
             }
@@ -529,15 +526,15 @@ private struct GeneralSegment: View {
                     Check(title: "What I copy on the Mac can be pasted in Linux", isOn: $model.clipToLinux)
                     Check(title: "What I copy in Linux can be pasted on the Mac", isOn: $model.clipToMac)
                 }
+                Row("USB devices (Experimental)") {
+                    USBSection(socket: model.booted != nil ? Bundled.usbSocket : nil)
+                }
                 Row("Network") {
                     Check(title: "Servers in Linux answer at localhost on the Mac", isOn: $model.forwardPorts,
                           note: "A program listening on a port in Linux (1024 and up) is reached at localhost and the same port on this Mac, and from nowhere else. Applies at the next start of Linux.")
                 }
             }
-            USBSection(socket: model.booted != nil && model.target.id == Machines.current.id ? Bundled.usbSocket : nil)
-        }
-        .task(id: [model.target.id] + (model.booted?.shares.map(\.name) ?? [])) {
-            await mounts.observe(model.booted?.shares ?? [])
+            RestartNote(model: model)
         }
     }
 }
@@ -639,10 +636,10 @@ private struct DevicesSegment: View {
                 }
                 Row("Touch ID") {
                     Check(title: "Use Touch ID for sudo, password prompts and the lock screen", isOn: $model.touchID,
-                          note: Touch.available
+                          note: Touch.shared.available
                         ? "Covers sudo, system prompts and the lock screen. To type the password instead, dismiss the Touch ID prompt."
                         : "Touch ID isn't set up on this Mac, so Linux asks for its password.")
-                        .disabled(!Touch.available && !model.touchID)
+                        .disabled(!Touch.shared.available && !model.touchID)
                 }
             }
             Separator()
@@ -774,7 +771,7 @@ private struct DisplaysTab: View {
                         .alignmentGuide(.firstTextBaseline) { $0[.top] + 13 }
                 }
                 if choice { ForEach(model.displays) { d in
-                    let m = Screens.mode(d.screen, hideNotch: model.booted?.hideNotch ?? model.hideNotch)
+                    let m = Screens.mode(d.screen, hideNotch: model.hideNotch, cap: model.capScanoutToPanel)
                     Row(d.name, note: "\(m.width) × \(m.height)") {
                         Picker("", selection: owner(d)) {
                             Text("Linux").tag(Owner.linux)
@@ -798,7 +795,11 @@ private struct DisplaysTab: View {
                 }
                 Row("Notch") {
                     Check(title: "Hide the notch", isOn: $model.hideNotch,
-                          note: "Keeps the Linux desktop below the camera notch on a MacBook. Applies the next time Linux starts.")
+                          note: "Keeps the Linux desktop below the camera notch on a MacBook.")
+                }
+                Row("Resolution") {
+                    Check(title: "Limit to the panel's pixels", isOn: $model.capScanoutToPanel,
+                          note: "In a scaled mode (“Looks like 3200 × 1800” on a 4K panel) macOS draws at twice that size. Linux then gets the panel's own pixels instead, which is fewer to render and send.")
                 }
             }
             RestartNote(model: model)
@@ -849,6 +850,7 @@ private struct KeysTab: View {
 
 private struct AdvancedTab: View {
     @ObservedObject var model: SettingsModel
+    @State private var report: Diagnostics?
 
     var body: some View {
         Pane {
@@ -861,12 +863,14 @@ private struct AdvancedTab: View {
             Section {
                 Row("Logs", note: "Linux's console and the virtual machine's own log.") {
                     Button("Show in Finder") { model.onLogs() }
+                    Button("Diagnostic Report…") { report = model.diagnostics() }
                 }
                 Row("Disk", note: (Bundled.disk.path as NSString).abbreviatingWithTildeInPath) {
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([Bundled.disk]) }
                 }
             }
         }
+        .sheet(item: $report) { DiagnosticPreview(report: $0) }
     }
 }
 

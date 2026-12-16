@@ -70,15 +70,24 @@ final class ScreenView: NSView {
     /// The guest's cursor as the host's, while macOS has the pointer: it
     /// follows the mouse with no frame of delay. Hidden while the guest
     /// draws its own or has none.
-    private(set) var cursor: NSCursor?
-    private var cursorShape: (image: CGImage, hot: CGPoint)?
-    private var cursorScale: CGFloat = 0
+    private var cursor: NSCursor?
+    /// What `cursor` was made from, to make it again when the scanout's
+    /// scale changes.
+    private var guestCursor: (image: CGImage, hot: CGPoint)?
+    private var cursorScale: CGFloat?
 
-    /// Sets the guest's cursor from its pixels, which are the scanout's.
-    func setCursor(_ c: (image: CGImage, hot: CGPoint)?) {
-        cursorShape = c
-        cursorScale = 0
-        if c == nil {
+    /// Sets the guest's cursor from its pixels, which are the scanout's:
+    /// `scale` is the scanout's pixels per point, the window's backing
+    /// scale when not given.
+    func setCursor(_ c: (image: CGImage, hot: CGPoint)?, scale: CGFloat? = nil) {
+        guestCursor = c
+        cursorScale = scale
+        if let c {
+            let scale = scale ?? window?.backingScaleFactor ?? 2
+            let size = NSSize(width: CGFloat(c.image.width) / scale, height: CGFloat(c.image.height) / scale)
+            cursor = NSCursor(image: NSImage(cgImage: c.image, size: size),
+                              hotSpot: NSPoint(x: c.hot.x / scale, y: c.hot.y / scale))
+        } else {
             cursor = nil
             refreshCursor()
         } else {
@@ -95,6 +104,14 @@ final class ScreenView: NSView {
         cursor = NSCursor(image: NSImage(cgImage: c.image, size: size),
                           hotSpot: NSPoint(x: c.hot.x * scale, y: c.hot.y * scale))
         refreshCursor()
+    }
+
+    /// The scanout's pixels per point changed (the scale cap was switched):
+    /// the guest's cursor, in the scanout's pixels, is drawn again at its
+    /// size in points.
+    func rescaleCursor(_ scale: CGFloat) {
+        guard scale != cursorScale else { return }
+        setCursor(guestCursor, scale: scale)
     }
 
     /// Shows the cursor for who has the pointer now. Hiding the Mac's

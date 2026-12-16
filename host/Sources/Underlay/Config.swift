@@ -16,17 +16,6 @@ struct SharedFolder: Codable, Equatable, Identifiable {
     /// The virtio-fs tag the guest's mount-shares looks for.
     var tag: String { "mac-" + name }
 
-    /// Keep a folder's mount point and permissions when it is picked again.
-    static func adding(_ urls: [URL], to existing: [SharedFolder]) -> [SharedFolder] {
-        var result = existing
-        for url in urls {
-            let path = url.standardizedFileURL.path
-            guard !result.contains(where: { $0.path == path }) else { continue }
-            result.append(SharedFolder(path: path, name: name(for: path, taken: result.map(\.name)), readOnly: false))
-        }
-        return result
-    }
-
     /// A name for the guest's mount point from the folder's own: what a
     /// path takes without quoting, short enough for a virtio-fs tag (36
     /// bytes with the prefix), and not one of `taken`.
@@ -55,9 +44,25 @@ enum Config {
         d.object(forKey: key) as? Bool ?? value
     }
 
+    /// The running machine's.
+    static var shares: [SharedFolder] {
+        get { Machines.current.shares }
+        set { Machines.update { $0.shares = newValue } }
+    }
+
+    /// Adds a folder unless it is shared already.
+    static func share(_ url: URL, readOnly: Bool) {
+        var all = shares
+        let path = url.standardizedFileURL.path
+        guard !all.contains(where: { $0.path == path }) else { return }
+        all.append(SharedFolder(path: path, name: SharedFolder.name(for: path, taken: all.map(\.name)),
+                                readOnly: readOnly))
+        shares = all
+    }
+
     /// underlayd's arguments for the shared folders that still exist.
     static var shareArguments: [String] {
-        Machines.current.shares.flatMap { s -> [String] in
+        shares.flatMap { s -> [String] in
             var isDir: ObjCBool = false
             guard FileManager.default.fileExists(atPath: s.path, isDirectory: &isDir), isDir.boolValue else {
                 NSLog("Underlay: shared folder %@ is gone; not shared", s.path)
@@ -82,6 +87,16 @@ enum Config {
     static var hideNotch: Bool {
         get { flag("hideNotch", default: true) }
         set { d.set(newValue, forKey: "hideNotch") }
+    }
+
+    /// A display in a scaled mode gives the guest no more pixels than the
+    /// panel has, not macOS's backing store (twice the "looks like" size).
+    /// Off unless switched on; read at each start. The key is the one
+    /// `defaults write io.github.seg6.underlay capScanoutToPanel -bool true`
+    /// sets.
+    static var capScanoutToPanel: Bool {
+        get { flag("capScanoutToPanel", default: false) }
+        set { d.set(newValue, forKey: "capScanoutToPanel") }
     }
 
     /// The Mac's localhost reaches what listens in Linux (underlayd,
@@ -126,7 +141,7 @@ enum Config {
     }
 }
 
-/// macOS privacy grants apply across all machines.
+/// The two permissions the app can use, as macOS reports them.
 enum Permissions {
     static var keys: Bool { AXIsProcessTrusted() }
 
@@ -138,10 +153,8 @@ enum Permissions {
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    enum Privacy: String, CaseIterable { case accessibility = "Accessibility", microphone = "Microphone", camera = "Camera" }
-
-    static func openPrivacySettings(_ permission: Privacy) {
-        let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_\(permission.rawValue)"
+    static func openMicrophoneSettings() {
+        let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
     }
 }
