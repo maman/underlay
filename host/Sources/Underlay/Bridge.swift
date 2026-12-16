@@ -51,11 +51,13 @@ enum Bridge {
                 Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()
+                MacVolume.shared.send()
                 Camera.shared.agentReady()
             case Proto.Camera.topic: Camera.shared.agentSaid(fields)
             case "disk": DiskLock.shared.asked(fields)
             case "disk-state": DiskLock.shared.said(fields)
             case "disk-prepared": DiskLock.shared.prepared(fields)
+            case "volume": MacVolume.shared.linuxSaid(fields)
             case "touch": Touch.shared.ask(fields)
             case "touch-cancel": Touch.shared.cancel(fields.first ?? "")
             case "notice": Notices.shared.show(fields)
@@ -84,6 +86,7 @@ final class Focus {
         guard now != sent else { return }
         sent = now
         Bridge.post("focus", [now ? "yes" : "no"])
+        if !now { MacVolume.shared.send() }
     }
 
     func resend() {
