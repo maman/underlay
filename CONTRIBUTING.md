@@ -6,7 +6,9 @@ Do not rebase, squash or force-push its published history during routine syncs.
 
 `origin` is `https://github.com/maman/underlay`; `upstream` is
 `https://github.com/seg6/underlay`. Keep `main` as an exact mirror of upstream
-`main`, with no fork changes. Start our feature branches from `amahardi-main`.
+`main`, with no fork changes. Start feature branches from `upstream/main`.
+Each feature branch carries only its feature on top of upstream;
+`amahardi-main` combines those branches with the fork's other changes.
 
 ## Configure each checkout
 
@@ -134,7 +136,7 @@ separate action; do not create a release tag just to get CI.
 
 ## Merge our feature branches
 
-Create new feature branches from the current `amahardi-main`. Merge them
+Create new feature branches from the current `upstream/main`. Merge them
 normally, even if they look finished: a later improvement should merge from
 the last integrated branch commit, without reconsidering the whole feature.
 
@@ -156,10 +158,12 @@ contributor attribution. Before pushing normally, check that
 `git merge-base --is-ancestor origin/feature/name HEAD` succeeds and the merge
 commit has two parents. An already-integrated branch needs no new commit.
 
-Keep published feature history intact when adding improvements. If the branch
-needs newer integration changes, merge `amahardi-main` into it rather than
-rebasing its published commits. Do not squash either feature or upstream
-merges into `amahardi-main`.
+Keep published feature history intact when adding improvements. Update a
+feature branch by merging `upstream/main`, never `amahardi-main`, into it.
+Resolve feature interactions on `amahardi-main` when integrating the branches.
+If one feature genuinely requires another, document that dependency rather
+than importing the entire integration branch. Do not squash feature or
+upstream merges into `amahardi-main`.
 
 Some existing feature branches were previously copied into the fork through
 rebases or squashes. Similar code does not establish Git ancestry. Their first
@@ -168,11 +172,10 @@ work; do not mark an entire branch merged with the `ours` strategy merely
 because the feature is present. This workflow preserves ancestry going forward
 but does not repair those earlier imports automatically.
 
-The `camera`, `zink-webgl2`, `flatpak-gl-underlay` and `notch-toggle` histories
-have now been reconciled through real merges. Those resolutions preserve the
-current fork implementation, including packaged Flatpak/Snap drivers and the
-MacBook-specific notch behavior. The original branch commits remain ancestors;
-the feature branches start new work from the completed integration baseline.
+The maintained feature branches are `camera`, `zink-webgl2`,
+`flatpak-gl-underlay` and `notch-toggle`. Their standalone implementations may
+differ from the combined fork's integration choices. Review those differences
+when merging; do not copy the combined fork tree onto a feature branch.
 
 ## Include feature branches in every upstream sync
 
@@ -187,24 +190,23 @@ local tracking branch from `origin/feature/name` first if it does not exist.
 ```sh
 git switch feature/name
 git merge --ff-only origin/feature/name
-git merge --no-commit amahardi-main
+git merge --no-ff --no-commit upstream/main
 ```
 
-This brings upstream and the fork prerequisites into the feature branch
-together. A fast-forward needs no merge commit. If Git starts a merge, review
-and resolve it, run the applicable checks, stage the resolutions and commit.
-Stop on failure; do not run a blind loop across branches.
+This brings upstream changes into that feature branch without importing other
+fork features. If Git starts a merge, review and resolve it, run the applicable
+checks, stage the resolutions and commit. An already-up-to-date branch needs
+no commit. Stop on failure; do not run a blind loop across branches.
 
 Check that `git merge-base --is-ancestor upstream/main HEAD` succeeds. Then
 merge the branch back into `amahardi-main` using the feature workflow above.
 This carries any new feature commits into the integration branch. Repeat for
 each of the four branches, verifying any changes introduced by the merges.
 
-Once all four are integrated, fast-forward each feature branch to the final
-`amahardi-main` with `git merge --ff-only amahardi-main` while on that branch.
-This is intentional: every maintained branch starts its next improvement
-from the same tested baseline. If a fast-forward fails, a branch still has
-unintegrated work; investigate instead of resetting it.
+Leave each feature branch at its own verified tip after integration. Do not
+fast-forward it to `amahardi-main`. Check `git diff --stat upstream/main..feature/name`
+for unrelated features and `git log --oneline upstream/main..feature/name`
+for unintended integration history before publishing.
 
 Return to `amahardi-main` and publish the verified refs together:
 
