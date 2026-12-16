@@ -1,0 +1,14 @@
+Base: mesa-26.3.1 + Underlay 0000-0013
+
+diff --git a/src/kosmickrisp/vulkan/kk_debug.c b/src/kosmickrisp/vulkan/kk_debug.c
+--- a/src/kosmickrisp/vulkan/kk_debug.c
++++ b/src/kosmickrisp/vulkan/kk_debug.c
+@@ -27,7 +27,7 @@ const struct debug_named_value experimental_flags[] = {
+ };
+ 
+ DEBUG_GET_ONCE_FLAGS_OPTION(mesa_kk_experimental, "MESA_KK_EXPERIMENTAL",
+-                            experimental_flags, 0);
++                            experimental_flags, KK_EXPERIMENTAL_CUSTOM_BORDER);
+ 
+ void
+ kk_process_debug_variable(void)

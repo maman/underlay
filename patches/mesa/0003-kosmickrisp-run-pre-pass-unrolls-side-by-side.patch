@@ -2,31 +2,53 @@ Base: mesa-26.3.1 (fec8830) + 0002
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index 75b54eb..deaf5fd 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -902,8 +902,11 @@
-    mtl_compute_encoder *encoder = cmd->metal.use_pre_gfx
-                                      ? cs_get_pre_gfx_compute(cmd)
-                                      : cs_get_compute(cmd);
--   mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
--                                    MTL_STAGE_DISPATCH);
-+   bool independent = idx == LIBKK_UNROLL_GEOMETRY &&
-+                      encoder == cmd->metal.pre_gfx_compute;
-+   if (!independent)
-+      mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
-+                                       MTL_STAGE_DISPATCH);
+@@ -640,6 +640,10 @@ static void
+ end_pre_gfx(struct kk_cmd_buffer *cmd)
+ {
+    if (cmd->metal.pre_gfx_compute) {
++      /* Publish all of this pass's independent unrolls together. */
++      mtl_barrier_after_stages(cmd->metal.pre_gfx_compute, MTL_STAGE_DISPATCH,
++                               MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
++                               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+       end_encoder(cmd, cmd->metal.pre_gfx_compute);
+       cmd->metal.pre_gfx_compute = NULL;
+    }
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index d1538bb..f85b216 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1818,11 +1818,10 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
  
-    struct kk_ptr data_gpu = kk_pool_upload(cmd, data, data_size, 8u);
-    if (unlikely(!data_gpu.gpu))
-@@ -923,8 +926,9 @@
-    else
-       mtl_dispatch_threadgroups_with_indirect_buffer(encoder, grid.addr,
-                                                      local_size);
--   mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
--                                    MTL_STAGE_DISPATCH);
-+   if (!independent)
-+      mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
-+                                       MTL_STAGE_DISPATCH);
+    /* Intra-encoder barrier in case there's more pre-draw compute work after
+     * this. */
+-   mtl_barrier_after_encoder_stages(cmd->metal.use_pre_gfx
+-                                       ? cmd->metal.pre_gfx_compute
+-                                       : cmd->metal.compute, MTL_STAGE_DISPATCH,
+-                                    MTL_STAGE_DISPATCH,
+-                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   if (!cmd->metal.use_pre_gfx)
++      mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++                                       MTL_STAGE_DISPATCH,
++                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
  
-    /* Rebind the existing root. */
-    mtl_set_address(cmd->argument_table, cmd->state.root_addr, 0u);
+    return true;
+ }
+@@ -2602,13 +2601,12 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+        !kk_unroll_adjacency(cmd, data))
+       return;
+ 
+-   if (draw_requires_unroll || mesa_prim_has_adjacency(data->prim) ||
++   if ((draw_requires_unroll && !pre_gfx) || mesa_prim_has_adjacency(data->prim) ||
+        draw_was_predicated) {
+       /* Make the unrolled geometry or the indirect command visible to the
+        * vertex stage. Do this even when TESS/GS is active because that might
+        * execute as a Metal VS. */
+-      struct mtl_compute_encoder *enc = pre_gfx ? cmd->metal.pre_gfx_compute
+-                                               : cs_get_compute(cmd);
++      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
+       mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
+                                MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
+                                MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);

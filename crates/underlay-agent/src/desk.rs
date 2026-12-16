@@ -1,7 +1,6 @@
-//! What a desktop session and the Mac share beyond the clipboard, for every
-//! session, whatever desktop it runs. The agent is root, outside any
-//! session; for each user's session bus that has a compositor beside it,
-//! it starts `underlay-agent desk` as that user, which:
+//! What the active local login and the Mac share beyond the clipboard.
+//! When that user has a compositor and session bus, the root agent starts
+//! `underlay-agent desk` as that user, which:
 //!
 //! - hears every notice a program posts (`org.freedesktop.Notifications`,
 //!   by monitoring the bus: the desktop's own notification server keeps the
@@ -12,18 +11,25 @@
 //!   shows it and drives it. It is there only while the Mac has something
 //!   playing or paused.
 //!
-//! Both travel as [`Bridge`] messages, which the host only carries to the
+//! - holds an idle inhibitor while Linux does not have the person's input
+//!   (`focus` from the app), so time spent in macOS is not counted as idle
+//!   and the desktop does not dim, lock or sleep behind the Mac's back: the
+//!   Mac's own idle timer and lock cover the machine. Through
+//!   `org.freedesktop.ScreenSaver` (Plasma, Hyprland's hypridle, most
+//!   others) or GNOME's session manager, the interfaces a video player
+//!   uses, so it holds for any desktop, a disk brought from elsewhere too.
+//!
+//! All travel as [`Bridge`] messages, which the host only carries to the
 //! app: `notice` (application, summary, body) and `media-cmd` (play, pause,
 //! playpause, next, previous, stop) go up; `media` (state, title, artist,
 //! album, length and position in microseconds, the Mac application's name)
-//! comes down.
+//! and `focus` (yes, no) come down.
 
+use crate::sessions::Login;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
-use std::os::unix::fs::MetadataExt;
 use std::os::unix::process::CommandExt;
-use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,14 +46,33 @@ struct Helper {
 
 #[derive(Default)]
 struct Inner {
-    helpers: HashMap<u32, Helper>,
-    started: HashMap<u32, Instant>,
+    login: Option<Login>,
+    helper: Option<Helper>,
+    started: Option<Instant>,
     /// The latest of each topic from the Mac, for helpers that start later.
     latest: HashMap<String, Bridge>,
     host: Option<File>,
 }
 
-/// The agent's side: a helper for each session, and the way to the host.
+impl Drop for Helper {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Inner {
+    fn refresh(&mut self) {
+        let login = Login::current();
+        if self.login != login {
+            self.helper = None;
+            self.started = None;
+            self.login = login;
+        }
+    }
+}
+
+/// The agent's side: a helper for the active desktop, and the way to the host.
 #[derive(Clone, Default)]
 pub struct Desks(Arc<Mutex<Inner>>);
 
@@ -72,16 +97,39 @@ impl Desks {
         if inner.host.is_some() {
             drop(inner);
             self.to_host(Bridge::new("ready", Vec::new()));
+            self.to_host(Bridge::new("mesa", crate::mesa::version()));
         }
     }
 
-    /// From the Mac: to every session, and kept for the next.
+    /// From the Mac: current focus and media for the active desktop.
     pub fn mac_said(&self, b: Bridge) {
+        if matches!(b.topic.as_str(), "shares-v1" | "share-agent-v1") {
+            crate::shares::request(b, self.clone());
+            return;
+        }
+        if matches!(b.topic.as_str(), "network-ready" | "network-wake") {
+            crate::ports::wake_proxy();
+            return;
+        }
+        if b.topic == "setup-v1" {
+            crate::setup::request(b, self.clone());
+            return;
+        }
+        // On first boot the distribution may install Mesa after set_host.
+        if b.topic == "mesa-refresh" {
+            self.to_host(Bridge::new("mesa", crate::mesa::version()));
+            return;
+        }
         let mut out = Vec::new();
         Msg::Bridge(b.clone()).encode(&mut out);
         let mut inner = self.0.lock().unwrap();
         inner.latest.insert(b.topic.clone(), b);
-        inner.helpers.retain(|_, h| h.stdin.write_all(&out).is_ok());
+        inner.refresh();
+        if let Some(h) = &mut inner.helper
+            && h.stdin.write_all(&out).is_err()
+        {
+            inner.helper = None;
+        }
     }
 
     /// To the app, from the agent itself. False with no host to carry it.
@@ -90,9 +138,19 @@ impl Desks {
     }
 
     fn to_host(&self, b: Bridge) -> bool {
+        self.forward(None, b)
+    }
+
+    fn forward(&self, helper: Option<u32>, b: Bridge) -> bool {
         let mut out = Vec::new();
         Msg::Bridge(b).encode(&mut out);
         let mut inner = self.0.lock().unwrap();
+        if let Some(pid) = helper {
+            inner.refresh();
+            if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
+                return false;
+            }
+        }
         match inner.host.as_mut().map(|h| h.write_all(&out)) {
             Some(Ok(())) => true,
             Some(Err(e)) => {
@@ -105,38 +163,37 @@ impl Desks {
     }
 
     fn scan(&self) {
-        let users = graphical_users();
         let mut inner = self.0.lock().unwrap();
-        inner.helpers.retain(|uid, h| {
-            let alive = matches!(h.child.try_wait(), Ok(None));
-            if alive && !users.contains(uid) {
-                let _ = h.child.kill();
-                let _ = h.child.wait();
-                return false;
-            }
-            if !alive {
-                let _ = h.child.wait();
-            }
-            alive
-        });
-        for uid in users {
-            if inner.helpers.contains_key(&uid) || inner.started.get(&uid).is_some_and(|t| t.elapsed() < RESTART) {
-                continue;
-            }
-            inner.started.insert(uid, Instant::now());
-            match self.spawn(uid) {
-                Ok(mut h) => {
-                    let mut out = Vec::new();
-                    for b in inner.latest.values() {
-                        Msg::Bridge(b.clone()).encode(&mut out);
-                    }
-                    if h.stdin.write_all(&out).is_ok() {
-                        eprintln!("desk: with the session of user {uid}");
-                        inner.helpers.insert(uid, h);
-                    }
+        inner.refresh();
+        let Some(login) = &inner.login else { return };
+        let uid = login.uid;
+        if !std::path::Path::new(&format!("/run/user/{uid}/bus")).exists() || login.sockets().is_empty() {
+            inner.helper = None;
+            inner.started = None;
+            return;
+        }
+        if let Some(h) = &mut inner.helper
+            && matches!(h.child.try_wait(), Ok(None))
+        {
+            return;
+        }
+        inner.helper = None;
+        if inner.started.is_some_and(|t| t.elapsed() < RESTART) {
+            return;
+        }
+        inner.started = Some(Instant::now());
+        match self.spawn(uid) {
+            Ok(mut h) => {
+                let mut out = Vec::new();
+                for b in inner.latest.values() {
+                    Msg::Bridge(b.clone()).encode(&mut out);
                 }
-                Err(e) => eprintln!("desk of user {uid}: {e}"),
+                if h.stdin.write_all(&out).is_ok() {
+                    eprintln!("desk: with the session of user {uid}");
+                    inner.helper = Some(h);
+                }
             }
+            Err(e) => eprintln!("desk of user {uid}: {e}"),
         }
     }
 
@@ -162,6 +219,7 @@ impl Desks {
         let stdin = child.stdin.take().expect("piped");
         let mut stdout = child.stdout.take().expect("piped");
         let me = self.clone();
+        let pid = child.id();
         std::thread::spawn(move || {
             let mut buf = Vec::new();
             let mut chunk = [0u8; 16 * 1024];
@@ -178,7 +236,7 @@ impl Desks {
                             if let Msg::Bridge(b) = m
                                 && matches!(b.topic.as_str(), "notice" | "media-cmd")
                             {
-                                me.to_host(b);
+                                me.forward(Some(pid), b);
                             }
                         }
                         Err(Error::Short) => break,
@@ -192,31 +250,6 @@ impl Desks {
         });
         Ok(Helper { child, stdin })
     }
-}
-
-/// Users with a session bus and a Wayland compositor beside it.
-fn graphical_users() -> Vec<u32> {
-    let mut found = Vec::new();
-    let Ok(users) = std::fs::read_dir("/run/user") else { return found };
-    for user in users.flatten() {
-        let dir: PathBuf = user.path();
-        let Ok(meta) = std::fs::metadata(&dir) else { continue };
-        if meta.uid() == 0 || !dir.join("bus").exists() || !has_compositor(&dir) {
-            continue;
-        }
-        found.push(meta.uid());
-    }
-    found
-}
-
-fn has_compositor(runtime: &Path) -> bool {
-    std::fs::read_dir(runtime).is_ok_and(|d| {
-        d.flatten().any(|e| {
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            name.starts_with("wayland-") && !name.ends_with(".lock")
-        })
-    })
 }
 
 // The helper, as the session's user.
@@ -469,6 +502,69 @@ fn changed(conn: &Connection, media: &Media) -> zbus::Result<()> {
     )
 }
 
+/// An idle inhibitor of the session's, while one is wanted. The desktop
+/// drops it by itself if this helper goes, with its bus connection.
+#[derive(Default)]
+struct IdleHold {
+    /// Wanted: Linux does not have the input.
+    want: bool,
+    /// Which interface took it, and its cookie.
+    held: Option<(&'static str, u32)>,
+}
+
+const SCREENSAVER: (&str, &str, &str) = ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver");
+const GNOME_SESSION: (&str, &str, &str) = ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager");
+/// GNOME's flag for "do not mark the session idle".
+const GNOME_INHIBIT_IDLE: u32 = 8;
+const WHY: &str = "Linux is out of sight; the Mac times idleness";
+
+impl IdleHold {
+    fn hold(&mut self, conn: &Connection, want: bool) {
+        self.want = want;
+        self.settle(conn);
+    }
+
+    /// Takes or lets go of the inhibitor as wanted; again every few
+    /// seconds, for a desktop whose idle service was not up yet.
+    fn settle(&mut self, conn: &Connection) {
+        let want = self.want;
+        if want == self.held.is_some() {
+            return;
+        }
+        if let Some((name, cookie)) = self.held.take() {
+            let (_, path, iface) = if name == SCREENSAVER.0 { SCREENSAVER } else { GNOME_SESSION };
+            let method = if name == SCREENSAVER.0 { "UnInhibit" } else { "Uninhibit" };
+            if let Err(e) = conn.call_method(Some(name), path, Some(iface), method, &(cookie,)) {
+                eprintln!("desk: letting go of the idle inhibitor: {e}");
+            }
+            return;
+        }
+        let owned = |name: &str| {
+            conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "NameHasOwner", &(name,))
+                .and_then(|r| r.body().deserialize::<bool>())
+                .unwrap_or(false)
+        };
+        let taken = if owned(GNOME_SESSION.0) {
+            let (name, path, iface) = GNOME_SESSION;
+            conn.call_method(Some(name), path, Some(iface), "Inhibit", &("underlay", 0u32, WHY, GNOME_INHIBIT_IDLE))
+                .and_then(|r| r.body().deserialize::<u32>())
+                .map(|c| (name, c))
+        } else if owned(SCREENSAVER.0) {
+            let (name, path, iface) = SCREENSAVER;
+            conn.call_method(Some(name), path, Some(iface), "Inhibit", &("Underlay", WHY))
+                .and_then(|r| r.body().deserialize::<u32>())
+                .map(|c| (name, c))
+        } else {
+            // A desktop with neither has no idle timer we can reach.
+            return;
+        };
+        match taken {
+            Ok(held) => self.held = Some(held),
+            Err(e) => eprintln!("desk: holding an idle inhibitor: {e}"),
+        }
+    }
+}
+
 /// The player on the bus, following what the agent hands in on stdin.
 fn player() -> zbus::Result<()> {
     let media: Shared = Arc::default();
@@ -483,6 +579,16 @@ fn player() -> zbus::Result<()> {
         .serve_at(PLAYER_PATH, Player { media: media.clone(), up })?
         .build()?;
     let mut named = false;
+    let idle = Arc::new(Mutex::new(IdleHold::default()));
+    {
+        let (idle, conn) = (idle.clone(), conn.clone());
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Duration::from_secs(5));
+                idle.lock().unwrap().settle(&conn);
+            }
+        });
+    }
     let mut stdin = std::io::stdin().lock();
     let mut buf = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
@@ -502,6 +608,10 @@ fn player() -> zbus::Result<()> {
                 Err(Error::Short) => break,
                 Err(_) => return Ok(()),
             };
+            if b.topic == "focus" {
+                idle.lock().unwrap().hold(&conn, b.fields().first() == Some(&"no"));
+                continue;
+            }
             if b.topic != "media" {
                 continue;
             }

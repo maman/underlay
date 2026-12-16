@@ -1,11 +1,11 @@
-Base: mesa-26.3.1 (fec8830)
+Base: mesa-26.3.1 (fec8830) + 0001
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-index 22f4bf7..8b1d2ec 100644
+index a46f162..75b54eb 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
-@@ -69,6 +69,24 @@ end_recording(struct kk_cmd_buffer *cmd)
+@@ -95,6 +95,24 @@ end_recording(struct kk_cmd_buffer *cmd)
     mtl_end_command_buffer(cmd->metal.cmd_buf);
     kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd), cmd->metal.allocator);
     cmd->metal.allocator = NULL;
@@ -30,7 +30,7 @@ index 22f4bf7..8b1d2ec 100644
  }
  
  static void
-@@ -83,6 +101,8 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+@@ -109,6 +127,8 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
  
     /* Ensure closed command buffer for safe returns to pool */
     end_recording(cmd);
@@ -39,7 +39,7 @@ index 22f4bf7..8b1d2ec 100644
     if (cmd->metal.cmd_buf)
        kk_cmd_pool_return_cmd_buf(pool, cmd->metal.cmd_buf);
     cmd->metal.cmd_buf = NULL;
-@@ -129,6 +149,8 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
+@@ -155,6 +175,8 @@ kk_create_cmd_buffer(struct vk_command_pool *vk_pool,
     cmd->ts_resolves = UTIL_DYNARRAY_INIT;
     cmd->ts_stage_map = UTIL_DYNARRAY_INIT;
     cmd->post_render_writes = UTIL_DYNARRAY_INIT;
@@ -48,7 +48,7 @@ index 22f4bf7..8b1d2ec 100644
  
     {
        mtl_argument_table_descriptor *desc = mtl_new_argument_table_descriptor();
-@@ -163,6 +185,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+@@ -189,6 +211,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
  
     /* Ensure closed command buffer so we can start it again */
     end_recording(cmd);
@@ -56,8 +56,8 @@ index 22f4bf7..8b1d2ec 100644
     kk_cmd_release_resources(dev, cmd);
  
     cmd->uploader.bo = NULL;
-@@ -257,6 +280,25 @@ kk_encoder_update_debug(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
-       mtl_encoder_push_debug_group(encoder, label->pLabelName);
+@@ -317,6 +340,25 @@ kk_cmd_flush_pending_barriers(struct kk_cmd_buffer *cmd,
+    cmd->barrier.pending.after = 0u;
  }
  
 +static void
@@ -82,7 +82,7 @@ index 22f4bf7..8b1d2ec 100644
  void
  cs_start_render(struct kk_cmd_buffer *cmd)
  {
-@@ -266,6 +308,7 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+@@ -326,6 +368,7 @@ cs_start_render(struct kk_cmd_buffer *cmd)
  
     /* Ensure no other active encoder, aka compute */
     cs_end(cmd);
@@ -90,7 +90,7 @@ index 22f4bf7..8b1d2ec 100644
  
     cmd->metal.render = mtl_new_render_command_encoder_with_descriptor(
        cmd->metal.cmd_buf, state->render_pass_descriptor);
-@@ -330,6 +373,41 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+@@ -407,6 +450,41 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
     return cmd->metal.compute;
  }
  
@@ -132,7 +132,7 @@ index 22f4bf7..8b1d2ec 100644
  static void
  end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
  {
-@@ -363,6 +441,20 @@ flush_post_render_writes(struct kk_cmd_buffer *cmd)
+@@ -558,6 +636,20 @@ flush_post_render_writes(struct kk_cmd_buffer *cmd)
     util_dynarray_clear(&cmd->post_render_writes);
  }
  
@@ -153,7 +153,7 @@ index 22f4bf7..8b1d2ec 100644
  void
  cs_end(struct kk_cmd_buffer *cmd)
  {
-@@ -372,6 +464,7 @@ cs_end(struct kk_cmd_buffer *cmd)
+@@ -567,6 +659,7 @@ cs_end(struct kk_cmd_buffer *cmd)
     if (cmd->metal.render) {
        end_encoder(cmd, cmd->metal.render);
        cmd->metal.render = NULL;
@@ -161,22 +161,22 @@ index 22f4bf7..8b1d2ec 100644
  
        /* The stage map is only valid for the current render encoder */
        util_dynarray_clear(&cmd->ts_stage_map);
-@@ -806,7 +899,9 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
+@@ -1031,7 +1124,9 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
     struct kk_device *dev = kk_cmd_buffer_device(cmd);
     struct kk_precompiled_shader *prog = &dev->precompiled_cache.shaders[idx];
  
 -   mtl_compute_encoder *encoder = cs_get_compute(cmd);
 +   mtl_compute_encoder *encoder = cmd->metal.use_pre_gfx
-+                                     ? cs_get_pre_gfx_compute(cmd)
++                                     ? cmd->metal.pre_gfx_compute
 +                                     : cs_get_compute(cmd);
-    mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
-                                     MTL_STAGE_DISPATCH);
  
+    struct kk_ptr data_gpu = kk_pool_upload(cmd, data, data_size, 8u);
+    if (unlikely(!data_gpu.gpu))
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
-index 46dfa33..0125f4a 100644
+index f1ef53d..df8b1d0 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
 +++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
-@@ -229,6 +229,12 @@ struct kk_cmd_buffer {
+@@ -257,6 +257,12 @@ struct kk_cmd_buffer {
        mtl_command_buffer *cmd_buf;
        mtl_render_encoder *render;
        mtl_compute_encoder *compute;
@@ -189,7 +189,7 @@ index 46dfa33..0125f4a 100644
     } metal;
     /* Pending timestamp resolves (struct kk_ts_resolve), flushed at cs_end. */
     struct util_dynarray ts_resolves;
-@@ -302,6 +308,7 @@ kk_get_descriptors_state(struct kk_cmd_buffer *cmd,
+@@ -339,6 +345,7 @@ kk_get_descriptors_state(struct kk_cmd_buffer *cmd,
  void cs_start_render(struct kk_cmd_buffer *cmd);
  mtl_render_encoder *cs_get_render(struct kk_cmd_buffer *cmd);
  mtl_compute_encoder *cs_get_compute(struct kk_cmd_buffer *cmd);
@@ -198,66 +198,95 @@ index 46dfa33..0125f4a 100644
  void kk_cmd_bind_root_to_argument_table(struct kk_cmd_buffer *cmd,
                                          uint64_t addr);
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-index 8f627aa..ee9778f 100644
+index 22045f0..d1538bb 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1058,16 +1058,21 @@ kk_heap(struct kk_cmd_buffer *cmd)
+@@ -1120,12 +1120,14 @@ kk_heap(struct kk_cmd_buffer *cmd)
+    /* We need to free all allocations after each command buffer execution */
     if (!cmd->uses_heap) {
-       uint64_t addr = dev->heap->gpu;
+       /* Wait for the stages that use the heap in other command buffers. */
+-      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
++      struct mtl_compute_encoder *enc = cmd->metal.use_pre_gfx
++                                           ? cmd->metal.pre_gfx_compute
++                                           : cs_get_compute(cmd);
+       mtl_barrier_after_queue_stages(enc, MTL_STAGE_DISPATCH | MTL_STAGE_VERTEX,
+                                      MTL_STAGE_DISPATCH,
+                                      MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
  
--      /* Zeroing the allocated index frees everything. Force compute encoder
--       * since this path is only taken by tessellation and unroll which already
--       * force a compute encoder break */
--      mtl_compute_encoder *encoder = cs_get_compute(cmd);
--      kk_cmd_write(cmd, (struct libkk_imm_write){
--                           addr + offsetof(struct poly_heap, bottom), 0});
--
--      /* Ensure heap is set to 0 before we allocate anything. */
--      mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
--                                       MTL_STAGE_DISPATCH);
-+      if (cmd->metal.use_pre_gfx) {
-+         libkk_write_u32(cmd, kk_grid_1d(1), true,
-+                         addr + offsetof(struct poly_heap, bottom), 0);
-+      } else {
-+         /* Zeroing the allocated index frees everything. Force compute
-+          * encoder since this path is only taken by tessellation and unroll
-+          * which already force a compute encoder break */
-+         mtl_compute_encoder *encoder = cs_get_compute(cmd);
-+         kk_cmd_write(cmd, (struct libkk_imm_write){
-+                              addr + offsetof(struct poly_heap, bottom), 0});
-+
-+         /* Ensure heap is set to 0 before we allocate anything. */
-+         mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
-+                                          MTL_STAGE_DISPATCH);
-+      }
+-      enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
++      enum mtl_stages used_stages = mtl_compute_used_stages(enc);
+       if (used_stages & MTL_STAGE_DISPATCH)
+          mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
+                                           MTL_STAGE_DISPATCH,
+@@ -1816,7 +1818,9 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
  
-       cmd->uses_heap = true;
+    /* Intra-encoder barrier in case there's more pre-draw compute work after
+     * this. */
+-   mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++   mtl_barrier_after_encoder_stages(cmd->metal.use_pre_gfx
++                                       ? cmd->metal.pre_gfx_compute
++                                       : cmd->metal.compute, MTL_STAGE_DISPATCH,
+                                     MTL_STAGE_DISPATCH,
+                                     MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+@@ -2551,6 +2555,10 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    bool fs = cmd->state.shaders[MESA_SHADER_FRAGMENT];
+ 
+    bool draw_requires_unroll = requires_unroll(cmd, data);
++   /* Indirect commands and emulated stages (including XFB) may depend on
++    * earlier dispatches in this pass. Only lift independent direct draws. */
++   bool pre_gfx = draw_requires_unroll && !data->indirect && !tess && !geom &&
++                  !mesa_prim_has_adjacency(data->prim);
+    if (draw_requires_unroll || mesa_prim_has_adjacency(data->prim) || tess ||
+        geom) {
+       /* Do a barrier here because the vertex shader is now executed as a
+@@ -2561,8 +2569,9 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+        * to the vertex/index buffers are visible to compute shaders. We can use
+        * the emulated dependency chains here. */
+ 
+-      /* Make sure we have interrupted the render pass. */
+-      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
++      struct mtl_compute_encoder *enc = pre_gfx ? cs_get_pre_gfx_compute(cmd)
++                                               : cs_get_compute(cmd);
++      pre_gfx = enc == cmd->metal.pre_gfx_compute;
+ 
+       enum mtl_stages stages =
+          MTL_STAGE_VERTEX |
+@@ -2570,7 +2579,7 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+       mtl_barrier_after_queue_stages(enc, stages, MTL_STAGE_DISPATCH,
+                                      MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+-      enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
++      enum mtl_stages used_stages = mtl_compute_used_stages(enc);
+       if (stages & used_stages) {
+          /* Compute or copy was in the chained stages, and we had compute/copy
+           * work in the encoder. */
+@@ -2581,8 +2590,13 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
     }
-@@ -1551,6 +1556,7 @@ static bool
- kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
- {
-    struct kk_device *dev = kk_cmd_buffer_device(cmd);
-+   bool direct = !data->indirect;
  
-    if (unlikely(!kk_convert_to_indirect_draw(cmd, data)))
-       return false;
-@@ -1558,6 +1564,8 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
-    assert((data->indirect_command.stride % sizeof(uint32_t)) == 0 &&
-           "stride is not aligned");
+    /* Unroll geometry. Skip draw if we fail. */
+-   if (draw_requires_unroll && !kk_unroll_geometry(cmd, data))
+-      return;
++   if (draw_requires_unroll) {
++      cmd->metal.use_pre_gfx = pre_gfx;
++      bool ok = kk_unroll_geometry(cmd, data);
++      cmd->metal.use_pre_gfx = false;
++      if (!ok)
++         return;
++   }
  
-+   cmd->metal.use_pre_gfx = direct;
-+
-    struct kk_ptr out_draws = kk_pool_alloc(
-       cmd, data->draw_count * sizeof(VkDrawIndexedIndirectCommand), 4u);
-    if (unlikely(!out_draws.gpu))
-@@ -1582,6 +1590,7 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
- 
-    libkk_unroll_geometry_struct(cmd, kk_grid_1d(1024 * data->draw_count), true,
-                                 info);
-+   cmd->metal.use_pre_gfx = false;
- 
-    data->prim = u_decomposed_prim(data->prim);
-    /* TODO_KOSMICKRISP Self-contained until we have rodata at the device. */
+    if (!geom && mesa_prim_has_adjacency(data->prim) &&
+        !kk_unroll_adjacency(cmd, data))
+@@ -2593,7 +2607,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+       /* Make the unrolled geometry or the indirect command visible to the
+        * vertex stage. Do this even when TESS/GS is active because that might
+        * execute as a Metal VS. */
+-      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
++      struct mtl_compute_encoder *enc = pre_gfx ? cmd->metal.pre_gfx_compute
++                                               : cs_get_compute(cmd);
+       mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
+                                MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
+                                MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
 diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
 index 5509318..0b03974 100644
 --- a/src/kosmickrisp/vulkan/kk_queue.c

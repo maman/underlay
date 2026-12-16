@@ -4,7 +4,7 @@
 # KosmicKrisp Vulkan driver, and gvproxy, the guest's network until
 # underlayd has its own. Everything lands in target/vendor/:
 #   src/<name>   the patched checkouts
-#   prefix/      lib/libkrun-efi.dylib, lib/libvirglrenderer.dylib,
+#   prefix/      lib/libkrun.dylib, lib/libvirglrenderer.dylib,
 #                lib/libvulkan_kosmickrisp.dylib and its ICD manifest,
 #                bin/gvproxy
 #
@@ -98,19 +98,18 @@ build_virglrenderer() {
 build_libkrun() {
     checkout libkrun "$LIBKRUN_URL" "$LIBKRUN_REV" am
     local dir=$SRC/libkrun
-    # The guest boots its own kernel and init from its disk, so libkrun's
-    # init blob, and the Linux sysroot it is cross-built against, are left
-    # out (the default feature).
+    # Underlay supplies the kernel and root disk for every boot.
+    # Neither the EFI firmware nor libkrun's init blob is needed.
     (
         cd "$dir"
         export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig
         export LIBRARY_PATH=$PREFIX/lib:$BREW/lib
         export RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
-        cargo build -q --release -p libkrun --no-default-features --features efi,gpu,input,snd
+        cargo build -q --release -p libkrun --no-default-features --features blk,net,gpu,input,snd
     )
     mkdir -p "$PREFIX/lib" "$PREFIX/include"
-    install -m 644 "$dir/target/release/libkrun.dylib" "$PREFIX/lib/libkrun-efi.dylib"
-    install_name_tool -id "@rpath/libkrun-efi.dylib" "$PREFIX/lib/libkrun-efi.dylib"
+    install -m 644 "$dir/target/release/libkrun.dylib" "$PREFIX/lib/libkrun.dylib"
+    install_name_tool -id "@rpath/libkrun.dylib" "$PREFIX/lib/libkrun.dylib"
     install -m 644 "$dir/include/libkrun.h" "$dir/include/libkrun_display.h" \
         "$dir/include/libkrun_input.h" "$PREFIX/include/"
 }
@@ -119,6 +118,9 @@ build_mesa() {
     checkout mesa "$MESA_URL" "$MESA_REV" apply
     python_env
     local dir=$SRC/mesa
+    # LLVM 23 emits objc_msgSendClass stubs that Xcode 26's linker leaves
+    # unresolved. Use the SDK's compiler for Metal and Homebrew LLVM for Mesa.
+    export OBJC=/usr/bin/clang
     export PATH=$BREW/opt/llvm/bin:$PATH
     if [ ! -f "$dir/build/build.ninja" ]; then
         meson setup "$dir/build" "$dir" --buildtype=release -Db_ndebug=true --prefix="$PREFIX" \
@@ -126,6 +128,10 @@ build_mesa() {
             -Dgles1=disabled -Dgles2=disabled -Degl=disabled -Dglx=disabled -Dgbm=disabled \
             -Dplatforms= -Dllvm=enabled -Dshared-llvm=enabled -Dvideo-codecs= -Dtools= \
             -Dvulkan-layers=
+    elif [ "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["host"]["objc"]["exelist"][-1])' \
+              < "$dir/build/meson-info/intro-compilers.json")" != "$OBJC" ]; then
+        # Meson caches the compiler across source updates and reconfigures.
+        meson setup --wipe "$dir/build" "$dir"
     fi
     meson compile -C "$dir/build"
     meson install -C "$dir/build" --quiet

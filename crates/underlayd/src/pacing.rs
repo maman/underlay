@@ -11,7 +11,8 @@
 //! the refresh period, from its display link. That gives the screen's vsync
 //! timeline, and a timer here releases each frame on it, a little before
 //! the vsync that shows it so the guest has most of a period to draw the
-//! next. That frame cannot reach the app before the vsync has passed. With
+//! next. For a quick guest, shorten this head start so it is less likely
+//! to replace the first frame before the vsync. With
 //! no recent timeline (the display link was idle) a frame is released when
 //! the app reports it, and one never reported (the window is hidden, the
 //! app is gone) after [`DEADLINE`].
@@ -84,12 +85,40 @@ struct Pending {
 
 #[derive(Clone, Copy, Default)]
 struct Scanout {
+    generation: Option<u32>,
+    last_shown: u64,
+    /// Host changes do not always recreate the guest's surface ring.
+    changed_ns: u64,
+    disconnected: bool,
     pending: Option<Pending>,
     /// A recent vsync and the refresh period, in ns.
     vsync: Option<(u64, u64)>,
+    /// A fast guest can finish a second frame before the same refresh.
+    /// Keep a shorter head start until rendering needs more time again.
+    fast_frames: u8,
     /// When the last flush was let go and why (a `RELEASED_*`); the guest's
     /// next frame starts there.
     released: (u64, u32),
+}
+
+impl Scanout {
+    fn head_start(&mut self, now: u64, period: u64, early: u64) -> u64 {
+        // Only use feedback from this output. A quick turnaround means a
+        // full 2 ms head start can replace a frame before it is shown.
+        // Leave hysteresis so small changes in render time don't turn into
+        // an alternating pair of long and short frame intervals.
+        let elapsed = now.saturating_sub(self.released.0);
+        if !matches!(self.released.1, RELEASED_TIMED | RELEASED_REPORTED) || elapsed >= period / 2 {
+            self.fast_frames = 0;
+        } else if elapsed < early.saturating_add(DEFAULT_LEAD_NS) {
+            self.fast_frames = self.fast_frames.saturating_add(1);
+        } else if self.fast_frames < 2 {
+            self.fast_frames = 0;
+        }
+        // A single short frame is common after a late one. Wait for
+        // consecutive fast frames before changing the next deadline.
+        if self.fast_frames >= 2 { early.min(DEFAULT_LEAD_NS) } else { early }
+    }
 }
 
 /// Why a flush was let go: on the vsync timeline, on the app's report that
@@ -154,16 +183,22 @@ impl Presents {
     }
 
     /// Frame `seq` of `scanout` went to the app; its flush waits for it.
-    pub fn pending(&self, scanout: u32, seq: u64) {
+    pub fn pending(&self, scanout: u32, seq: u64) -> bool {
         let now = now_ns();
         let mut guard = self.scanouts.lock().unwrap();
         let Some(s) = guard.0.get_mut(scanout as usize) else {
-            return;
+            return false;
         };
+        // The control thread can receive a report between sending the
+        // Mach message and registering the fence on the GPU thread.
+        if s.disconnected || seq <= s.last_shown {
+            return false;
+        }
         let pending = match s.vsync {
-            Some((v, p)) if now.saturating_sub(v) < TIMELINE_FRESH_NS => Pending {
+            Some((v, p)) if v <= now && now - v < TIMELINE_FRESH_NS => Pending {
                 seq,
-                release_ns: next_vsync(now + self.lead_ns, v, p).saturating_sub(self.early_ns),
+                release_ns: next_vsync(now + self.lead_ns, v, p)
+                    .saturating_sub(s.head_start(now, p, self.early_ns)),
                 timed: true,
             },
             _ => Pending {
@@ -172,18 +207,27 @@ impl Presents {
                 timed: false,
             },
         };
+        // The GPU worker supersedes the older flush for this output when
+        // we return true. A wakeup it hasn't drained yet must not release
+        // the new flush. Reports and timer releases take this same lock.
+        self.shown.fetch_and(!(1 << scanout), Ordering::AcqRel);
         s.pending = Some(pending);
         self.changed.notify_one();
+        true
     }
 
     /// The app saw `scanout`'s frames up to `seq` shown at the vsync at
     /// `vsync_ns`, with `period_ns` between vsyncs.
-    pub fn shown(&self, scanout: u32, seq: u64, vsync_ns: u64, period_ns: u32) {
+    pub fn shown(&self, scanout: u32, generation: u32, seq: u64, vsync_ns: u64, period_ns: u32) {
         let mut guard = self.scanouts.lock().unwrap();
         let (scanouts, counts) = &mut *guard;
         let Some(s) = scanouts.get_mut(scanout as usize) else {
             return;
         };
+        if s.disconnected || vsync_ns < s.changed_ns || s.generation != Some(generation) || seq <= s.last_shown {
+            return;
+        }
+        s.last_shown = seq;
         if (4_000_000..=50_000_000).contains(&period_ns) {
             s.vsync = Some((vsync_ns, period_ns.into()));
         }
@@ -197,14 +241,41 @@ impl Presents {
         }
     }
 
-    /// Lets the scanout's flush go whatever became of its frame.
-    pub fn release_now(&self, scanout: u32) {
+    /// The app changed the monitor or its mode. Do not wait for a guest
+    /// modeset: a mirrored output may still be flushing to a closed window,
+    /// and a refresh-only change can keep the same generation indefinitely.
+    pub fn output_changed(&self, scanout: u32, enabled: bool) {
         let mut guard = self.scanouts.lock().unwrap();
-        if let Some(s) = guard.0.get_mut(scanout as usize)
-            && s.pending.take().is_some()
-        {
-            s.released = (now_ns(), RELEASED_UNSHOWN);
-            self.release(scanout);
+        if let Some(s) = guard.0.get_mut(scanout as usize) {
+            s.disconnected = !enabled;
+            s.changed_ns = now_ns();
+            s.fast_frames = 0;
+            s.released = (0, 0);
+            s.vsync = None;
+            if let Some(pending) = s.pending.take() {
+                s.last_shown = s.last_shown.max(pending.seq);
+                s.released = (s.changed_ns, RELEASED_UNSHOWN);
+                self.release(scanout);
+            }
+        }
+    }
+
+    /// Replacing the surface ring restarts sequence numbers. Release any
+    /// held flush and forget both the old clock and outstanding reports.
+    pub fn reset(&self, scanout: u32, generation: Option<u32>) {
+        let mut guard = self.scanouts.lock().unwrap();
+        if let Some(s) = guard.0.get_mut(scanout as usize) {
+            let pending = s.pending.is_some();
+            *s = Scanout {
+                generation,
+                disconnected: s.disconnected,
+                changed_ns: s.changed_ns,
+                ..Scanout::default()
+            };
+            if pending {
+                s.released = (now_ns(), RELEASED_UNSHOWN);
+                self.release(scanout);
+            }
         }
     }
 
@@ -277,7 +348,134 @@ impl Presents {
 
 #[cfg(test)]
 mod tests {
-    use super::next_vsync;
+    use super::*;
+
+    fn stopped() -> Presents {
+        let (wake_rx, wake_tx) = wake_pipe().unwrap();
+        // Keep the timer stopped for deterministic interleaving.
+        Presents {
+            scanouts: Mutex::new(([Scanout::default(); MAX_SCANOUTS], Counts::default())),
+            changed: Condvar::new(),
+            shown: AtomicU32::new(0),
+            lead_ns: DEFAULT_LEAD_NS,
+            early_ns: DEFAULT_EARLY_NS,
+            wake_rx,
+            wake_tx,
+        }
+    }
+
+    #[test]
+    fn fast_frames_leave_room_for_the_previous_refresh() {
+        let mut s = Scanout::default();
+        let hz120 = 8_333_333;
+        let early = 2_000_000;
+        assert_eq!(s.head_start(1, hz120, early), early);
+        s.released = (10_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(11_500_000, hz120, early), early);
+        s.released = (15_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(16_500_000, hz120, early), 500_000);
+        s.released = (20_000_000, RELEASED_REPORTED);
+        assert_eq!(s.head_start(23_000_000, hz120, early), 500_000);
+        assert_eq!(s.head_start(25_000_000, hz120, early), early);
+        s.released = (26_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(27_100_000, hz120, early), early);
+        s.released = (28_000_000, RELEASED_TIMED);
+        assert_eq!(s.head_start(29_100_000, hz120, early), 500_000);
+        s.released = (30_000_000, RELEASED_DEADLINE);
+        assert_eq!(s.head_start(30_100_000, hz120, early), early);
+        assert_eq!(s.head_start(31_100_000, hz120, 0), 0);
+    }
+
+    #[test]
+    fn undrained_wake_does_not_release_a_replacement() {
+        let p = stopped();
+        for id in 0..2 {
+            p.reset(id, Some(1));
+            assert!(p.pending(id, 1));
+            p.shown(id, 1, 1, now_ns(), 8_333_333);
+        }
+        assert!(p.pending(0, 2));
+        assert_eq!(p.take(), 2);
+        p.shown(0, 1, 2, now_ns(), 8_333_333);
+        assert_eq!(p.take(), 1);
+        assert_eq!(p.take(), 0);
+
+        assert!(p.pending(0, 3));
+        p.reset(0, Some(2));
+        assert!(p.pending(0, 1));
+        assert_eq!(p.take(), 0);
+        // A report before registration needs no new fence. The previous
+        // fence still belongs to the worker and needs its wakeup.
+        p.shown(0, 2, 2, now_ns(), 8_333_333);
+        assert!(!p.pending(0, 2));
+        assert_eq!(p.take(), 1);
+    }
+
+    #[test]
+    fn future_timeline_falls_back_to_the_deadline() {
+        let p = stopped();
+        p.reset(0, Some(1));
+        p.shown(0, 1, 1, u64::MAX, 8_333_333);
+        assert!(p.pending(0, 2));
+        assert!(!p.scanouts.lock().unwrap().0[0].pending.unwrap().timed);
+    }
+
+    #[test]
+    fn rate_change_retires_old_clock_without_reallocating_surfaces() {
+        let p = stopped();
+        p.reset(0, Some(1));
+        let old = now_ns().saturating_sub(1);
+        p.shown(0, 1, 1, old, 8_333_333);
+        assert!(p.pending(0, 2));
+        p.output_changed(0, true);
+        assert_eq!(p.take(), 1);
+        assert!(p.pending(0, 3));
+        p.shown(0, 1, 3, old, 8_333_333);
+        assert_eq!(p.take(), 0);
+        assert!(p.scanouts.lock().unwrap().0[0].vsync.is_none());
+        p.shown(0, 1, 3, now_ns(), 16_666_667);
+        assert_eq!(p.take(), 1);
+        assert_eq!(p.scanouts.lock().unwrap().0[0].vsync.unwrap().1, 16_666_667);
+    }
+
+    #[test]
+    fn disconnected_mirror_cannot_hold_up_remaining_output() {
+        let p = stopped();
+        for id in 0..2 {
+            p.reset(id, Some(1));
+            assert!(p.pending(id, 1));
+        }
+        p.output_changed(1, false);
+        assert_eq!(p.take(), 2);
+        assert!(!p.pending(1, 2));
+        p.reset(1, Some(2));
+        assert!(!p.pending(1, 1));
+        p.shown(0, 1, 1, now_ns(), 8_333_333);
+        assert_eq!(p.take(), 1);
+        p.output_changed(1, true);
+        assert!(p.pending(1, 2));
+        p.shown(1, 2, 2, now_ns(), 16_666_667);
+        assert_eq!(p.take(), 2);
+    }
+
+    #[test]
+    fn replug_rejects_old_reports_and_resets_the_clock() {
+        let p = stopped();
+        p.reset(1, Some(7));
+        p.shown(1, 7, 100, now_ns(), 8_333_333);
+        assert!(p.pending(1, 101));
+        p.reset(1, None);
+        assert_eq!(p.take(), 2);
+        p.reset(1, Some(8));
+        assert!(p.pending(1, 1));
+        p.shown(1, 7, 101, now_ns(), 8_333_333);
+        assert_eq!(p.take(), 0);
+        assert!(p.scanouts.lock().unwrap().0[1].vsync.is_none());
+        p.shown(1, 8, 1, now_ns(), 16_666_667);
+        assert_eq!(p.take(), 2);
+        p.shown(1, 8, 2, now_ns(), 16_666_667);
+        assert!(!p.pending(1, 2));
+    }
 
     #[test]
     fn next_vsync_rounds_up_to_the_timeline() {
