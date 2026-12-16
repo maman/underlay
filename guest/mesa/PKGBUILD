@@ -1,13 +1,13 @@
 pkgname=mesa
 epoch=1
 pkgver=26.3.1
-pkgrel=3.1
+pkgrel=3.2
 pkgdesc="Mesa OpenGL drivers for Underlay's virtio GPU"
 arch=('aarch64')
 url='https://www.mesa3d.org/'
 license=('MIT AND BSD-3-Clause AND SGI-B-2.0')
 depends=(expat glibc libdrm libelf libgcc libglvnd libstdc++ libx11 libxcb libxext
-         libxshmfence libxxf86vm llvm-libs spirv-tools vulkan-icd-loader wayland zlib zstd)
+         libxshmfence libxxf86vm llvm-libs lm_sensors spirv-tools vulkan-icd-loader wayland zlib zstd)
 makedepends=(cmake glslang libclc libva libxrandr llvm meson python-mako python-packaging
              python-yaml spirv-llvm-translator wayland-protocols xorgproto)
 provides=("libva-mesa-driver=$epoch:$pkgver-$pkgrel" "mesa-libgl=$epoch:$pkgver-$pkgrel"
