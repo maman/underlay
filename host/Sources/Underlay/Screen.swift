@@ -190,9 +190,18 @@ final class ScreenView: NSView {
 /// Spaces. Leaving them on every Space would cover unrelated desktops.
 @MainActor protocol GuestSpaceWindow: AnyObject {
     var isOnActiveSpace: Bool { get }
+    var isVisible: Bool { get }
+    var occlusionState: NSWindow.OcclusionState { get }
     func orderOut(_ sender: Any?)
     func orderFront(_ sender: Any?)
     func makeKeyAndOrderFront(_ sender: Any?)
+}
+
+extension GuestSpaceWindow {
+    // AppKit can assign key status before the window reaches this Space.
+    @preconcurrency @MainActor var presentedOnCurrentDesktop: Bool {
+        isVisible && isOnActiveSpace && occlusionState.contains(.visible)
+    }
 }
 
 @preconcurrency @MainActor enum GuestSpace {
@@ -291,6 +300,16 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
     // away without the app itself resigning active.
     func windowDidResignKey(_ notification: Notification) {
         view.input.releaseAll()
+    }
+
+    // User close keeps the scanout alive. Programmatic close() during
+    // display removal bypasses this delegate method.
+    var onUserClose: (() -> Void)?
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        guard let onUserClose else { return true }
+        onUserClose()
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {
