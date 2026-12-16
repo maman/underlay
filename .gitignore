@@ -10,3 +10,4 @@
 /guest/underlay-guest/sandbox.tar
 *.pkg.tar.*
 /guest/image/builder.img
+.amp/portals/*

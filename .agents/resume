@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Fast, idempotent repair when an orb wakes: make sure the Rust toolchain
+# directory is in the shell profiles in case Amp reset them with a snapshot.
+set -euo pipefail
+
+for profile in "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.bashrc"; do
+    [ -f "$profile" ] || continue
+    if ! grep -Fq '# Underlay orb: Rust toolchain' "$profile"; then
+        printf '\n# Underlay orb: Rust toolchain\nexport PATH="$HOME/.cargo/bin:$PATH"\n' >>"$profile"
+    fi
+done
