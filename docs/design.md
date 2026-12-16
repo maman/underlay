@@ -12,65 +12,59 @@ the harness described in [benchmarking.md](benchmarking.md).
 
 **Platform**
 
-1. [The guest is stock Arch Linux ARM, booted by EFI](#the-guest-is-stock-arch-linux-arm-booted-by-efi)
-2. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
-3. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
-4. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
-5. [The desktop is installed at first run](#the-desktop-is-installed-at-first-run)
+1. [One direct boot path](#one-direct-boot-path)
+2. [Distribution images and guest kit](#distribution-images-and-guest-kit)
+3. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
+4. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
+5. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
+6. [The desktop is installed at first run](#the-desktop-is-installed-at-first-run)
+7. [What Underlay changes in a desktop](#what-underlay-changes-in-a-desktop)
 
 **Graphics**
 
-6. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
-7. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
-8. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
-9. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
+8. [Vulkan through Venus and KosmicKrisp](#vulkan-through-venus-and-kosmickrisp)
+9. [Frames reach the app as IOSurfaces](#frames-reach-the-app-as-iosurfaces)
+10. [Frame pacing is driven by the Mac's display](#frame-pacing-is-driven-by-the-macs-display)
+11. [Built-in and external displays are both supported](#built-in-and-external-displays-are-both-supported)
 
 **Input**
 
-10. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
-11. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
-12. [Media keys go to the guest](#media-keys-go-to-the-guest)
+12. [The trackpad is passed through raw](#the-trackpad-is-passed-through-raw)
+13. [The host draws the guest's cursor](#the-host-draws-the-guests-cursor)
+14. [Media keys go to the guest](#media-keys-go-to-the-guest)
 
 **Integration**
 
-13. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
-14. [Suspend goes through logind](#suspend-goes-through-logind)
-15. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
-16. [The camera is a V4L2 device fed through a mapped file](#the-camera-is-a-v4l2-device-fed-through-a-mapped-file)
+15. [The clipboard is synchronised on switching](#the-clipboard-is-synchronised-on-switching)
+16. [Suspend goes through logind](#suspend-goes-through-logind)
+17. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
 
 **Project**
 
-17. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
-18. [The harness uses public tools only](#the-harness-uses-public-tools-only)
+18. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
+19. [The harness uses public tools only](#the-harness-uses-public-tools-only)
 
 ---
 
-## The guest is stock Arch Linux ARM, booted by EFI
+## One direct boot path
 
-**Context.** The guest could be a purpose-built image with a kernel
-loaded by the VMM, or an ordinary distribution that manages itself.
+The app supplies the patched arm64 kernel and its matching modules for
+every distribution. Underlay builds libkrun without firmware. This avoids
+a second boot path and a stall seen when the old Arch firmware started at
+EL2. On the same Mac, the same Arch kernel booted directly and created a
+KVM VM with a 36-bit IPA. Nesting remains optional.
 
-**Decision.** A machine's disk is the official Arch Linux ARM tarball,
-signature checked, with the kernel replaced and one settings package
-added. It boots through libkrun's embedded EDK2 firmware and systemd-boot
-from its own EFI system partition.
+The cost is that Arch kernel updates now arrive with the app. Existing EFI
+disks have no direct boot metadata. Keep their original app to run them.
 
-**Consequences.**
+## Distribution images and guest kit
 
-- The kernel belongs to the guest. pacman updates it and mkinitcpio
-  rebuilds its initramfs. Nothing on the Mac has to match it.
-- The firmware adds about 0.3 seconds. A login prompt is on screen about
-  0.75 seconds after launch.
-- Because Arch is a rolling release, an image only needs to boot. The
-  first `pacman -Syu` brings it up to date.
-- The image is built inside a VM, since macOS cannot write ext4.
-- The bundle normally carries only the image builder. The first run then
-  needs a network connection and a few minutes, in exchange for a bundle
-  a quarter of the size and an installation that is current.
-
-**Alternatives.** Direct kernel boot is faster by the firmware's 0.3
-seconds but ties the guest's kernel to the app. It remains available for
-kernel development.
+Arch comes from the signed Linux ARM tarball. Fedora, Ubuntu and Debian
+use their cloud images. Every builder reports the kernel arguments for
+its disk and installs the kit. The kit supplies modules and guest services
+early in boot, including during an app update. Distributions keep their
+own package managers, repositories and desktop choices. This avoids a
+separate boot loader, kernel packaging and update stack per distribution.
 
 ## The platform exposes standard Linux interfaces only
 
@@ -84,7 +78,7 @@ nothing in it names a shell:
 |---|---|
 | Battery and mains power | `power_supply`, read by UPower |
 | Lid | `SW_LID` |
-| Touch ID | PAM, ahead of the password in `sudo` and `polkit-1` |
+| Touch ID | PAM, ahead of the password in `sudo`, `polkit-1` and the screen lockers' services |
 | Notifications | `org.freedesktop.Notifications` |
 | The Mac's media player | MPRIS |
 | Mac applications | Desktop entries |
@@ -106,7 +100,7 @@ is Linux-only.
 
 **Decision.** Underlay builds on the `stable-1.19.x` branch with a patch
 series, described in [patches.md](patches.md). That branch has the
-display, input, sound and EFI support the project needs, although each
+display, input and sound support the project needs, although each
 required work: the display backend copied every frame through the CPU and
 had no fence, `SET_SCANOUT_BLOB` was not handled, and sound had only a
 PipeWire backend.
@@ -147,9 +141,10 @@ first experience. Sound needs a server, and a desktop's network settings
 need NetworkManager.
 
 **Decision.** The image contains no desktop. The first run asks which
-desktop to install (KDE Plasma, Hyprland, GNOME or none), and the guest
-installs it from Arch's repositories on its first boot, together with a
-sound server, NetworkManager, fonts and a browser.
+desktop to install (GNOME, KDE Plasma or none, and Hyprland on Arch),
+and the guest installs it from its distribution's repositories on its
+first boot, together with a sound server, NetworkManager, fonts and a
+browser.
 
 **Alternatives.** Including one desktop in the image would make the
 choice for everyone and would age with the image. Including three would
@@ -169,6 +164,46 @@ triple its size.
   a session that logind classifies as graphical.
 - `setup-desktop` is a convenience. Removing it changes nothing else in
   the platform.
+
+## What Underlay changes in a desktop
+
+**Context.** Underlay runs any desktop, including one on a disk brought
+from elsewhere, and some of what it does changes what those desktops
+meet: displays move between Linux and macOS, the mouse's motion arrives
+already accelerated by macOS, and the person spends time in macOS that
+the desktop sees as idleness. Each desktop has its own settings and its
+own internals for these, and code that reaches into them breaks with the
+desktop's next release.
+
+**Decision.** In order of preference:
+
+1. What Linux is told about the machine is fixed at the device: a
+   display's physical size in its EDID, the Mac's battery as a power
+   supply, page flips paced by the Mac's display.
+2. What follows from Underlay's own behaviour is handled by the agent
+   through interfaces desktops share (an idle inhibitor while Linux does
+   not have the input, logind for suspend), so a brought disk is covered
+   as well as one the app set up.
+3. Where no shared interface exists, the agent speaks to a desktop
+   directly, only to undo what Underlay itself caused, and leaves
+   anything else alone: libinput's flat profile for the mouse, a Plasma
+   panel moved to a screen there is when none is on one.
+4. Settings that follow the Mac (scrolling, the time zone) are applied
+   the same way, and each can be switched off in the app.
+5. Preferences are the person's. A desktop the app sets up gets a
+   starting configuration, written once; a brought disk keeps its own,
+   and what it lacks (a Mesa too old for Venus) is said in the app, not
+   changed on the disk.
+
+**Alternatives.** Patching the desktops would mean carrying our own
+packages of each for every distribution. Doing nothing leaves people to
+find the setting each time (a missing panel, a locked screen on return).
+
+**Consequences.** The direct cases (3) are tied to a desktop's internals
+and are checked when a desktop's new release is tested.
+
+**Reconsider if** a desktop gains a shared interface for one of them, or
+fixes the behaviour itself.
 
 ---
 
@@ -241,11 +276,11 @@ small message that names one of them.
 - *Damage.* Each frame carries the region that changed. `underlayd`
   copies only that region, so a blinking cursor costs a few pixels. A
   kernel patch keeps the damage intact across page flips.
-- *Tiles.* WindowServer recomposites a layer whenever its contents
-  change. With one full-screen layer, a 40-pixel animation cost 0.8 ms of
-  GPU time per frame. The app therefore displays each scanout as
-  256-pixel tiles and updates only the tiles a frame changed, which
-  reduces the same animation to 0.14 ms per frame.
+- *Tiles.* In an earlier test, a 40-pixel animation used 0.8 ms of GPU
+  time per frame on a single full-screen layer and 0.14 ms with tiles.
+  For small updates the app overlays 256-pixel tiles on a static background.
+  When the compositor reports full-screen damage, the app replaces the
+  background directly, avoiding a layer update for every tile.
 - *Direct scanout.* The kernel offers ARGB and ABGR formats on the
   primary plane, so a compositor can place a full-screen client's buffer
   on it directly. `underlayd` converts channel order with a compute
@@ -273,19 +308,29 @@ replaced before any vsync showed them.
 
 1. The guest kernel fences every flush of its primary plane and completes
    the page flip when the host signals the fence.
-2. libkrun holds the fence until the display backend reports that the
-   frame is on screen.
-3. `underlayd` releases the fence on the display's vsync timeline, which
-   the app reports from a display link.
+2. libkrun holds that fence while the display backend has a pending
+   frame for the output.
+3. The app supplies vsync times from the display link. `underlayd`
+   uses them to schedule the release, or releases on the app's report
+   when the timeline has gone idle.
 
-The guest is never more than one frame ahead of the display, so two
-frames cannot fall into one refresh.
+A fast guest can finish a second frame before the refresh that was
+meant to show the first. Count changes to a visible marker at each
+refresh to detect both replacements and repeated content. See the
+[Wayland tests](../tests/graphics/README.md#sustained-scrolling).
 
 **Tuning.** Releasing the guest exactly at the vsync left it too little
 time. Its round trip takes about 5 ms, and it missed up to 71 vsyncs in
 30 seconds. Releasing 2 ms before the vsync that shows the current frame
 produced 119.9 frames per second with no missed vsyncs. Leads of 3 and
 4 ms were no better.
+
+When two consecutive frames return in under 2.5 ms, the VMM shortens
+that output's head start to 0.5 ms. It goes back to 2 ms when a frame
+takes at least half a refresh period, or when the output or timeline
+resets. A single quick frame after a slow one leaves the timing alone.
+The decision uses existing release and arrival timestamps. It adds
+no polling, interpolation or texture reads.
 
 **Consequences.** A frame that the app never reports is released after
 50 ms, so a hidden window slows the guest to 20 frames per second and
@@ -451,8 +496,12 @@ a suspend in the guest puts the Mac to sleep.
 1. A suspend that the guest starts on its own puts the Mac to sleep only
    while the guest has the screen and the keyboard. Otherwise the suspend
    is ended immediately.
-2. The starting configurations of Plasma and GNOME disable their idle
-   timers. Screen dimming, locking and sleep are left to the Mac.
+2. While Linux does not have the input (the app is not in front, or its
+   screens are put away), the agent holds an idle inhibitor in each
+   session, through `org.freedesktop.ScreenSaver` or GNOME's session
+   manager, as a video player would. The desktop does not dim, lock or
+   sleep for time spent in macOS, whichever desktop it is. The starting
+   configurations of Plasma and GNOME also disable their idle timers.
 3. While the guest is in front and has drawn at least twenty frames per
    second for half a minute, the app keeps the Mac's display awake. This
    covers video playback in the guest, which is not input to the Mac.
@@ -460,54 +509,10 @@ a suspend in the guest puts the Mac to sleep.
 **Consequences.** An animation that never ends keeps the display on, as a
 video would. That is the cost of not inspecting each desktop's idle
 inhibitors. Users who want the guest's own timers can enable them in the
-desktop's settings. The first rule prevents them from affecting a Mac
-that is in use.
+desktop's settings; they then count only time spent in Linux. The first
+rule prevents them from affecting a Mac that is in use.
 
 ---
-
-## The camera is a V4L2 device fed through a mapped file
-
-**Context.** Linux applications read a camera through V4L2, and
-Chromium and Electron do so without flags. A 1280×720 stream at 30
-frames per second is 41 MB of pixels per second, and the path from the
-Mac to a Linux application has no codec to shrink it.
-
-**Decision.** The guest gets a `v4l2loopback` device, which the agent
-creates only while camera sharing is on. The agent asks the app for one
-frame at a time, and only while a Linux application streams. The pixels
-do not travel on a connection: the app packs each frame into one 2 MiB
-file, which the guest maps through a read-only virtio-fs share with a
-DAX window, and the vsock connection carries ten bytes per frame.
-
-**Alternatives.**
-
-- *Sending the frames as bytes over vsock.* The connection alone cost
-  21.6% to 42.5% of one core at this byte rate, in the three
-  configurations that were measured. Through the mapped file, a test
-  with stand-ins for the app and the agent cost about 3%.
-- *Compressing on the Mac* would use its hardware encoder and add a
-  decoder in the guest, where video decoding is not hardware
-  accelerated.
-- *A separate daemon in the guest* would be a second root service beside
-  the agent, which is where host and guest integration lives.
-
-**Consequences.**
-
-- Linux sees 1280×720 at no more than 30 frames per second, whatever the
-  camera offers.
-- A camera frame is in a file on the Mac's disk during a call. The app
-  fills the file with zeros when capture ends. A two-minute stream wrote
-  about 7 MB to the disk.
-- The guest kernel has memory hotplug switched on for every machine,
-  because a DAX mount depends on it, and a machine started with the
-  camera's share has a GPU window 8 MiB smaller.
-- After sharing is switched off, the device and the module stay in the
-  guest until the last Linux program closes the device.
-
-**Reconsider if** a measurement with a real camera misses the frame rate
-or the CPU budget described in [benchmarking.md](benchmarking.md), or if
-the guest gains hardware video decoding, which would make a compressed
-stream worth measuring.
 
 ## One Cargo workspace for host and guest
 

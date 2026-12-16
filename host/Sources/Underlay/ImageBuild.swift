@@ -10,8 +10,8 @@
 //   Contents/Resources/builder/builder.img      the builder's initramfs
 //   Contents/Resources/builder/build-image.sh   what the builder runs
 //
-// The result is kept as base.img beside the machines, so the next machine
-// is a copy of it (a clone, on APFS) and needs no network, and is made
+// The result is kept as base.img beside the machine folder, so a reinstall
+// is a copy of it (a clone, on APFS) and needs no network, and it is made
 // anew once it is a month old: Arch's keys and mirrors move on.
 import Foundation
 
@@ -51,7 +51,7 @@ enum ImageBuild {
         NSError(domain: "Underlay", code: 4, userInfo: [NSLocalizedDescriptionKey: text])
     }
 
-    /// A new disk at `disk`: a copy of the base, which is built first if
+    /// The disk at `disk`: a copy of the base, which is built first if
     /// there is none or it is old. Blocks until done; `progress` gets how
     /// far (0 to 1) and what is happening.
     static func make(_ disk: URL, progress: ((Double, String) -> Void)?) throws {

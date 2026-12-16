@@ -21,15 +21,23 @@ mod camera;
 #[cfg(target_os = "linux")]
 mod clipboard;
 #[cfg(target_os = "linux")]
+mod create;
+#[cfg(target_os = "linux")]
 mod desk;
 #[cfg(target_os = "linux")]
 mod exec;
+#[cfg(target_os = "linux")]
+mod gamepad;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 mod macapps;
 #[cfg(target_os = "linux")]
+mod mesa;
+#[cfg(target_os = "linux")]
 mod open;
+#[cfg(target_os = "linux")]
+mod panels;
 #[cfg(target_os = "linux")]
 mod ports;
 #[cfg(target_os = "linux")]
@@ -41,9 +49,17 @@ mod scroll;
 #[cfg(target_os = "linux")]
 mod sessions;
 #[cfg(target_os = "linux")]
+mod setup;
+#[cfg(any(target_os = "linux", test))]
+mod shares;
+#[cfg(target_os = "linux")]
 mod touch;
 #[cfg(target_os = "linux")]
 mod unlock;
+#[cfg(target_os = "linux")]
+mod usb;
+#[cfg(target_os = "linux")]
+mod xselection;
 #[cfg(target_os = "linux")]
 mod suspend;
 
@@ -67,16 +83,17 @@ fn main() {
         Some("touch") => touch::main(),
         // From the initramfs: the Mac's key for an encrypted disk.
         Some("unlock") => unlock::main(&args[2..]),
-        // What the app's "Encrypt" does, by hand.
-        Some("disk-prepare") => match unlock::prepare(args.get(2).map(String::as_str).unwrap_or("")) {
-            Ok(()) => println!("the next start encrypts the disk"),
-            Err(e) => {
-                eprintln!("underlay-agent: {e}");
+        Some("share-change") => println!("{}", shares::change(&args[2..])),
+        Some("disk-create") => {
+            if let Err(e) = create::create(&args[2..]) {
+                eprintln!("underlay-agent: {e:#}");
                 std::process::exit(1);
             }
-        },
+        }
         // One session's scrolling direction, as that session's user.
         Some("scroll") => scroll::main(),
+        // One session's Plasma panels, after the outputs changed.
+        Some("panels") => panels::main(),
         // In place of the sleep systemd-suspend.service would do.
         Some("suspend") => suspend::main(),
         _ => linux::main(),

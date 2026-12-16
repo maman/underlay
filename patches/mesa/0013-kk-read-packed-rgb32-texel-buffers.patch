@@ -1,0 +1,384 @@
+Base: mesa-26.3.1 + Underlay 0000-0012
+
+diff --git a/src/kosmickrisp/vulkan/kk_buffer_view.c b/src/kosmickrisp/vulkan/kk_buffer_view.c
+index a25e703..4d7607f 100644
+--- a/src/kosmickrisp/vulkan/kk_buffer_view.c
++++ b/src/kosmickrisp/vulkan/kk_buffer_view.c
+@@ -20,6 +20,13 @@
+ 
+ #include "vk_format.h"
+ 
++bool
++kk_emulates_rgb32(const struct kk_physical_device *pdev)
++{
++   return pdev->info.gpu_apple_family <
++          kk_get_va_format(PIPE_FORMAT_R32G32B32_FLOAT)->gpu_family;
++}
++
+ VkFormatFeatureFlags2
+ kk_get_buffer_format_features(struct kk_physical_device *pdev,
+                               VkFormat vk_format)
+@@ -31,7 +38,9 @@ kk_get_buffer_format_features(struct kk_physical_device *pdev,
+       return 0;
+ 
+    const struct kk_va_format *format = kk_get_va_format(p_format);
+-   if (format && pdev->info.gpu_apple_family >= format->gpu_family) {
++   if (format && format->bit_widths == 96 && kk_emulates_rgb32(pdev)) {
++      features |= VK_FORMAT_FEATURE_2_UNIFORM_TEXEL_BUFFER_BIT;
++   } else if (format && pdev->info.gpu_apple_family >= format->gpu_family) {
+       if (format->texel_buffer.read)
+          features |= VK_FORMAT_FEATURE_2_UNIFORM_TEXEL_BUFFER_BIT;
+ 
+@@ -65,6 +74,11 @@ kk_CreateBufferView(VkDevice _device, const VkBufferViewCreateInfo *pCreateInfo,
+ 
+    enum pipe_format p_format = vk_format_to_pipe_format(view->vk.format);
+    const struct kk_va_format *supported_format = kk_get_va_format(p_format);
++   if (supported_format->bit_widths == 96 &&
++       kk_emulates_rgb32(kk_device_physical(dev))) {
++      *pBufferView = kk_buffer_view_to_handle(view);
++      return VK_SUCCESS;
++   }
+ 
+    /* If we reached here, we support reading at least */
+    enum mtl_texture_usage usage = MTL_TEXTURE_USAGE_SHADER_READ;
+diff --git a/src/kosmickrisp/vulkan/kk_buffer_view.h b/src/kosmickrisp/vulkan/kk_buffer_view.h
+index 8a995ea..9763b17 100644
+--- a/src/kosmickrisp/vulkan/kk_buffer_view.h
++++ b/src/kosmickrisp/vulkan/kk_buffer_view.h
+@@ -16,6 +16,8 @@
+ 
+ struct kk_physical_device;
+ 
++bool kk_emulates_rgb32(const struct kk_physical_device *pdev);
++
+ VkFormatFeatureFlags2
+ kk_get_buffer_format_features(struct kk_physical_device *pdev, VkFormat format);
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set.c b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+index 5f56abc..9cc9323 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set.c
+@@ -225,18 +225,29 @@ write_dynamic_buffer_desc(struct kk_descriptor_set *set,
+ }
+ 
+ static void
+-write_buffer_view_desc(struct kk_descriptor_set *set,
++write_buffer_view_desc(struct kk_descriptor_set *set, VkDescriptorType type,
+                        const VkBufferView bufferView, uint32_t binding,
+                        uint32_t elem)
+ {
+-   struct kk_storage_image_descriptor desc = {};
+-   if (bufferView != VK_NULL_HANDLE) {
+-      VK_FROM_HANDLE(kk_buffer_view, view, bufferView);
+-
+-      assert(view->mtl_texel_buffer_handle);
+-      assert(view->texel_buffer_gpu_id);
++   VK_FROM_HANDLE(kk_buffer_view, view, bufferView);
++   if (type == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER ||
++       !set->layout->emulate_rgb32) {
++      struct kk_storage_image_descriptor desc = {
++         .image_gpu_resource_id = view ? view->texel_buffer_gpu_id : 0,
++      };
++      write_desc(set, binding, elem, &desc, sizeof(desc));
++      return;
++   }
+ 
+-      desc.image_gpu_resource_id = view->texel_buffer_gpu_id;
++   struct kk_uniform_texel_descriptor desc = {};
++   if (view) {
++      desc.elements = view->vk.elements;
++      if (view->mtl_texel_buffer_handle) {
++         desc.image_gpu_resource_id = view->texel_buffer_gpu_id;
++      } else {
++         desc.packed_rgb32 = 1;
++         desc.base_addr = vk_buffer_address(view->vk.buffer, view->vk.offset);
++      }
+    }
+    write_desc(set, binding, elem, &desc, sizeof(desc));
+ }
+@@ -283,7 +294,8 @@ kk_UpdateDescriptorSets(VkDevice device, uint32_t descriptorWriteCount,
+       case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+       case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+          for (uint32_t j = 0; j < write->descriptorCount; j++) {
+-            write_buffer_view_desc(set, write->pTexelBufferView[j],
++            write_buffer_view_desc(set, write->descriptorType,
++                                   write->pTexelBufferView[j],
+                                    write->dstBinding,
+                                    write->dstArrayElement + j);
+          }
+@@ -403,7 +415,8 @@ kk_push_descriptor_set_update(struct kk_push_descriptor_set *push_set,
+       case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
+       case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+          for (uint32_t j = 0; j < write->descriptorCount; j++) {
+-            write_buffer_view_desc(&set, write->pTexelBufferView[j],
++            write_buffer_view_desc(&set, write->descriptorType,
++                                   write->pTexelBufferView[j],
+                                    write->dstBinding,
+                                    write->dstArrayElement + j);
+          }
+@@ -483,6 +496,7 @@ kk_CreateDescriptorPool(VkDevice _device,
+       vk_find_struct_const(pCreateInfo->pNext,
+                            MUTABLE_DESCRIPTOR_TYPE_CREATE_INFO_EXT);
+ 
++   const bool emulate_rgb32 = kk_emulates_rgb32(kk_device_physical(dev));
+    uint32_t max_align = 0;
+    for (unsigned i = 0; i < pCreateInfo->poolSizeCount; ++i) {
+       const VkMutableDescriptorTypeListEXT *type_list = NULL;
+@@ -491,7 +505,8 @@ kk_CreateDescriptorPool(VkDevice _device,
+          type_list = &mutable_info->pMutableDescriptorTypeLists[i];
+ 
+       uint32_t stride, alignment;
+-      kk_descriptor_stride_align_for_type(pCreateInfo->pPoolSizes[i].type,
++      kk_descriptor_stride_align_for_type(emulate_rgb32,
++                                          pCreateInfo->pPoolSizes[i].type,
+                                           type_list, &stride, &alignment);
+       max_align = MAX2(max_align, alignment);
+    }
+@@ -504,7 +519,8 @@ kk_CreateDescriptorPool(VkDevice _device,
+          type_list = &mutable_info->pMutableDescriptorTypeLists[i];
+ 
+       uint32_t stride, alignment;
+-      kk_descriptor_stride_align_for_type(pCreateInfo->pPoolSizes[i].type,
++      kk_descriptor_stride_align_for_type(emulate_rgb32,
++                                          pCreateInfo->pPoolSizes[i].type,
+                                           type_list, &stride, &alignment);
+       mem_size +=
+          MAX2(stride, max_align) * pCreateInfo->pPoolSizes[i].descriptorCount;
+@@ -771,7 +787,7 @@ kk_descriptor_set_write_template(
+             const VkBufferView *bview =
+                data + entry->offset + j * entry->stride;
+ 
+-            write_buffer_view_desc(set, *bview, entry->binding,
++            write_buffer_view_desc(set, entry->type, *bview, entry->binding,
+                                    entry->array_element + j);
+          }
+          break;
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c b/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c
+index 74f9d5e..d497e86 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set_layout.c
+@@ -7,6 +7,7 @@
+ 
+ #include "kk_descriptor_set_layout.h"
+ 
++#include "kk_buffer_view.h"
+ #include "kk_descriptor_types.h"
+ #include "kk_device.h"
+ #include "kk_entrypoints.h"
+@@ -30,8 +31,9 @@ binding_has_immutable_samplers(const VkDescriptorSetLayoutBinding *binding)
+ 
+ void
+ kk_descriptor_stride_align_for_type(
+-   VkDescriptorType type, const VkMutableDescriptorTypeListEXT *type_list,
+-   uint32_t *stride, uint32_t *alignment)
++   bool emulate_rgb32, VkDescriptorType type,
++   const VkMutableDescriptorTypeListEXT *type_list, uint32_t *stride,
++   uint32_t *alignment)
+ {
+    switch (type) {
+    case VK_DESCRIPTOR_TYPE_SAMPLER:
+@@ -43,6 +45,11 @@ kk_descriptor_stride_align_for_type(
+       break;
+ 
+    case VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER:
++      *alignment = alignof(struct kk_uniform_texel_descriptor);
++      *stride = emulate_rgb32 ? sizeof(struct kk_uniform_texel_descriptor)
++                              : sizeof(struct kk_storage_image_descriptor);
++      break;
++
+    case VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER:
+    case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:
+       *stride = *alignment = sizeof(struct kk_storage_image_descriptor);
+@@ -73,7 +80,8 @@ kk_descriptor_stride_align_for_type(
+          assert(type_list->pDescriptorTypes[i] !=
+                 VK_DESCRIPTOR_TYPE_MUTABLE_EXT);
+          uint32_t desc_stride, desc_align;
+-         kk_descriptor_stride_align_for_type(type_list->pDescriptorTypes[i],
++         kk_descriptor_stride_align_for_type(emulate_rgb32,
++                                             type_list->pDescriptorTypes[i],
+                                              NULL, &desc_stride, &desc_align);
+          *stride = MAX2(*stride, desc_stride);
+          *alignment = MAX2(*alignment, desc_align);
+@@ -154,6 +162,7 @@ kk_CreateDescriptorSetLayout(VkDevice device,
+ 
+    layout->vk.destroy = kk_descriptor_set_layout_destroy;
+    layout->flags = pCreateInfo->flags;
++   layout->emulate_rgb32 = kk_emulates_rgb32(kk_device_physical(dev));
+    layout->binding_count = num_bindings;
+ 
+    for (uint32_t j = 0; j < pCreateInfo->bindingCount; j++) {
+@@ -225,7 +234,8 @@ kk_CreateDescriptorSetLayout(VkDevice device,
+                                      info_idx);
+ 
+       uint32_t stride, alignment;
+-      kk_descriptor_stride_align_for_type(binding->descriptorType, type_list,
++      kk_descriptor_stride_align_for_type(layout->emulate_rgb32,
++                                          binding->descriptorType, type_list,
+                                           &stride, &alignment);
+ 
+       uint8_t max_plane_count = 1;
+@@ -360,6 +370,8 @@ kk_GetDescriptorSetLayoutSupport(
+    VkDevice device, const VkDescriptorSetLayoutCreateInfo *pCreateInfo,
+    VkDescriptorSetLayoutSupport *pSupport)
+ {
++   VK_FROM_HANDLE(kk_device, dev, device);
++   const bool emulate_rgb32 = kk_emulates_rgb32(kk_device_physical(dev));
+    const VkMutableDescriptorTypeCreateInfoEXT *mutable_info =
+       vk_find_struct_const(pCreateInfo->pNext,
+                            MUTABLE_DESCRIPTOR_TYPE_CREATE_INFO_EXT);
+@@ -378,7 +390,8 @@ kk_GetDescriptorSetLayoutSupport(
+          kk_descriptor_get_type_list(binding->descriptorType, mutable_info, i);
+ 
+       uint32_t stride, alignment;
+-      kk_descriptor_stride_align_for_type(binding->descriptorType, type_list,
++      kk_descriptor_stride_align_for_type(emulate_rgb32,
++                                          binding->descriptorType, type_list,
+                                           &stride, &alignment);
+       max_align = MAX2(max_align, alignment);
+    }
+@@ -409,7 +422,8 @@ kk_GetDescriptorSetLayoutSupport(
+          kk_descriptor_get_type_list(binding->descriptorType, mutable_info, i);
+ 
+       uint32_t stride, alignment;
+-      kk_descriptor_stride_align_for_type(binding->descriptorType, type_list,
++      kk_descriptor_stride_align_for_type(emulate_rgb32,
++                                          binding->descriptorType, type_list,
+                                           &stride, &alignment);
+ 
+       if (stride > 0) {
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_set_layout.h b/src/kosmickrisp/vulkan/kk_descriptor_set_layout.h
+index 9440f83..fe96063 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_set_layout.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_set_layout.h
+@@ -49,6 +49,7 @@ struct kk_descriptor_set_layout {
+    struct vk_descriptor_set_layout vk;
+ 
+    VkDescriptorSetLayoutCreateFlagBits flags;
++   bool emulate_rgb32;
+ 
+    /* Size of the descriptor buffer for this descriptor set */
+    /* Does not contain the size needed for variable count descriptors */
+@@ -82,8 +83,9 @@ VK_DEFINE_NONDISP_HANDLE_CASTS(kk_descriptor_set_layout, vk.base,
+                                VK_OBJECT_TYPE_DESCRIPTOR_SET_LAYOUT)
+ 
+ void kk_descriptor_stride_align_for_type(
+-   VkDescriptorType type, const VkMutableDescriptorTypeListEXT *type_list,
+-   uint32_t *stride, uint32_t *alignment);
++   bool emulate_rgb32, VkDescriptorType type,
++   const VkMutableDescriptorTypeListEXT *type_list, uint32_t *stride,
++   uint32_t *alignment);
+ 
+ static inline struct kk_descriptor_set_layout *
+ vk_to_kk_descriptor_set_layout(struct vk_descriptor_set_layout *layout)
+diff --git a/src/kosmickrisp/vulkan/kk_descriptor_types.h b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+index 3c0f8b8..ea1ed2b 100644
+--- a/src/kosmickrisp/vulkan/kk_descriptor_types.h
++++ b/src/kosmickrisp/vulkan/kk_descriptor_types.h
+@@ -41,6 +41,18 @@ struct kk_storage_image_descriptor {
+ static_assert(sizeof(struct kk_storage_image_descriptor) == 8,
+               "kk_storage_image_descriptor has no holes");
+ 
++struct kk_uniform_texel_descriptor {
++   union {
++      uint64_t image_gpu_resource_id;
++      uint64_t base_addr;
++   };
++   uint32_t elements;
++   uint32_t packed_rgb32;
++};
++
++static_assert(sizeof(struct kk_uniform_texel_descriptor) == 16,
++              "kk_uniform_texel_descriptor has no holes");
++
+ /* This has to match nir_address_format_64bit_bounded_global */
+ struct kk_buffer_address {
+    uint64_t base_addr;
+diff --git a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+index c09da5b..ebba0dc 100644
+--- a/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
++++ b/src/kosmickrisp/vulkan/kk_nir_lower_descriptors.c
+@@ -27,6 +27,7 @@ struct lower_descriptors_ctx {
+    const struct kk_descriptor_set_layout *set_layouts[KK_MAX_SETS];
+ 
+    bool clamp_desc_array_bounds;
++   bool emulate_rgb32;
+    nir_address_format ubo_addr_format;
+    nir_address_format ssbo_addr_format;
+ };
+@@ -468,6 +469,52 @@ try_lower_intrin(nir_builder *b, nir_intrinsic_instr *intrin,
+    }
+ }
+ 
++static void
++lower_uniform_texel_buffer(nir_builder *b, nir_tex_instr *tex, nir_def *addr)
++{
++   nir_def *meta = nir_load_global_constant(
++      b, 2, 32,
++      nir_iadd_imm(b, addr,
++                   offsetof(struct kk_uniform_texel_descriptor, elements)));
++   nir_def *count = nir_channel(b, meta, 0);
++   if (tex->op == nir_texop_txs) {
++      nir_def_replace(&tex->def, nir_u2uN(b, count, tex->def.bit_size));
++      return;
++   }
++
++   assert(tex->op == nir_texop_txf);
++   nir_progress(true, b->impl, nir_metadata_none);
++   nir_if *packed = nir_push_if(b, nir_ine_imm(b, nir_channel(b, meta, 1), 0));
++   nir_def *index = nir_u2u32(b, nir_get_tex_src(tex, nir_tex_src_coord));
++   nir_if *valid = nir_push_if(b, nir_ult(b, index, count));
++   nir_def *base = nir_load_global_constant(b, 1, 64, addr);
++   nir_def *offset = nir_imul_imm(b, nir_u2u64(b, index), 12);
++   nir_def *rgb =
++      nir_load_global(b, 3, 32, nir_iadd(b, base, offset), .align_mul = 4);
++   nir_push_else(b, valid);
++   nir_def *zero = nir_imm_zero(b, 3, 32);
++   nir_pop_if(b, valid);
++   rgb = nir_if_phi(b, rgb, zero);
++   nir_alu_type type = nir_alu_type_get_base_type(tex->dest_type);
++   nir_def *alpha =
++      type == nir_type_float ? nir_imm_float(b, 1.0f) : nir_imm_int(b, 1);
++   nir_def *rgba = nir_vec4(b, nir_channel(b, rgb, 0), nir_channel(b, rgb, 1),
++                            nir_channel(b, rgb, 2), alpha);
++   rgba = nir_trim_vector(b, rgba, tex->def.num_components);
++   rgba = nir_convert_to_bit_size(b, rgba, type, tex->def.bit_size);
++
++   nir_push_else(b, packed);
++   nir_tex_instr *native =
++      nir_instr_as_tex(nir_instr_clone(b->shader, &tex->instr));
++   nir_def *handle =
++      nir_load_texture_handle_kk(b, 1, 64, addr, .dest_type = tex->dest_type,
++                                 .image_dim = GLSL_SAMPLER_DIM_BUF);
++   nir_builder_instr_insert(b, &native->instr);
++   nir_tex_instr_add_src(native, nir_tex_src_texture_handle, handle);
++   nir_pop_if(b, packed);
++   nir_def_replace(&tex->def, nir_if_phi(b, rgba, &native->def));
++}
++
+ static bool
+ lower_tex(nir_builder *b, nir_tex_instr *tex,
+           const struct lower_descriptors_ctx *ctx)
+@@ -555,6 +602,11 @@ lower_tex(nir_builder *b, nir_tex_instr *tex,
+          b, 1, 64, nir_src_as_deref(nir_src_for_ssa(texture)),
+          plane_offset_B + offs, ctx);
+ 
++      if (ctx->emulate_rgb32 && tex->sampler_dim == GLSL_SAMPLER_DIM_BUF) {
++         lower_uniform_texel_buffer(b, tex, resource_addr);
++         return true;
++      }
++
+       nir_def *handle = NULL;
+       if (tex->is_shadow) {
+          handle = nir_load_depth_texture_kk(b, 1, 64, resource_addr,
+@@ -793,8 +845,10 @@ kk_nir_lower_descriptors(nir_shader *nir,
+ 
+    assert(set_layout_count <= KK_MAX_SETS);
+    for (uint32_t s = 0; s < set_layout_count; s++) {
+-      if (set_layouts[s] != NULL)
++      if (set_layouts[s] != NULL) {
+          ctx.set_layouts[s] = vk_to_kk_descriptor_set_layout(set_layouts[s]);
++         ctx.emulate_rgb32 = ctx.set_layouts[s]->emulate_rgb32;
++      }
+    }
+ 
+    /* First lower everything but complex SSBOs, then lower complex SSBOs.
