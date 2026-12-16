@@ -253,6 +253,7 @@ final class LibraryModel: ObservableObject {
     var onStartBehind: (FirstAccount?) -> Void = { _ in }
     var onGo: () -> Void = {}
     var onStop: () -> Void = {}
+    var onSuspend: () -> Void = {}
     var onRestart: () -> Void = {}
     /// Power the guest off, if one runs, and open the app again on this
     /// machine with these arguments.
@@ -969,34 +970,31 @@ struct MachineRows: View {
             }
     }
 
-    private func rowContent(_ m: Machine, on: Bool, word: String, tone: Badge.Tone) -> some View {
+    private func label(_ m: Machine, selected: Bool, word: String, tone: Badge.Tone) -> some View {
         let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
-        // Not a Button: a button keeps the mouse to itself, and a
-        // row is also dragged to a new place.
-        return Group {
-            HStack(spacing: 10) {
-                DistroMark(distro: m.distro, size: 32)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(word).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
-                }
-                Spacer(minLength: 0)
-                if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
+        return HStack(spacing: 10) {
+            DistroMark(distro: m.distro, size: 32)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(m.name).font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                Text(word).font(.system(size: 11.5)).foregroundStyle(Theme.text2)
             }
-            .padding(.horizontal, 10).padding(.vertical, 9)
-            .background(on ? Theme.line : .clear, in: shape)
-            // Draw focus inside the row so the scroll view can't clip it.
-            .overlay {
-                if focused == m.id { shape.strokeBorder(Theme.accent, lineWidth: 1.5) }
-            }
-            .contentShape(Rectangle())
+            Spacer(minLength: 0)
+            if tone != .off { Circle().fill(tone == .on ? Theme.green : Theme.accent).frame(width: 7, height: 7) }
         }
+        .padding(.horizontal, 10).padding(.vertical, 9)
+        .background(selected ? Theme.line : .clear, in: shape)
+        // Draw focus inside the row so the scroll view can't clip it.
+        .overlay {
+            if focused == m.id { shape.strokeBorder(Theme.accent, lineWidth: 1.5) }
+        }
+        .contentShape(Rectangle())
     }
 
     private func row(_ m: Machine) -> some View {
-        let on = model.pane == .machine && model.selected == m.id
+        let selected = model.pane == .machine && model.selected == m.id
         let (word, tone) = state(m)
-        return rowContent(m, on: on, word: word, tone: tone)
+        // A button would keep the mouse to itself and prevent dragging.
+        return label(m, selected: selected, word: word, tone: tone)
             .onTapGesture { model.select(m.id) }
             .gesture(reorder(m.id))
             .focusable().focusEffectDisabled()
@@ -1011,21 +1009,24 @@ struct MachineRows: View {
             .accessibilityHint("Use arrow keys to select and Option with arrow keys to reorder.")
             .accessibilityAction(named: "Move up") { model.shift(m.id, offset: -1) }
             .accessibilityAction(named: "Move down") { model.shift(m.id, offset: 1) }
-            .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
             .accessibilityAction { model.select(m.id) }
-            .id(m.id)
-            .background(GeometryReader { g in
-                Color.clear.onAppear { if m.id == model.machines.first?.id { pitch = g.size.height + 3 } }
-            })
-            .offset(y: model.dragging == m.id ? lift : 0)
-            .scaleEffect(model.dragging == m.id ? 1.02 : 1)
-            .shadow(color: .black.opacity(model.dragging == m.id ? 0.35 : 0), radius: 8, y: 3)
-            .zIndex(model.dragging == m.id ? 1 : 0)
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
-            ForEach(model.machines) { m in row(m) }
+            ForEach(model.machines) { m in
+                let dragging = model.dragging == m.id
+                row(m)
+                    .id(m.id)
+                    .background(GeometryReader { g in
+                        Color.clear.onAppear { if m.id == model.machines.first?.id { pitch = g.size.height + 3 } }
+                    })
+                    .offset(y: dragging ? lift : 0)
+                    .scaleEffect(dragging ? 1.02 : 1)
+                    .shadow(color: .black.opacity(dragging ? 0.35 : 0), radius: 8, y: 3)
+                    .zIndex(dragging ? 1 : 0)
+            }
         }
     }
 }
@@ -1113,6 +1114,10 @@ private struct MachinePage: View {
             PageHead(distro: machine.distro, name: machine.name, line: machine.summary,
                      badge: badge) {
                 Menu {
+                    if mine, model.run == .running, model.setup == nil {
+                        Button("Suspend Linux") { model.onSuspend() }
+                        Divider()
+                    }
                     Button("Rename…") { model.rename() }
                     Button("Duplicate") { model.duplicate() }.disabled(mine || model.setup != nil)
                     Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([machine.disk]) }
@@ -1128,7 +1133,7 @@ private struct MachinePage: View {
                 if mine {
                     Button { model.powerOff() } label: { Label("Power Off", systemImage: "power") }
                         .ubutton(.secondary).disabled(model.run == .stopping)
-                    Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open Linux", systemImage: "arrow.up.right") }
+                    Button { model.onGo() } label: { Label(model.run == .suspended ? "Resume" : "Open Linux", systemImage: model.run == .suspended ? "play" : "arrow.up.right") }
                         .ubutton(.primary).keyboardShortcut(model.settingsMenuOpen ? nil : .defaultAction).disabled(model.run == .stopping)
                 } else {
                     Button { model.start() } label: { Label(machine.pendingAutologin == nil ? "Start" : "Resume Setup", systemImage: "play.fill") }
