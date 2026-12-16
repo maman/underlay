@@ -181,18 +181,7 @@ enum Screens {
         UserDefaults.standard.set(known.mapValues(\.dictionary), forKey: storeKey)
     }
 
-    /// A machine with displays of its own keeps the choice in its record;
-    /// otherwise it is the app's, for every machine.
     static func setOwner(_ owner: Owner, of key: String) {
-        if var own = Machines.current.displays {
-            own[key] = owner.rawValue
-            Machines.update { $0.displays = own }
-        } else {
-            setDefaultOwner(owner, of: key)
-        }
-    }
-
-    static func setDefaultOwner(_ owner: Owner, of key: String) {
         var known = load()
         var k = known[key] ?? Known([:], fallback: newOwner)
         k.owner = owner
@@ -204,12 +193,8 @@ enum Screens {
     /// its scanout. A display keeps the scanout it had; one that never had
     /// any takes a scanout no known display remembers, and failing that the
     /// one of the display that has been away longest.
-    /// `defaults`: as the app's settings have it, whatever the current
-    /// machine's own say; nothing is written then.
-    static func connected(defaults: Bool = false, machine: Machine? = nil) -> [ConnectedDisplay] {
+    static func connected() -> [ConnectedDisplay] {
         var known = load()
-        let own = defaults ? nil : (machine ?? Machines.current).displays
-        func owner(_ key: String) -> Owner { own?[key].flatMap(Owner.init) ?? known[key]!.owner }
         let before = known.mapValues(\.dictionary) as NSDictionary
         let now = Date().timeIntervalSince1970
         let screens = NSScreen.screens.map { (key: key($0), screen: $0) }
@@ -220,18 +205,40 @@ enum Screens {
             k.seen = (now / 86400).rounded(.down) * 86400
             known[s.key] = k
         }
-        let linux = screens.map(\.key).filter { owner($0) == .linux }
-        let slots = assignSlots(linux, remembered: known.mapValues { ($0.slot, $0.seen) })
-        for key in linux where slots[key] == nil { NSLog("Underlay: no scanout left for %@", key) }
-        let taken = Set(slots.values)
-        for (key, k) in known {
-            if let slot = slots[key] { known[key]!.slot = slot }
-            else if let slot = k.slot, taken.contains(slot) { known[key]!.slot = nil }
+        let present = Set(screens.map(\.key))
+        var taken = Set<Int>()
+        var slots: [String: Int] = [:]
+        let linux = screens.filter { known[$0.key]!.owner == .linux }
+        for s in linux where s.key == "built-in" {
+            slots[s.key] = builtIn
+            taken.insert(builtIn)
         }
-        if !defaults, machine == nil, !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
+        for s in linux where s.key != "built-in" {
+            if let slot = known[s.key]!.slot, (1..<count).contains(slot), !taken.contains(slot) {
+                slots[s.key] = slot
+                taken.insert(slot)
+            }
+        }
+        for s in linux where slots[s.key] == nil && s.key != "built-in" {
+            let free = (1..<count).filter { !taken.contains($0) }
+            // How recently an absent display that remembers the scanout was
+            // here; never, for a scanout nobody remembers.
+            func claim(_ slot: Int) -> Double {
+                known.filter { !present.contains($0.key) && $0.value.slot == slot }.map(\.value.seen).max() ?? 0
+            }
+            guard let slot = free.min(by: { (claim($0), $0) < (claim($1), $1) }) else {
+                NSLog("Underlay: no scanout left for %@", s.screen.localizedName)
+                continue
+            }
+            for (key, k) in known where !present.contains(key) && k.slot == slot { known[key]!.slot = nil }
+            slots[s.key] = slot
+            taken.insert(slot)
+        }
+        for (key, slot) in slots { known[key]!.slot = slot }
+        if !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
         return screens.map {
             ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
-                             owner: owner($0.key), slot: slots[$0.key])
+                             owner: known[$0.key]!.owner, slot: slots[$0.key])
         }
     }
 

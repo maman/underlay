@@ -3,14 +3,10 @@ import Testing
 @testable import Underlay
 
 @Test func diagnosticReportOmitsFreeFormGuestContent() {
-    var machine = Machine(id: "secret-id", name: "secret-name", distro: "debian",
-                          system: "secret-host", desktop: "plasma", kernelArguments: "secret-root",
-                          encryptedVolume: "secret-uuid", mesa: "26.1.6")
+    var machine = Machine(id: "secret-id", name: "secret-name", mesa: "26.1.6")
     let normal = Diagnostics.guest(machine)
-    #expect(normal.contains("Debian") && normal.contains("KDE Plasma") && normal.contains("26.1.6"))
+    #expect(normal.contains("26.1.6"))
     #expect(!normal.contains("secret"))
-    machine.distro = "secret-distro"
-    machine.desktop = "secret-desktop"
     machine.mesa = "26.1.6\nsecret"
     #expect(!Diagnostics.guest(machine).contains("secret"))
 }

@@ -19,16 +19,3 @@ import Testing
     #expect(restored.height == 594)
     #expect(WindowPlacement.guest(.zero, in: area, aspect: area.size, chrome: 40) == nil)
 }
-
-@Test @MainActor func keyboardOrderStaysWithinTheMachineList() {
-    let model = LibraryModel()
-    model.stage(["A", "B", "C"].map { Machine(id: $0, name: $0) }, selected: "B")
-    #expect(model.neighbor(of: "A", offset: -1) == nil)
-    #expect(model.neighbor(of: "B", offset: 1) == "C")
-    model.shift("B", offset: 1)
-    model.shift("B", offset: 1)
-    #expect(model.machines.map(\.id) == ["A", "C", "B"])
-    #expect(model.selected == "B")
-    model.shift("B", offset: -1)
-    #expect(model.machines.map(\.id) == ["A", "B", "C"])
-}

@@ -7,8 +7,12 @@
 //                                         (crates/underlay-cli)
 //   Contents/Frameworks/*.dylib
 //   Contents/Resources/vulkan/kosmickrisp_icd.json
-//   Contents/Resources/builder/           kernel and installer
-//   Contents/Resources/kit/               shared guest tools and kernel modules
+//   Contents/Resources/disk.img.lzfse     the image, packed by --pack-image,
+//                                         or, in its place,
+//   Contents/Resources/builder/           what builds one on first run
+//                                         (ImageBuild.swift)
+//   Contents/Resources/repo/              our guest packages, shared read-only
+//                                         as underlay-repo (dist/repo.py)
 //   Contents/Resources/shaders/           Metal shader sources compiled at
 //                                         start, so a new install's first
 //                                         frames find them cached
@@ -37,28 +41,6 @@ enum Bundled {
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
     static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
     static var shaderSeeds: URL { contents.appendingPathComponent("Resources/shaders") }
-    static var kit: URL { contents.appendingPathComponent("Resources/kit") }
-    static var packedKernel: URL { contents.appendingPathComponent("Resources/builder/Image.lzfse") }
-
-    /// The app's kernel, unpacked: shared by every machine.
-    static var kernel: URL { support.appendingPathComponent("kernel/Image") }
-
-    /// Unpacks the bundle's kernel beside the machines, once for each
-    /// kernel a bundle has brought.
-    static func prepareKernel() throws {
-        let fm = FileManager.default
-        let attributes = try fm.attributesOfItem(atPath: packedKernel.path)
-        let mark = "\(attributes[.size] ?? 0) \((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
-        let stamp = kernel.appendingPathExtension("from")
-        if fm.fileExists(atPath: kernel.path), (try? String(contentsOf: stamp, encoding: .utf8)) == mark { return }
-        try fm.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let partial = kernel.appendingPathExtension("partial")
-        try? fm.removeItem(at: partial)
-        try ImagePack.unpack(packedKernel, to: partial)
-        try? fm.removeItem(at: kernel)
-        try fm.moveItem(at: partial, to: kernel)
-        try mark.write(to: stamp, atomically: true, encoding: .utf8)
-    }
 
     static var support: URL {
         // For trying a bundle beside an installed one.
@@ -101,13 +83,14 @@ enum Bundled {
             let machine = Machines.current
             let partial = disk.appendingPathExtension("partial")
             try? fm.removeItem(at: partial)
-            defer { try? fm.removeItem(at: partial) }
-            let found: ImageBuild.Found
-            guard machine.encryptedVolume == nil || machine.encryptedVolume == encryption?.volume else {
-                throw CocoaError(.fileNoSuchFile)
-            }
-            if let image = machine.importing {
-                found = try ImageBuild.adopt(URL(fileURLWithPath: image), as: partial, progress: progress)
+            if fm.fileExists(atPath: packedImage.path) {
+                NSLog("Underlay: unpacking the image to %@", disk.path)
+                try ImagePack.unpack(packedImage, to: partial) { f in
+                    progress?(f, "Unpacking the disk · \(Int(f * 100))%")
+                }
+            } else if ImageBuild.available {
+                NSLog("Underlay: building the system for %@", disk.path)
+                try ImageBuild.make(partial, progress: progress)
             } else {
                 found = try ImageBuild.make(partial, distro: machine.kind ?? .arch, encryption: encryption, progress: progress)
             }
@@ -207,13 +190,8 @@ enum Bundled {
                                                  withIntermediateDirectories: true)
         var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
-        let machine = Machines.current
-        if machine.startNested { args.append("--nested") }
-        args += ["--kernel", kernel.path,
-                 "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0\(FirstBoot.choices(machine))",
-                 "--share-ro", "underlay-kit=\(kit.path)"]
-        if let volume = machine.encryptedVolume {
-            args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]
+        if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
+            args += ["--share-ro", "underlay-repo=\(repo.path)"]
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
         args += ["--live-shares"] + Config.shareArguments
