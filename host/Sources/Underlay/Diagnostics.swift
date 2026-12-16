@@ -8,15 +8,12 @@ struct Diagnostics: Identifiable {
     let text: String
 
     static func guest(_ machine: Machine) -> String {
-        let desktop = machine.desktop.flatMap(Desktop.init(name:))?.title ?? "Unknown"
         let mesa = machine.mesa ?? ""
         let parts = mesa.split(separator: ".", omittingEmptySubsequences: false)
         let version = (2...4).contains(parts.count) && parts.allSatisfy {
             (1...4).contains($0.utf8.count) && $0.utf8.allSatisfy { (48...57).contains($0) }
         } ? mesa : (mesa == "none" ? "Unavailable" : "Unknown")
         return """
-        Distribution  \(machine.kind?.title ?? "Other")
-        Desktop       \(desktop)
         Guest Mesa    \(version)
         """
     }
@@ -88,7 +85,7 @@ extension App {
             lines += ["", "Current session"]
             if options.bundled { lines.append(Diagnostics.guest(Machines.current)) }
             if let boot = bootedWith {
-                lines.append("VM  \(boot.cpus) CPUs, \(boot.memoryMiB) MiB, nested virtualization \(boot.nested ? "on" : "off")")
+                lines.append("VM  \(boot.cpus) CPUs, \(boot.memoryMiB) MiB")
             }
             let stats = Stutter.compiled
             lines.append("Pipelines  \(stats.compiles) built, \(stats.waits) waits, \(stats.waitNs / 1_000_000) ms waiting")
@@ -123,11 +120,11 @@ struct DiagnosticPreview: View {
                     .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-            if let failure { Text(failure).foregroundStyle(Theme.red) }
+            if let failure { Text(failure).foregroundStyle(.red) }
             HStack {
                 Spacer()
-                Button("Close") { dismiss() }.ubutton(.secondary).keyboardShortcut(.cancelAction)
-                Button("Save…") { exporting = true }.ubutton(.primary).keyboardShortcut(.defaultAction)
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Save…") { exporting = true }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(24).frame(width: 560, height: 480)
