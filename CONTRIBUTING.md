@@ -1,7 +1,7 @@
 # Maintaining this fork
 
-`amahardi-main` is the permanent integration branch. Squash our feature
-branches into it, but merge upstream updates with a normal merge commit.
+`amahardi-main` is the permanent integration branch. Use normal merge commits
+for both feature branches and upstream updates so later merges retain ancestry.
 Do not rebase, squash or force-push its published history during routine syncs.
 
 `origin` is `https://github.com/maman/underlay`; `upstream` is
@@ -132,18 +132,41 @@ The current build workflow runs manually or on `v*` tags, not on branch pushes.
 A successful push with no checks is not CI verification. A manual build is a
 separate action; do not create a release tag just to get CI.
 
-## Squash our feature branches
+## Merge our feature branches
 
-Create each feature branch from the current `amahardi-main`. Before landing
-it, update `amahardi-main` from `origin/amahardi-main` with `--ff-only` and
-review the feature's combined diff. Then run `git merge --squash feature/name`
-on `amahardi-main`, replacing `feature/name` with the actual branch name.
-Resolve conflicts, verify the result, and commit it with a feature-specific
-message and contributor attribution. Push normally.
+Create new feature branches from the current `amahardi-main`. Merge them
+normally, even if they look finished: a later improvement should merge from
+the last integrated branch commit, without reconsidering the whole feature.
 
-Squashing is appropriate for a completed feature branch that will not be
-repeatedly merged. Never squash `upstream/main` into `amahardi-main`: that
-would omit the upstream parent and lose the ancestry needed for future syncs.
+For a published feature branch, replace `feature/name` below with its actual
+name. Start with a clean worktree, and stop if any command fails:
+
+```sh
+git fetch origin
+git switch amahardi-main
+git merge --ff-only origin/amahardi-main
+git log --oneline HEAD..origin/feature/name
+git merge --no-ff --no-commit origin/feature/name
+```
+
+Review the combined result, resolve conflicts and run the applicable checks
+above. If there is a merge to finish, stage the resolved paths and commit
+with a message explaining the feature and any conflict resolutions. Preserve
+contributor attribution. Before pushing normally, check that
+`git merge-base --is-ancestor origin/feature/name HEAD` succeeds and the merge
+commit has two parents. An already-integrated branch needs no new commit.
+
+Keep published feature history intact when adding improvements. If the branch
+needs newer integration changes, merge `amahardi-main` into it rather than
+rebasing its published commits. Do not squash either feature or upstream
+merges into `amahardi-main`.
+
+Some existing feature branches were previously copied into the fork through
+rebases or squashes. Similar code does not establish Git ancestry. Their first
+normal merge needs a careful comparison of already-ported changes and new
+work; do not mark an entire branch merged with the `ours` strategy merely
+because the feature is present. This workflow preserves ancestry going forward
+but does not repair those earlier imports automatically.
 
 For a concise view of the integration branch, use
 `git log --first-parent --oneline amahardi-main`.
