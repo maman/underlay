@@ -77,6 +77,12 @@ Control-Option-Command:
 
 Holding Control-Option-Command shows this list on screen.
 
+Closing a window leaves Underlay in the menu bar. Choose **Go to Linux**
+to return to a running machine. **Suspend** in Linux or Underlay pauses
+the Linux desktop and leaves macOS awake. Choose **Resume Linux** or
+press ⌃⌥⌘H to return. Linux system services can still run while suspended.
+**Shut Down and Quit** exits Underlay.
+
 From the Mac's terminal, once the command-line tool is installed from
 Underlay's settings:
 

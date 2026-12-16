@@ -9,7 +9,7 @@
 # choice.
 pkgname=underlay-guest
 pkgver=1
-pkgrel=38
+pkgrel=39
 pkgdesc="Settings for Arch Linux running under Underlay"
 arch=('aarch64')
 url="https://github.com/seg6/underlay"

@@ -36,7 +36,6 @@ final class SettingsModel: ObservableObject {
     @Published var commandFailure: String?
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
     @Published var followScrolling: Bool { didSet { d.set(followScrolling, forKey: "followScrolling"); onPrefs() } }
-    @Published var guestSleepsMac: Bool { didSet { d.set(guestSleepsMac, forKey: "guestSleepsMac") } }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "hud"); onHUD() } }
     @Published var startAtLogin: Bool { didSet { if startAtLogin != Config.startAtLogin { Config.startAtLogin = startAtLogin } } }
 
@@ -112,7 +111,6 @@ final class SettingsModel: ObservableObject {
         openOnMac = Config.openOnMac
         followTimeZone = flag("followTimeZone", true)
         followScrolling = flag("followScrolling", true)
-        guestSleepsMac = SleepWatch.guestSleepsMac
         hud = d.bool(forKey: "hud")
         startAtLogin = Config.startAtLogin
     }
@@ -647,7 +645,6 @@ private struct DevicesSegment: View {
                 Row("Follow the Mac", note: "Battery, displays and the trackpad's size always come from the Mac.") {
                     Check(title: "Time zone", isOn: $model.followTimeZone, note: "Linux's clock moves with the Mac's when you travel.")
                     Check(title: "Scroll direction", isOn: $model.followScrolling, note: "Natural scrolling as set in System Settings.")
-                    Check(title: "Sleep", isOn: $model.guestSleepsMac, note: "Suspending in Linux puts the Mac to sleep. The Mac's own sleep always suspends Linux first.")
                 }
             }
         }

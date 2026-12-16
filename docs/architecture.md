@@ -126,6 +126,16 @@ Each Mac display becomes a virtio-gpu scanout. The app opens one
 full-screen window per display and passes a `--display` argument for each
 to `underlayd`.
 
+A return from macOS restores the covering windows on the current Space.
+If the key window is still invisible after 400 ms, the app retries. If the
+window is still not visible or the app is not active after another 800 ms,
+it releases input and hides the desktop. Each return has its own identifier.
+Leaving Linux or starting a new return cancels stale work.
+
+A fully covered scanout still drains the display channel. Underlay skips
+layer updates and display link work for that scanout, then presents its
+latest complete frame on return.
+
 ### Rendering
 
 The guest renders with Vulkan through Venus. On the host, virglrenderer
@@ -233,6 +243,10 @@ Brightness and keyboard backlight keys remain with macOS.
 The app reserves the Control-Option-Command chords listed in the
 [README](../README.md#usage), plus ⌃⌥⌘T, which starts and stops a frame
 trace for the benchmarking harness.
+The event tap and registered shortcut both route ⌃⌥⌘H through the desktop
+switcher. Pointer capture requires a visible key window on the current Space.
+The diagnostic report keeps up to 48 recent desktop events in memory.
+It excludes key values, window titles and notification text.
 
 ### Trackpad and mouse
 
@@ -368,7 +382,9 @@ with its final step replaced: `systemd-suspend.service` runs
 `underlay-agent suspend`, which notifies the host and returns when the
 host reports the wake.
 
-- A suspend started in the guest puts the Mac to sleep.
+- Suspend in Linux or Underlay hides the desktop until Resume. macOS
+  stays awake. If the Mac sleeps in the meantime, waking it leaves Linux
+  suspended. The helper also exits if its agent connection closes.
 - A sleep started on the Mac is delayed for up to eight seconds while the
   agent asks logind to suspend, so that screen lockers run first.
 
@@ -477,7 +493,8 @@ agent runs a helper as the user of each graphical session.
 
 - **Notifications.** The helper monitors the session bus for
   `org.freedesktop.Notifications.Notify` calls. The app shows each as a
-  Mac notification while Linux is not in front.
+  Mac notification while Linux is not in front. A random identifier per
+  VM boot prevents an old banner from opening an unrelated session.
 - **Media.** While Spotify or Music is playing on the Mac, the helper
   registers `org.mpris.MediaPlayer2.underlay` with the current track.
   Playback commands from media keys, panels or `playerctl` are passed
@@ -561,6 +578,8 @@ and `machine.json`, which stores the name, processor count, memory, disk
 size and shared folders. The settings window has five tabs: Machine,
 Sharing, Displays, Keys and Advanced. Powering the guest off from within
 Linux quits the app; opening the app again starts the same machine.
+Closing a window leaves Underlay in the menu bar and preserves the
+machine's state. Quit and ⌃⌥⌘Q shut Linux down and exit Underlay.
 
 | Setting | Default |
 |---|---|

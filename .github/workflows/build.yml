@@ -93,33 +93,9 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
-      - name: The system
-        run: sw_vers; xcodebuild -version; xcrun --sdk macosx --show-sdk-version; rustc --version
+      - uses: ./.github/actions/mac
       - name: Swift tests
-        run: swift test -c release --package-path host
-      - name: Tools
-        run: brew install meson ninja pkgconf llvm lld libepoxy vulkan-loader vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator libclc lua zstd go acpica
-      # The finished libraries only. A build tree holds the paths of the
-      # machine that configured it, and the next runner is not that machine.
-      - id: vendor
-        uses: actions/cache@v6
-        with:
-          path: target/vendor/prefix
-          key: libraries-${{ runner.os }}-${{ hashFiles('vendor/build.sh', 'patches/**') }}
-      - name: Libraries
-        if: steps.vendor.outputs.cache-hit != 'true'
-        run: vendor/build.sh
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-          key: host-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'host/Package.resolved') }}-${{ github.sha }}
-          restore-keys: |
-            host-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'host/Package.resolved') }}-
-            host-${{ runner.os }}-
-      - name: underlayd and the app
-        run: dist/dev-build.sh
+        run: swift test -c release --package-path host --scratch-path "$RUNNER_TEMP/host-tests"
       - uses: actions/download-artifact@v8
         with:
           name: guest

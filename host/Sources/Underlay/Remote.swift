@@ -5,6 +5,7 @@
 //   onboard NAME PASSWORD [plasma|hyprland|gnome]
 //                           fill in the first run's window and start
 //   settings | linux | mac | suspend | restart | stop | keys
+//   notice                  local test banner while macOS is in front
 //   blink [fix]             the guest's windows away for three seconds
 //   shot FILE               a picture of the main screen (screencapture)
 //   snap DIR                each screen's newest frame and the guest's cursor, as PNGs
@@ -67,6 +68,7 @@ final class Remote {
                 if w.count > 1 { app.pacers.forEach { slot, p in app.windows[slot].map { p.attach(to: $0.view) } } }
             }
         case "keys": app.escape == nil ? app.showEscape() : app.hideEscape()
+        case "notice": Notices.shared.show(["Linux", "Underlay notification test", "Click to return to Linux."])
         case "snap" where w.count == 2: app.display.snapshot(to: URL(fileURLWithPath: w[1]))
         case "hud": app.toggleHUD()
         case "focus":

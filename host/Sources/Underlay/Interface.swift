@@ -15,6 +15,7 @@ extension App: NSMenuDelegate {
         [.hideDock, .hideMenuBar, .disableProcessSwitching]
 
     func setupStatusItem() {
+        guard statusItem == nil else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Brand.menuBarImage()
         let menu = NSMenu()
@@ -31,7 +32,7 @@ extension App: NSMenuDelegate {
         let name = options.bundled ? Machines.current.name : "Linux"
         if !running {
             state = "\(name) is starting"
-        } else if sleep.manual {
+        } else if sleep.paused {
             state = "\(name) is suspended"
         } else {
             state = "\(name) is running · " + Self.since(bootedAt)
@@ -50,8 +51,14 @@ extension App: NSMenuDelegate {
             i.target = self
             i.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         }
-        add("Go to Linux", #selector(menuGoToLinux), "h", "arrow.uturn.backward")
-        add(sleep.manual ? "Resume Linux" : "Suspend Linux", #selector(menuSuspend), "s", "pause")
+        if sleep.paused {
+            add("Resume Linux", #selector(menuGoToLinux), "h", "play")
+        } else {
+            add("Go to Linux", #selector(menuGoToLinux), "h", "arrow.uturn.backward")
+        }
+        if running, !sleep.paused, !stopping {
+            add("Suspend Linux", #selector(menuSuspend), "s", "pause")
+        }
         add("Restart Linux", #selector(menuRestart), "r", "arrow.clockwise")
         add("Shut Down and Quit", #selector(menuStop), "q", "power")
         menu.addItem(.separator())
@@ -67,7 +74,7 @@ extension App: NSMenuDelegate {
     }
 
     @objc func menuGoToLinux() { goToLinux() }
-    @objc func menuSuspend() { sleep.manual ? goToLinux() : suspendGuest() }
+    @objc func menuSuspend() { suspendGuest() }
     @objc func menuRestart() { restartGuest() }
     @objc func menuStop() { stop() }
     @objc func menuSettings() { showSettings() }
@@ -132,8 +139,9 @@ extension App: NSMenuDelegate {
         connectShares()
         if let tab { settings?.model.tab = tab }
         hideEscape()
+        desktopReturn.cancel()
         if !away && !options.windowed {
-            settingsFromLinux = NSApp.isActive && !NSApp.isHidden
+            settingsFromLinux = guestVisible && NSApp.isActive && !NSApp.isHidden
             away = true
             windows.values.forEach { $0.view.input.releaseAll() }
             releasePointer()
@@ -153,60 +161,93 @@ extension App: NSMenuDelegate {
     }
 
     /// Back to where the settings were opened from: Linux, or macOS with
-    /// the app hidden.
+    /// the guest parked in the menu bar.
     func settingsClosed() {
         guard away else {
             if options.windowed { installMainMenu(false) }
             return
         }
-        DispatchQueue.main.async { [self] in
-            guard away else { return }
-            away = false
-            installMainMenu(false)
-            guard !stopping || vm?.isRunning == true else { return }
-            NSApp.presentationOptions = App.guestPresentation
-            windows.values.forEach { $0.orderFront(nil) }
-            // Display links of windows that were off screen: new ones.
-            pacers.forEach { slot, pacer in windows[slot].map { pacer.attach(to: $0.view) } }
-            if settingsFromLinux {
-                windows.values.first { $0.screen == NSScreen.main }?.makeKey()
-                NSApp.activate(ignoringOtherApps: true)
-                cameBack()
-            } else {
-                NSApp.hide(nil)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.away else { return }
+            self.away = false
+            self.installMainMenu(false)
+            guard self.settingsFromLinux, self.guestVisible, !self.stopping else {
+                self.parkGuest()
+                return
             }
+            self.goToLinux()
         }
     }
 
-    /// The guest in front, from wherever the app is.
+    /// Keep the guest's windows and display links, but release all input
+    /// before returning to macOS. Opening the settings must not undo this.
+    func parkGuest() {
+        desktopReturn.cancel()
+        parked = true
+        settingsFromLinux = false
+        // Give macOS control back before sending any guest key releases.
+        NSApp.presentationOptions = []
+        releasePointer()
+        hideEscape()
+        windows.values.forEach { $0.orderOut(nil) }
+        recordDesktop(.park)
+        if settings?.isVisible != true, NSApp.isActive { NSApp.hide(nil) }
+        windows.values.forEach { $0.view.input.releaseAll() }
+        Gamepads.shared.focusChanged()
+        clipboard.leaving()
+    }
+
+    /// Only an explicit return to Linux releases a guest pause.
     func goToLinux() {
-        if away {
-            settingsFromLinux = true
-            settings?.window.close()
-        } else {
-            if !options.windowed {
-                // Asked for, Linux shows: on the pointer's display if every
-                // one was given to macOS, and on whatever came while away.
-                giveLinuxADisplay()
-                syncScreens()
-                if let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
-                    GuestSpace.restore(Array(windows.values), focus: focus)
-                }
-            }
-            NSApp.activate(ignoringOtherApps: true)
+        guard launched, !options.background, !stopping,
+              NSApp.modalWindow == nil, settings?.window.attachedSheet == nil else { return }
+        if !options.windowed || windows.isEmpty {
+            giveLinuxADisplay()
+            syncScreens()
         }
+        guard !windows.isEmpty else { return }
+        away = false
+        parked = false
+        if settings?.isVisible == true { settings?.window.close() }
+        installMainMenu(false)
+        NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
+        if sleep.paused {
+            sleep.resume()
+            recordDesktop(.resume)
+        }
+        recordDesktop(.open)
+        activateGuest()
+        verifyReturn()
+    }
+
+    func activateGuest(recovering: Bool = false) {
+        // Unhide before activation so the old Space's saved window order
+        // cannot overwrite our selection. Leave sheets and alerts in front.
+        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
+        if let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
+            if options.windowed {
+                if focus.isMiniaturized { focus.deminiaturize(nil) }
+                if recovering { focus.recoverOnCurrentSpace() } else { focus.makeKeyAndOrderFront(nil) }
+                focus.makeFirstResponder(focus.view)
+            } else {
+                GuestSpace.restore(Array(windows.values), focus: focus)
+            }
+        }
+        // Already active when returning from the settings. Otherwise
+        // didBecomeActive restores display links, input and clipboard.
+        if NSApp.isActive { cameBack() }
+        else { NSApp.activate(ignoringOtherApps: true) }
     }
 
     /// The guest's screens are in front again.
     func cameBack() {
-        guard !away else { return }
+        guard guestVisible else { return }
         // Every one of them: unhiding is left to bring back only what it
         // remembers, and with several displays that has not been all.
         windows.values.forEach { $0.orderFront(nil) }
-        if sleep.manual {
-            sleep.manual = false
-            control?.send(Proto.wake())
-        }
+        // Hiding the app can stop a view's display link just as ordering
+        // its window out for the settings does. Rebind once it is on screen.
+        windows.keys.forEach(reattachLinks)
         // Not from under a window of the app's own that has them (an alert).
         if let lock = LockScreen.current {
             lock.focus()
@@ -215,18 +256,16 @@ extension App: NSMenuDelegate {
         }
         windows.values.forEach { $0.makeFirstResponder($0.view) }
         takePointer()
+        Gamepads.shared.focusChanged()
         sendClipboard()
     }
 
     /// Suspends the guest as closing a lid would, the Mac staying awake,
     /// and leaves for macOS. Coming back to Linux wakes it.
     func suspendGuest() {
-        guard vm?.isRunning == true, !sleep.manual else { return }
-        NSLog("Underlay: suspending the guest")
-        sleep.manual = true
+        guard vm?.isRunning == true, agentUp, !stopping, !restarting, sleep.pause() else { return }
+        NSLog("Underlay: suspending Linux")
         control?.send(Proto.sleep())
-        hideEscape()
-        if !away { NSApp.hide(nil) }
     }
 
     /// Shuts the guest down and starts it again, with the settings as they
@@ -235,15 +274,11 @@ extension App: NSMenuDelegate {
         guard vm?.isRunning == true, !restarting, !stopping else { return }
         NSLog("Underlay: restarting the guest")
         restarting = true
-        sleep.manual = false
+        Gamepads.shared.focusChanged()
+        sleep.resume()
         hideEscape()
-        control?.send(Proto.stop())
-        let running = vm
-        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
-            guard let self, self.restarting, self.vm === running else { return }
-            running?.terminate()
-        }
-        if away { goToLinux() }
+        requestPowerOff()
+        if away || parked { goToLinux() }
     }
 
     // MARK: The keys, over the guest
@@ -252,7 +287,7 @@ extension App: NSMenuDelegate {
     /// shows once all three have been held a moment with no key.
     func modifiers(_ flags: NSEvent.ModifierFlags) {
         let held = flags.isSuperset(of: [.control, .option, .command])
-        if held, escapeTimer == nil, escape == nil, !away, NSApp.isActive {
+        if held, escapeTimer == nil, escape == nil, guestVisible, NSApp.isActive {
             escapeTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in
                 self?.escapeTimer = nil
                 self?.showEscape()
