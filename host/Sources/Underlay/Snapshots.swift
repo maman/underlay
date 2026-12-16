@@ -7,7 +7,6 @@
 // of keys in turn, has screencapture take the window, and exits. No guest
 // runs. Needs the Screen Recording permission for whatever started it.
 import AppKit
-import SwiftUI
 
 enum Snapshots {
     private static var keep: [AnyObject] = []
@@ -21,7 +20,11 @@ enum Snapshots {
         let backdrop = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 760, height: 260),
                                 styleMask: [.borderless], backing: .buffered, defer: false)
         backdrop.backgroundColor = .darkGray
-        keep = [onboarding, settings, backdrop]
+        let screen = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1512, height: 982),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        screen.backgroundColor = .black
+        let lock = LockScreen(over: [screen], name: "underlay")
+        keep = [onboarding, settings, backdrop, screen, lock]
 
         var steps: [(String, () -> Int)] = []
         for page in 0...6 {
@@ -43,20 +46,15 @@ enum Snapshots {
             keep.append(overlay)
             return overlay.windowNumber
         }))
-        for stopping in [false, true] {
-            steps.append((stopping ? "keys-stopping" : "keys", {
-                library.window.orderOut(nil)
-                backdrop.appearance = library.window.appearance
-                backdrop.setContentSize(NSSize(width: stopping ? 460 : 760, height: 260))
-                backdrop.orderFront(nil)
-                let overlay = EscapeOverlay(over: backdrop, stopping: stopping)
-                keep.append(overlay)
-                return overlay.windowNumber
+        for (name, dark, wrong) in [("lock", false, false), ("lock-dark", true, false), ("lock-wrong", true, true)] {
+            steps.append((name, {
+                NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+                screen.orderFront(nil)
+                lock.model.biometry = .idle
+                lock.model.wrong = wrong
+                lock.focus()
+                return lock.windowNumber
             }))
-        }
-
-        if let names = env["UNDERLAY_PREVIEW_SCREENS"]?.split(separator: " "), !names.isEmpty {
-            steps = steps.filter { names.contains(Substring($0.0)) }
         }
 
         func take(_ i: Int) {
@@ -65,13 +63,6 @@ enum Snapshots {
             // Off every screen: nothing shows while the pictures are taken.
             NSApp.windows.forEach { $0.setFrameOrigin(NSPoint(x: -20000, y: -20000)) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
-                if let view = NSApp.window(withWindowNumber: window)?.contentView,
-                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
-                    view.cacheDisplay(in: view.bounds, to: rep)
-                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent(steps[i].0 + ".png"))
-                    take(i + 1)
-                    return
-                }
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
                 p.arguments = ["-x", "-o", "-l", String(window), dir.appendingPathComponent(steps[i].0 + ".png").path]

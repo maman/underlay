@@ -54,11 +54,10 @@ struct Options {
                 guard let dst = it.next() else { break }
                 do {
                     var shown = ""
-                    let found = try ImageBuild.make(URL(fileURLWithPath: dst)) { fraction, status in
+                    try ImageBuild.make(URL(fileURLWithPath: dst)) { fraction, status in
                         let line = "\(Int(fraction * 100))% \(status)"
                         if line != shown { shown = line; print(line); fflush(stdout) }
                     }
-                    try found.write(to: URL(fileURLWithPath: dst + ".conf"))
                     exit(0)
                 } catch {
                     FileHandle.standardError.write("build-image: \(error.localizedDescription)\n".data(using: .utf8)!)
@@ -80,9 +79,7 @@ struct Options {
 }
 
 final class App: NSObject, NSApplicationDelegate {
-    private(set) var options: Options
-    private var changingPresentation = false
-    private var pendingScreenChange = false
+    let options: Options
     var windows: [Int: ScreenWindow] = [:]
     var pacers: [Int: Pacer] = [:]
     var modes: [Int: ScreenMode] = [:]
@@ -97,7 +94,7 @@ final class App: NSObject, NSApplicationDelegate {
     let sleep = SleepWatch()
     var synthetic: SyntheticTouch?
     var control: Control!
-    lazy var clipboard = Clipboard(isolated: options.background && remote != nil)
+    let clipboard = Clipboard()
     /// The trackpad's surface, which the guest's touchpad is made to match.
     let trackpadSize = TrackpadSurface.size()
     lazy var capture: PointerCapture = {
@@ -174,23 +171,14 @@ final class App: NSObject, NSApplicationDelegate {
         installMainMenu(false)
         setupStatusItem()
         InputTranslator.onModifiers = { [weak self] in self?.modifiers($0) }
-        if !options.background {
-            hotKey = HotKey { [weak self] in
-                guard let self else { return }
-                if let practice = library?.model.practice, practice.active {
-                    practice.state.update(ShortcutPractice.modifiers, key: UInt16(kVK_ANSI_H))
-                    return
-                }
-                // In front with the guest showing: to macOS. So too with the
-                // pointer on a display of macOS's beside Linux's. Else: to Linux.
-                let beside = mixed && !NSApp.isHidden && !windows.isEmpty
-                if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
-            }
-            flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in
-                guard self?.library?.model.practice?.active != true else { return }
-                self?.flipDisplayUnderPointer()
-            }
+        hotKey = HotKey { [weak self] in
+            guard let self else { return }
+            // In front with the guest showing: to macOS. So too with the
+            // pointer on a display of macOS's beside Linux's. Else: to Linux.
+            let beside = mixed && !NSApp.isHidden && !windows.isEmpty
+            if !away, NSApp.isActive || beside { hideEscape(); NSApp.hide(nil) } else { goToLinux() }
         }
+        flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in self?.flipDisplayUnderPointer() }
         lastOther = NSWorkspace.shared.frontmostApplication.flatMap { $0 == .current ? nil : $0 }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification,
                                                           object: nil, queue: .main) { [weak self] note in
@@ -246,8 +234,6 @@ final class App: NSObject, NSApplicationDelegate {
             self?.cameBack()
             Gamepads.shared.focusChanged()
         }
-        // A sheet or alert keeps the app active but needs the Mac
-        // pointer. Let a switch between two scanouts settle first.
         NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification,
                                                object: nil, queue: .main) { [weak self] note in
             guard note.object is ScreenWindow else { return }
@@ -268,8 +254,6 @@ final class App: NSObject, NSApplicationDelegate {
             self?.sleep.manual = false
             self?.control.send(Proto.wake())
             Gamepads.shared.sleeping = false
-            CameraSharing.shared.suspended = false
-            CameraSharing.shared.sleeping = false
             self?.releasePointer()
             self?.capture.trackpad?.connect()
             self?.keyTap?.refresh()
@@ -283,25 +267,21 @@ final class App: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidResignActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             Gamepads.shared.sessionActive = false
-            CameraSharing.shared.sessionActive = false
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.releasePointer()
         }
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.sessionDidBecomeActiveNotification,
                                                           object: nil, queue: .main) { [weak self] _ in
             Gamepads.shared.sessionActive = true
-            CameraSharing.shared.sessionActive = true
             self?.takePointer()
         }
         sleep.onWillSleep = { [weak self] in
             Gamepads.shared.sleeping = true
-            CameraSharing.shared.sleeping = true
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.releasePointer()
             self?.control.send(Proto.sleep())
         }
         sleep.onNoSleep = { [weak self] in
-            CameraSharing.shared.sleeping = false
             self?.control.send(Proto.wake())
             Gamepads.shared.sleeping = false
         }
@@ -318,7 +298,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
         awake.start()
-        if !options.background { startKeyTap() }
+        startKeyTap()
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         term.setEventHandler { [weak self] in self?.stop() }
@@ -362,6 +342,10 @@ final class App: NSObject, NSApplicationDelegate {
     /// Starts the guest: a control socket of its own for each boot, the
     /// displays as they are now, and in the bundle the disk and network.
     func boot() {
+        Gamepads.shared.end()
+        LiveShares.current = nil
+        settings?.model.liveShares = nil
+        control?.invalidate()
         display.newBoot()
         do {
             control = try Control()
@@ -372,22 +356,29 @@ final class App: NSObject, NSApplicationDelegate {
         bootedWith = MachineSettings()
         settings?.model.booted = bootedWith
         // underlayd's exit, not the socket closing, ends or restarts a boot.
-        control.serve(onOpen: { [weak self] in
+        let bootControl = control!
+        Bridge.current = bootControl
+        clipboard.newBoot(bootControl)
+        bootControl.serve(onOpen: { [weak self] in
+            guard self?.control === bootControl else { return }
             self?.sendNotches()
             self?.power.resend()
             self?.prefs.resend()
             if let a = self?.firstAccount { self?.control.send(Proto.account(a)) }
-            self?.clipboard.newBoot()
             Stutter.newBoot()
             if NSApp.isActive { self?.sendClipboard() }
         }, onFrame: { [clipboard, sleep] kind, payload in
-            if kind == Proto.Kind.clip.rawValue { clipboard.feed(payload) }
+            if kind == Proto.Kind.clip.rawValue { clipboard.feed(payload, from: bootControl) }
             if kind == Proto.Kind.suspended.rawValue { DispatchQueue.main.async { sleep.guestSuspended() } }
             if kind == Proto.Kind.stats.rawValue { Stutter.stats(payload) }
-            if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload) }
+            if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload, from: bootControl) }
         }) {}
-        Bridge.send = { [weak self] data in self?.control.send(data) }
+        Bridge.send = { [weak bootControl] data in bootControl?.send(data) }
         DiskLock.shared.show = { [weak self] in self?.showSettings(tab: 0) }
+        // The pointer is macOS's while the lock shows, and Linux's after.
+        LockScreen.changed = { [weak self] up in if up { self?.releasePointer() } else { self?.takeInput() } }
+        // Tux for the lock, drawn now rather than as the lock comes up.
+        DispatchQueue.global(qos: .utility).async { _ = Brand.tux }
         _ = Media.shared
 
         // Launching is asking for Linux: it has a display to come up on.
@@ -407,9 +398,9 @@ final class App: NSObject, NSApplicationDelegate {
         if let t = trackpadSize { args += ["--touchpad", "\(t.width)x\(t.height)"] }
         let vmArgs = args + ["--control", control.path, "--display-service", display.name]
         if options.bundled {
-            preparingBoot = true
-            let bootControl = control!
-            DispatchQueue.global(qos: .userInitiated).async { [self] in
+            // Unpacking the image on first run takes a while; the screen is
+            // already the guest's, black, meanwhile.
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
                 do {
                     try Bundled.prepareDisk()
                     let (net, sock) = try Bundled.startNetwork()
@@ -418,11 +409,7 @@ final class App: NSObject, NSApplicationDelegate {
                         self?.startVM(Bundled.underlaydArguments(net: sock) + vmArgs)
                     }
                 } catch {
-                    DispatchQueue.main.async { [self] in
-                        guard control === bootControl else { return }
-                        preparingBoot = false
-                        startupFailed(error)
-                    }
+                    DispatchQueue.main.async { self?.fail("\(error.localizedDescription)") }
                 }
             }
         } else {
@@ -430,19 +417,8 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func startupFailed(_ error: Error) {
-        DiskLock.shared.begin(nil)
-        if stopping { return vmGone() }
-        guard options.bundled, !options.background else { fail(error.localizedDescription) }
-        NSApp.presentationOptions = []
-        NSApp.activate()
-        Ask.failed("Couldn’t start \(Machines.current.name)", error)
-        openAgain = !quitting
-        vmGone()
-    }
-
     func connectShares() {
-        guard options.bundled, let settings = library?.model.settings, settings.liveShares == nil,
+        guard options.bundled, let settings = settings?.model, settings.liveShares == nil,
               let bootedWith, vm?.isRunning == true, !stopping, !restarting else { return }
         let live = LiveShares(bootedWith.shares)
         LiveShares.current = live
@@ -455,52 +431,7 @@ final class App: NSObject, NSApplicationDelegate {
         live.update(settings.shares)
     }
 
-    private func connectControl(to pid: pid_t) {
-        // underlayd's exit, not the socket closing, ends or restarts a boot.
-        let bootControl = control!
-        clipboard.newBoot(bootControl)
-        Bridge.current = bootControl
-        bootControl.serve(peer: pid, onOpen: { [weak self] in
-            guard Bridge.current === bootControl, self?.stopping == false, self?.restarting == false else { return }
-            self?.agentUp = true
-            self?.sendNotches()
-            self?.power.resend()
-            self?.prefs.resend()
-            if let a = self?.firstAccount { self?.control.send(Proto.account(a)) }
-            Stutter.newBoot()
-            if NSApp.isActive { self?.sendClipboard() }
-        }, onFrame: { [clipboard, sleep] kind, payload in
-            if kind == Proto.Kind.clip.rawValue { clipboard.feed(payload, from: bootControl) }
-            if kind == Proto.Kind.suspended.rawValue {
-                DispatchQueue.main.async {
-                    if Bridge.current === bootControl { sleep.guestSuspended() }
-                }
-            }
-            if kind == Proto.Kind.stats.rawValue { Stutter.stats(payload) }
-            if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload, from: bootControl) }
-        }) {}
-        Bridge.send = { [weak bootControl] data in bootControl?.send(data) }
-        connectShares()
-    }
-
-    private func finishBoot() {
-        firstBootWatch?.invalidate()
-        firstBootWatch = nil
-        Bridge.setupReply = nil
-        clipboard.newBoot(nil)
-        LiveShares.current = nil
-        library?.model.settings?.liveShares = nil
-        Bridge.current = nil
-        Gamepads.shared.end()
-        control?.invalidate()
-        execSocket = nil
-        agentUp = false
-        CameraSharing.shared.detach()
-        DiskLock.shared.begin(nil)
-    }
-
     func startVM(_ arguments: [String]) {
-        guard !stopping else { vmGone(); return }
         if let i = arguments.firstIndex(of: "--shader-log"), i + 1 < arguments.count {
             Stutter.shaderLog = URL(fileURLWithPath: arguments[i + 1])
         }
@@ -544,72 +475,11 @@ final class App: NSObject, NSApplicationDelegate {
         } catch { fail("starting \(options.underlayd): \(error.localizedDescription)") }
         vm = p
         Bundled.usbProcess = options.bundled ? p : nil
-        connectControl(to: p.processIdentifier)
-        DiskLock.shared.begin(options.bundled && Machines.current.encryptedVolume != nil ? p : nil)
-        if options.bundled, let index = arguments.firstIndex(of: "--webcam"), arguments.indices.contains(index + 1) {
-            CameraSharing.shared.attach(machine: Machines.current, endpoint: WebcamEndpoint(path: arguments[index + 1], process: p))
-        }
-    }
-
-    var canChangePresentation: Bool {
-        launched && !options.background && !away && !sleep.manual && !stopping && !restarting &&
-            !changingPresentation && !windows.isEmpty && NSApp.modalWindow == nil &&
-            library?.window.attachedSheet == nil && !windows.values.contains { $0.attachedSheet != nil }
-    }
-
-    /// Change the Mac windows only. No display disconnects, no replacement
-    /// scanouts, and no VM restart. Leave the key tap before altering windows.
-    @objc func toggleGuestPresentation() {
-        guard canChangePresentation else { return }
-        let wasWindowed = options.windowed
-        DispatchQueue.main.async { [weak self] in
-            guard let self, self.canChangePresentation, self.options.windowed == wasWindowed else { return }
-            self.changePresentation()
-        }
-    }
-
-    private func changePresentation() {
-        let screens = Screens.current()
-        guard screens.count == windows.count,
-              windows.allSatisfy({ screens[$0.key]?.id == slotDisplay[$0.key] }),
-              let focus = (NSApp.keyWindow as? ScreenWindow) ?? cursorWindow() ?? windows.values.first
-        else { syncScreens(); return }
-
-        changingPresentation = true
-        hideEscape()
-        hideEdgeBar()
-        releasePointer()
-        if library?.isVisible == true { library?.window.close() }
-        options.windowed.toggle()
-        NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
-        let machine = options.bundled ? Machines.current : nil
-        for (slot, window) in windows {
-            guard let screen = screens[slot]?.screen else { continue }
-            window.setCovering(!options.windowed, on: screen, machine: machine) { [weak self] in
-                self?.performGuestAction($0)
-            }
-            reattachLinks(slot)
-        }
-        sendNotches()
-        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-        if options.windowed {
-            windows.values.forEach { $0.orderFront(nil) }
-            focus.makeKeyAndOrderFront(nil)
-        } else {
-            GuestSpace.restore(Array(windows.values), focus: focus)
-        }
-        changingPresentation = false
-        if pendingScreenChange {
-            pendingScreenChange = false
-            syncScreens()
-        }
-        if !NSApp.isActive { NSApp.activate(ignoringOtherApps: true) }
-        takeInput()
-        Gamepads.shared.focusChanged()
+        connectShares()
     }
 
     /// Tells the guest, through its agent, which part of each scanout the
-    /// notch hides. A titled window shows no notch.
+    /// notch hides. A window (development) shows no notch.
     func sendNotches() {
         let screens = Screens.current()
         for slot in 0..<Screens.count {
@@ -623,9 +493,6 @@ final class App: NSObject, NSApplicationDelegate {
     /// Gives every present screen a window and tells the guest which
     /// scanouts have a display, at what mode.
     func syncScreens(initial: Bool = false) {
-        // AppKit can report a workspace change synchronously when the
-        // Dock returns. Reconcile only after every window has its new style.
-        if changingPresentation { pendingScreenChange = true; return }
         let displays = Screens.connected()
         var screens: [Int: ConnectedDisplay] = [:]
         for d in displays { if let slot = d.slot { screens[slot] = d } }
@@ -737,6 +604,10 @@ final class App: NSObject, NSApplicationDelegate {
     func pointerMoved(dx: CGFloat, dy: CGFloat, dragging: Bool) {
         Touch.shared.presence()
         guard mixed, capture.on, !options.windowed else { return }
+        if dragging {
+            edgePressure = 0
+            return
+        }
         guard let w = cursorWindow(), let hot = w.view.overlay.hotSpot() else { return }
         let picture = w.view.tiles.rect(in: w.view.bounds)
         // The view's y grows upwards; an event's dy grows downwards.
@@ -769,7 +640,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// Linux takes it there, and the keys with it.
     func enterFromMac(_ w: ScreenWindow, at point: NSPoint) {
         guard mixed, !options.windowed, !away, !NSApp.isHidden, !NSApp.isActive, !capture.on,
-              vm?.isRunning == true else { return }
+              vm?.isRunning == true, LockScreen.current == nil else { return }
         NSLog("Underlay: the pointer comes over to Linux")
         // The guest's cursor to where the Mac's came in, by the absolute
         // pointer; the touchpad carries on from there.
@@ -786,7 +657,9 @@ final class App: NSObject, NSApplicationDelegate {
     func takeInput() {
         guard !away, !windows.isEmpty, !NSApp.isHidden, !options.background else { return }
         // Not from under a window of the app's own that has them (an alert).
-        if NSApp.keyWindow == nil, NSApp.modalWindow == nil {
+        if let lock = LockScreen.current {
+            lock.focus()
+        } else if NSApp.keyWindow == nil, NSApp.modalWindow == nil {
             (windows.values.first { $0.screen == NSScreen.main } ?? windows.values.first)?.makeKeyAndOrderFront(nil)
         }
         windows.values.forEach { $0.makeFirstResponder($0.view) }
@@ -814,11 +687,9 @@ final class App: NSObject, NSApplicationDelegate {
     func takePointer() {
         // Not while the settings show: the pointer is macOS's then, whatever
         // else (a change of screens, the menu bar coming back) asks.
-        guard !changingPresentation, !options.windowed, !options.background, !away, !capture.on, edgeBar == nil,
-              NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
-              let w = NSApp.keyWindow as? ScreenWindow, let screen = w.screen else { return }
+        guard !options.windowed, !away, !capture.on, LockScreen.current == nil,
+              let w = (NSApp.keyWindow as? ScreenWindow) ?? windows.values.first, let screen = w.screen else { return }
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
-        guard capture.on else { return }
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
         // A cursor set as the app comes to the front can be lost: set it
         // again once activation has settled.
@@ -841,8 +712,6 @@ final class App: NSObject, NSApplicationDelegate {
     /// macOS takes the pointer back, its cursor where the guest's was.
     func releasePointer(at place: CGPoint? = nil) {
         guard capture.on else { return }
-        edgePush = EdgePush()
-        edgePressure = 0
         let point = place ?? cursorWindow().flatMap { w in
             w.view.overlay.hotSpot().map { globalPoint(w.convertPoint(toScreen: w.view.convert($0, to: nil))) }
         }
@@ -906,7 +775,7 @@ final class App: NSObject, NSApplicationDelegate {
             self?.sendInput(device, events)
         }
         let win = ScreenWindow(screen: screen, input: input, capture: capture, covering: !options.windowed, topInset: topInset)
-        win.view.onCapturedMotion = { [weak self] dx, dy in self?.pointerMoved(dx: dx, dy: dy) }
+        win.view.onCapturedMotion = { [weak self] dx, dy, dragging in self?.pointerMoved(dx: dx, dy: dy, dragging: dragging) }
         win.view.onEntered = { [weak self, weak win] point in win.map { self?.enterFromMac($0, at: point) } }
         let pacer = Pacer(scanout: UInt32(slot), view: win.view) { [weak self] in self?.control.send($0) }
         pacers[slot] = pacer
@@ -918,7 +787,7 @@ final class App: NSObject, NSApplicationDelegate {
         showHUD(slot)
         // Not while on macOS: showing a window would bring the app back.
         // Coming back to Linux shows every one of them.
-        if !away, !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
+        if !NSApp.isHidden { win.makeKeyAndOrderFront(nil) }
     }
 
     /// The stutter figures over a screen, as the "hud" default says.
@@ -926,6 +795,12 @@ final class App: NSObject, NSApplicationDelegate {
         windows[slot]?.view.hud.show(UserDefaults.standard.bool(forKey: "hud")) { [weak self] in
             self?.pacers[slot]?.meter
         }
+    }
+
+    func reattachLinks(_ slot: Int) {
+        guard let view = windows[slot]?.view else { return }
+        pacers[slot]?.attach(to: view)
+        display.trace.attach(slot, to: view)
     }
 
     func close(_ slot: Int) {
@@ -938,7 +813,6 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func fail(_ msg: String) -> Never {
-        DiskLock.shared.begin(nil)
         FileHandle.standardError.write("Underlay: \(msg)\n".data(using: .utf8)!)
         NSLog("Underlay: %@", msg)
         network?.terminate()
@@ -951,17 +825,13 @@ final class App: NSObject, NSApplicationDelegate {
     /// and quits (again: stops it at once), H hides Underlay to get back to
     /// macOS, comma opens the settings, S suspends the guest, R restarts
     /// it, F shows or hides the stutter figures, T starts and ends a frame
-    /// trace. W switches between titled and covering windows.
+    /// trace.
     func chord(_ e: NSEvent) -> Bool {
         guard e.modifierFlags.isSuperset(of: [.control, .option, .command]) else { return false }
-        if let practice = library?.model.practice, practice.active {
-            practice.state.update(e.modifierFlags, key: e.keyCode, repeating: e.isARepeat)
-            return true
-        }
         // The list of these has done its work, or was not wanted.
         escapeTimer?.invalidate()
         escapeTimer = nil
-        let ours: Set<UInt16> = [0x0C, 0x04, 0x2B, 0x01, 0x0F, 0x03, 0x11, 0x02, UInt16(kVK_ANSI_W)]
+        let ours: Set<UInt16> = [0x0C, 0x04, 0x2B, 0x01, 0x0F, 0x03, 0x11, 0x02]
         guard ours.contains(e.keyCode) else { return false }
         // A held chord repeats; one press is one act.
         guard !e.isARepeat else { return true }
@@ -983,8 +853,6 @@ final class App: NSObject, NSApplicationDelegate {
             suspendGuest()
         case 0x0F:
             restartGuest()
-        case UInt16(kVK_ANSI_W):
-            toggleGuestPresentation()
         case 0x03:
             toggleHUD()
         case 0x11:
@@ -1015,24 +883,15 @@ final class App: NSObject, NSApplicationDelegate {
                     self.network = nil
                     return
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(max(1, failures))) { [weak self] in
-                    guard let self, self.network === proc, !self.stopping, self.vm?.isRunning == true else { return }
-                    DispatchQueue.global().async { [weak self] in
-                        guard let (net, _) = try? Bundled.startNetwork() else {
-                            DispatchQueue.main.async { if self?.network === proc { self?.network = nil } }
-                            NSLog("Underlay: could not restart gvproxy")
-                            return
-                        }
-                        DispatchQueue.main.async {
-                            guard let self, self.network === proc, !self.stopping, self.vm?.isRunning == true else { net.terminate(); return }
-                            self.watchNetwork(net, failures: failures)
-                            Bridge.post("network-ready", [])
-                            // A transmit during startup may have hit libkrun's
-                            // one-second reconnect backoff.
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
-                                if self?.network === net, net.isRunning { Bridge.post("network-wake", []) }
-                            }
-                        }
+                DispatchQueue.global().asyncAfter(deadline: .now() + .seconds(failures)) { [weak self] in
+                    guard let (net, _) = try? Bundled.startNetwork() else {
+                        DispatchQueue.main.async { self?.network = nil }
+                        NSLog("Underlay: could not restart gvproxy")
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        guard let self, !self.stopping, self.vm?.isRunning == true else { net.terminate(); return }
+                        self.watchNetwork(net, failures: failures)
                     }
                 }
             }
@@ -1043,31 +902,18 @@ final class App: NSObject, NSApplicationDelegate {
     func reboot() {
         NSLog("Underlay: the guest rebooted")
         windows.values.forEach { $0.view.setCursor(nil); $0.view.overlay.set(image: nil) }
+        LockScreen.current?.close()
         if network?.isRunning == true { network?.terminate() }
         network = nil
         boot()
-        if library?.model.setup?.phase == .firstBoot {
-            library?.model.setup?.boot = .booting
-            watchFirstBoot()
-        }
     }
 
     func stop() {
         stopping = true
-        Gamepads.shared.focusChanged()
         restarting = false
-        requestPowerOff()
-    }
-
-    /// The deadline belongs to this process. A blocked main queue or
-    /// another boot must not delay it or redirect it to the next VM.
-    func requestPowerOff() {
-        DiskLock.shared.begin(nil)
-        guard let vm, vm.isRunning else { return }
-        DispatchQueue.global().asyncAfter(deadline: .now() + 15) { [weak vm] in
-            if let vm, vm.isRunning { vm.terminate() }
-        }
-        control.requestStop()
+        control.send(Proto.stop())
+        // Give the guest time to power off, then make sure.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in self?.vm?.terminate() }
     }
 
     /// Another Underlay is running the guest: bring it forward instead.
@@ -1077,14 +923,14 @@ final class App: NSObject, NSApplicationDelegate {
             .first { $0.processIdentifier != me.processIdentifier }
         if let other {
             other.activate()
-        } else {
-            NSApp.activate()
-            let alert = NSAlert()
-            alert.messageText = "The guest is already running"
-            alert.informativeText = "Another program is using the guest's disk. Quit it, then open Underlay again."
-            alert.runModal()
+            vmGone()
+            return
         }
-        vmGone()
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "The guest is already running"
+        alert.informativeText = "Another program is using the guest's disk. Quit it, then open Underlay again."
+        alert.present(overGuest: { [weak self] _ in self?.vmGone() })
     }
 
     func startKeyTap() {
@@ -1118,20 +964,22 @@ final class App: NSObject, NSApplicationDelegate {
         alert.addButton(withTitle: "Quit")
         if options.bundled { alert.addButton(withTitle: "Show Logs") }
         NSApp.activate()
-        switch alert.runModal() {
-        case .alertFirstButtonReturn:
-            if !options.windowed, !away { NSApp.presentationOptions = App.guestPresentation }
-            reboot()
-        case .alertThirdButtonReturn:
-            NSWorkspace.shared.activateFileViewerSelecting([Bundled.underlaydLog, Bundled.consoleLog])
-            vmGone()
-        default:
-            vmGone()
-        }
+        alert.present(overGuest: { [weak self] response in
+            guard let self else { return }
+            switch response {
+            case .alertFirstButtonReturn:
+                if !options.windowed, !away { NSApp.presentationOptions = App.guestPresentation }
+                reboot()
+            case .alertThirdButtonReturn:
+                NSWorkspace.shared.activateFileViewerSelecting([Bundled.underlaydLog, Bundled.consoleLog])
+                vmGone()
+            default:
+                vmGone()
+            }
+        })
     }
 
     func vmGone() {
-        finishBoot()
         if vm?.isRunning == true { vm?.terminate() }
         if network?.isRunning == true { network?.terminate() }
         NSApp.terminate(nil)

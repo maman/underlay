@@ -22,6 +22,25 @@ enum Brand {
 
     static let lit = LinearGradient(colors: [sky, blue], startPoint: .leading, endPoint: .trailing)
 
+    /// Tux, in his colours, when there is a bundle: drawn into pixels once.
+    /// His SVG, filters and all, takes CoreSVG most of a second to draw, and
+    /// as an SVG he is drawn again at every change of what is around him.
+    static let tux: NSImage? = {
+        guard let url = Bundle.main.url(forResource: "logo", withExtension: "svg"),
+              let svg = NSImage(contentsOf: url), svg.size.height > 0 else { return nil }
+        let size = NSSize(width: 512 * svg.size.width / svg.size.height, height: 512)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(size.width), pixelsHigh: Int(size.height),
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        svg.draw(in: NSRect(origin: .zero, size: size))
+        NSGraphicsContext.restoreGraphicsState()
+        let image = NSImage(size: size)
+        image.addRepresentation(rep)
+        return image
+    }()
+
     /// The bundle's icon, when there is a bundle.
     static var icon: NSImage? {
         Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
@@ -73,6 +92,19 @@ enum Brand {
 struct Mark: View {
     var size: CGFloat
 
+    var body: some View {
+        if let icon = Brand.icon {
+            Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
+        } else {
+            Sheets(size: size)
+        }
+    }
+}
+
+/// The two sheets: a pale one, and under it a lit one.
+struct Sheets: View {
+    var size: CGFloat
+
     private func sheet<S: ShapeStyle>(_ fill: S) -> some View {
         RoundedRectangle(cornerRadius: size * 0.085, style: .continuous)
             .fill(fill)
@@ -82,14 +114,6 @@ struct Mark: View {
     }
 
     var body: some View {
-        if let icon = Brand.icon {
-            Image(nsImage: icon).resizable().interpolation(.high).frame(width: size, height: size)
-        } else {
-            sheets
-        }
-    }
-
-    private var sheets: some View {
         ZStack {
             sheet(LinearGradient(colors: [Brand.sky, Brand.blue], startPoint: .topLeading, endPoint: .bottomTrailing))
                 .shadow(color: Brand.sky.opacity(0.75), radius: size * 0.11)
@@ -100,5 +124,35 @@ struct Mark: View {
                 .offset(y: -size * 0.105)
         }
         .frame(width: size, height: size)
+    }
+}
+
+/// A key, as on the keyboard.
+struct Keycap: View {
+    let label: String
+
+    init(_ label: String) { self.label = label }
+
+    var body: some View {
+        Text(label)
+            .font(.system(size: 11, weight: .medium))
+            .frame(minWidth: 12)
+            .padding(.horizontal, 5).padding(.vertical, 2.5)
+            .background(RoundedRectangle(cornerRadius: 4.5, style: .continuous).fill(Color.primary.opacity(0.08)))
+    }
+}
+
+/// Ctrl-Option-Command and one more key.
+struct Chord: View {
+    let key: String
+
+    var body: some View {
+        HStack(spacing: 2) {
+            Keycap("⌃")
+            Keycap("⌥")
+            Keycap("⌘")
+            Keycap(key)
+        }
+        .foregroundStyle(.secondary)
     }
 }
