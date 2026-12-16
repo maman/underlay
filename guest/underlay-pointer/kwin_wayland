@@ -1,0 +1,22 @@
+#!/bin/bash
+set -eu
+directory=/usr/lib/underlay/pointer
+case $(uname -m) in
+    aarch64) loader=/lib/ld-linux-aarch64.so.1 ;;
+    x86_64) loader=/lib64/ld-linux-x86-64.so.2 ;;
+    *) echo "underlay-pointer: unsupported architecture; using stock KWin" >&2
+       exec /usr/bin/kwin_wayland "$@" ;;
+esac
+
+# A missing shim after package removal must not prevent the next login.
+if [[ ! -r $directory/pointer.so || ! -x $loader ]]; then
+    echo "underlay-pointer: loader or shim missing; using stock KWin" >&2
+    exec /usr/bin/kwin_wayland "$@"
+fi
+
+# Keep the private PATH out of applications KWin starts. --preload,
+# unlike LD_PRELOAD, applies to this executable rather than its children.
+export PATH="${PATH/#$directory:/}"
+export KWIN_FORCE_OWN_QPA=1
+echo "underlay-pointer: Voyager curve enabled; KWin file capabilities are not acquired" >&2
+exec "$loader" --preload "$directory/pointer.so" /usr/bin/kwin_wayland "$@"

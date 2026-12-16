@@ -1,0 +1,57 @@
+#!/bin/bash
+set -eu
+name=90-underlay-pointer.conf
+source=/usr/share/underlay/pointer/$name
+directory=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/plasma-kwin_wayland.service.d
+file=$directory/$name
+legacy=$directory/90-underlay-pointer-experiment.conf
+legacy_content='[Service]
+Environment="PATH=/usr/lib/underlay/pointer-experiment:/usr/local/bin:/usr/bin"'
+
+case ${1:-} in
+    status)
+        if [[ -e $file ]]; then
+            echo "Enabled for the next Plasma Wayland login: $file"
+        elif [[ -e $legacy ]]; then
+            echo "Legacy experiment configuration found. Run underlay-pointer enable to migrate: $legacy"
+        else
+            echo "Disabled for the next Plasma Wayland login."
+        fi
+        exit 0 ;;
+    enable|disable) ;;
+    *) echo "Usage: underlay-pointer enable|disable|status" >&2; exit 2 ;;
+esac
+
+if [[ $EUID == 0 ]]; then
+    echo "Run this as your desktop user, without sudo." >&2
+    exit 1
+fi
+# Never overwrite or delete a drop-in someone has customized.
+if [[ -e $file ]] && ! cmp -s "$source" "$file"; then
+    echo "The drop-in differs from the packaged configuration. Review it manually: $file" >&2
+    exit 1
+fi
+# Remove the old PATH setting only when it is the untouched experiment file.
+if [[ -e $legacy ]] && ! cmp -s <(printf '%s\n' "$legacy_content") "$legacy"; then
+    echo "The legacy drop-in was customized. Review it manually: $legacy" >&2
+    exit 1
+fi
+if [[ $1 == enable ]]; then
+    [[ -x /usr/bin/kwin_wayland_wrapper && -f /usr/lib/systemd/user/plasma-kwin_wayland.service ]] || {
+        echo "Plasma Wayland's systemd session is required." >&2; exit 1;
+    }
+    mkdir -p "$directory"
+    if [[ ! -e $file ]]; then
+        (set -C; cat "$source" > "$file")
+    fi
+    echo "Enabled: calibrated Underlay pointer curve for KWin on Plasma Wayland."
+    echo "This launch bypasses KWin's file-granted scheduling capability."
+else
+    rm -f "$file"
+    echo "Disabled. The next Plasma Wayland session uses stock KWin."
+fi
+rm -f "$legacy"
+if ! systemctl --user daemon-reload; then
+    echo "Saved on disk; the user service manager could not be reloaded. Reboot to apply." >&2
+fi
+echo "Log out and back in to apply. This command does not restart your desktop."
