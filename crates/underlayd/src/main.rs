@@ -104,12 +104,14 @@ struct Args {
     /// command to place itself.
     #[arg(long)]
     exec: Option<PathBuf>,
-    /// Local socket for explicit USB device offers to the guest.
+    /// A socket to make, whose connections reach the camera port of the
+    /// guest's agent: the app asks there which frame Linux wants next.
     #[arg(long)]
-    usb: Option<PathBuf>,
-    /// Private, unique per boot. No stream until the user grants access.
-    #[arg(long)]
-    webcam: Option<PathBuf>,
+    camera: Option<PathBuf>,
+    /// The folder of the camera's frame file, which the app writes each
+    /// frame into and the guest maps, read-only.
+    #[arg(long, value_name = "DIR")]
+    camera_share: Option<PathBuf>,
     /// Lets the guest have the Mac open a web address, or show a shared
     /// file in the Finder (`mac-open` there).
     #[arg(long)]
@@ -298,9 +300,18 @@ fn main() -> Result<()> {
             | krun::VIRGLRENDERER_THREAD_SYNC
             | krun::VIRGLRENDERER_USE_ASYNC_FENCE_CB;
         // Host-visible GPU memory the guest can map: 4 GiB of address space.
+        // libkrun lays a share's window out in that same address space, so
+        // with --camera-share the GPU's is smaller by the camera's and the
+        // guest's total stays what it was. The option alone decides this, not
+        // whether the share registers below.
+        let gpu_window = if args.camera_share.is_some() {
+            (4 << 30) - underlay_proto::camera::WINDOW_LEN
+        } else {
+            4 << 30
+        };
         k(
             "krun_set_gpu_options2",
-            krun::krun_set_gpu_options2(ctx, flags, 4 << 30),
+            krun::krun_set_gpu_options2(ctx, flags, gpu_window),
         )?;
         for d in &args.displays {
             let id = k("krun_add_display", krun::krun_add_display(ctx, d.width, d.height))? as u32;
@@ -401,30 +412,23 @@ fn main() -> Result<()> {
             )?
         };
     }
-    if let Some(path) = &args.webcam {
-        let register = || -> Result<()> {
-            let path = cstr(path)?;
-            // SAFETY: libkrun copies the path into the VM configuration.
-            let result = unsafe { krun::krun_add_vsock_port2(ctx, underlay_proto::WEBCAM_PORT, path.as_ptr(), true) };
-            krun::check("krun_add_vsock_port2 (webcam)", result)?;
-            Ok(())
-        };
-        if let Err(error) = register() {
-            log::warn!("camera sharing unavailable for this boot: {error:#}");
+    if let Some(path) = &args.camera {
+        // Unlike --exec, a socket that cannot be made does not stop the
+        // machine, which then has no camera: libkrun refuses any path that
+        // exists, and a directory there is not ours to remove.
+        let _ = std::fs::remove_file(path);
+        let added = cstr(path).and_then(|c| {
+            krun::check("krun_add_vsock_port2", unsafe {
+                krun::krun_add_vsock_port2(ctx, underlay_proto::camera::PORT, c.as_ptr(), true)
+            })
+        });
+        if let Err(e) = added {
+            log::warn!("no camera at {}: {e:#}", path.display());
         }
     }
-    if let Some(path) = &args.usb {
-        let _ = std::fs::remove_file(path);
-        let path = cstr(path)?;
-        unsafe {
-            k(
-                "krun_add_vsock_port2",
-                krun::krun_add_vsock_port2(ctx, underlay_proto::usb::PORT, path.as_ptr(), true),
-            )?
-        };
-    }
-    if let Some(keys) = diskkey::Keys::from_args(&args)? {
-        let path = cstr(&diskkey::listen(agent, keys)?)?;
+    {
+        let files = diskkey::Files { key: args.disk_key_file.clone(), pass: args.disk_pass_file.clone() };
+        let path = cstr(&diskkey::listen(agent, files)?)?;
         unsafe {
             k(
                 "krun_add_vsock_port",
@@ -488,6 +492,36 @@ fn main() -> Result<()> {
                 ),
             )?
         };
+    }
+    if let Some(dir) = &args.camera_share {
+        use std::os::unix::fs::OpenOptionsExt;
+        // The guest maps the frame file through a window of WINDOW_LEN, the
+        // space the GPU gave up above. libkrun takes any path here and opens
+        // it only when the machine starts, where a missing one is a panic,
+        // so the folder is opened first: without it the machine starts, and
+        // has no camera.
+        let tag = CString::new(underlay_proto::camera::SHARE_TAG).expect("no NUL in the share tag");
+        let added = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(dir)
+            .with_context(|| format!("opening {}", dir.display()))
+            .and_then(|_| cstr(dir))
+            .and_then(|c| {
+                krun::check("krun_add_virtiofs4", unsafe {
+                    krun::krun_add_virtiofs4(
+                        ctx,
+                        tag.as_ptr(),
+                        c.as_ptr(),
+                        underlay_proto::camera::WINDOW_LEN,
+                        true,
+                        krun::KRUN_SEMANTICS_LINUX_SIMPLIFIED,
+                    )
+                })
+            });
+        if let Err(e) = added {
+            log::warn!("no camera share from {}: {e:#}", dir.display());
+        }
     }
     unsafe {
         k(
