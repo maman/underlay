@@ -185,35 +185,16 @@ final class ScreenView: NSView {
     }
 }
 
-/// A visible window can still belong to the desktop where it was hidden.
-/// Only an explicit return to Linux should move covering windows between
-/// Spaces. Leaving them on every Space would cover unrelated desktops.
-@MainActor protocol GuestSpaceWindow: AnyObject {
-    var isOnActiveSpace: Bool { get }
-    func orderOut(_ sender: Any?)
-    func orderFront(_ sender: Any?)
-    func makeKeyAndOrderFront(_ sender: Any?)
-}
-
-@preconcurrency @MainActor enum GuestSpace {
-    static func restore<Window: GuestSpaceWindow>(_ windows: [Window], focus: Window) {
-        // AppKit moves a .moveToActiveSpace window as it becomes key.
-        // Reorder stale windows even if one still reports itself as key.
-        // Restore the intended input display last.
-        for window in windows where window !== focus {
-            if window.isOnActiveSpace {
-                window.orderFront(nil)
-            } else {
-                window.orderOut(nil)
-                window.makeKeyAndOrderFront(nil)
-            }
-        }
-        if !focus.isOnActiveSpace { focus.orderOut(nil) }
-        focus.makeKeyAndOrderFront(nil)
+/// A covering window's content when Linux stays below the notch: the black
+/// strip at the top is Linux's too. The captured pointer parks in the notch,
+/// so a click or a trackpad press there has to reach the screen view.
+private final class BelowNotch: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? subviews.first : nil
     }
 }
 
-final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
+final class ScreenWindow: NSWindow, NSWindowDelegate {
     let view: ScreenView
     private var bar: WindowBar?
     private var windowedPlacement: (frame: NSRect, display: String)?
@@ -309,7 +290,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
     /// Covering windows take the whole panel, the rows beside the notch
     /// included; macOS's own full screen stops below the notch. They sit
     /// above the menu bar, which the app hides while it is active.
-    init(screen: NSScreen, input: InputTranslator, capture: PointerCapture, covering: Bool) {
+    init(screen: NSScreen, input: InputTranslator, capture: PointerCapture, covering: Bool, topInset: CGFloat) {
         view = ScreenView(frame: NSRect(origin: .zero, size: screen.frame.size), input: input, capture: capture)
         super.init(contentRect: screen.frame,
                    styleMask: covering ? [.borderless] : Self.titledStyle,
@@ -317,29 +298,32 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
         backgroundColor = .black
-        contentView = view
+        if covering {
+            let below = BelowNotch(frame: NSRect(origin: .zero, size: screen.frame.size))
+            below.addSubview(view)
+            contentView = below
+            view.clipsToBounds = true
+        } else {
+            contentView = view
+        }
         // Keys go to the first responder, which is the window itself until
         // a click makes it the view: the guest's keys must not wait for one.
         initialFirstResponder = view
         makeFirstResponder(view)
         delegate = self
-        if covering { configureCovering() }
-        else { collectionBehavior = [.fullScreenNone] }
-        cover(screen)
-    }
-
-    func windowDidChangeScreen(_ notification: Notification) {
-        // A resizable guest can move between screens without a hotplug.
-        // Covering windows follow the explicit assignment in cover().
-        if styleMask.contains(.titled), let screen {
-            view.setRefreshRate(screen.maximumFramesPerSecond)
+        if covering {
+            level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
+            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary]
+            hasShadow = false
         }
+        cover(screen, topInset: topInset)
     }
 
-    func cover(_ screen: NSScreen) {
-        view.setRefreshRate(screen.maximumFramesPerSecond)
+    func cover(_ screen: NSScreen, topInset: CGFloat) {
         guard styleMask.contains(.titled) else {
             setFrame(screen.frame, display: true)
+            // AppKit's origin is at the bottom. Leave only the top strip black.
+            view.frame = NSRect(x: 0, y: 0, width: screen.frame.width, height: screen.frame.height - topInset)
             return
         }
         let aspect = screen.frame.size
