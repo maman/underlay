@@ -32,8 +32,9 @@ const _: () = assert!(WEBCAM_PORT < 1024);
 
 /// Bumped on every incompatible change to either channel. Version 9 adds
 /// [`Kind::Login`] and [`Kind::LoginResult`]; version 10 makes absolute
-/// pointer coordinates desktop-wide and allows larger cursor frames.
-pub const VERSION: u32 = 10;
+/// pointer coordinates desktop-wide and allows larger cursor frames;
+/// version 11 adds the Mac-accelerated mouse.
+pub const VERSION: u32 = 11;
 
 /// Control frame header: payload length, kind, and two reserved bytes.
 pub const HEADER_LEN: usize = 8;
@@ -140,7 +141,7 @@ impl Kind {
 /// Input devices addressed by the `device` byte of an [`Kind::Input`] frame:
 /// 0 is the keyboard, `1 + n` absolute pointer motion originating on scanout
 /// `n` (underlayd routes every scanout to one guest-wide pointer), then the
-/// touchpad and the mouse.
+/// touchpad and two relative mice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
     Keyboard,
@@ -156,6 +157,9 @@ pub enum Device {
     /// Relative mouse for other pointing devices: `REL_X`/`REL_Y`, five
     /// buttons, wheels.
     Mouse,
+    /// Relative mouse for the Mac's own pointer motion, with no guest
+    /// acceleration curve of its own.
+    MouseMac,
 }
 
 /// Scanouts, and so pointers, there can be.
@@ -166,6 +170,7 @@ pub const TOUCH_SLOTS: i32 = 10;
 
 const TOUCHPAD_BYTE: u8 = 0x40;
 const MOUSE_BYTE: u8 = 0x41;
+const MOUSE_MAC_BYTE: u8 = 0x42;
 
 impl Device {
     pub fn from_u8(v: u8) -> Option<Device> {
@@ -174,6 +179,7 @@ impl Device {
             n if n <= MAX_SCANOUTS => Some(Device::Pointer(n - 1)),
             TOUCHPAD_BYTE => Some(Device::Touchpad),
             MOUSE_BYTE => Some(Device::Mouse),
+            MOUSE_MAC_BYTE => Some(Device::MouseMac),
             _ => None,
         }
     }
@@ -184,6 +190,7 @@ impl Device {
             Device::Pointer(n) => n + 1,
             Device::Touchpad => TOUCHPAD_BYTE,
             Device::Mouse => MOUSE_BYTE,
+            Device::MouseMac => MOUSE_MAC_BYTE,
         }
     }
 }
@@ -1168,7 +1175,7 @@ mod tests {
         assert_eq!(Device::from_u8(2), Some(Device::Pointer(1)));
         assert_eq!(Device::from_u8(MAX_SCANOUTS + 1), None);
         assert_eq!(Device::Pointer(3).to_u8(), 4);
-        for d in [Device::Keyboard, Device::Pointer(15), Device::Touchpad, Device::Mouse] {
+        for d in [Device::Keyboard, Device::Pointer(15), Device::Touchpad, Device::Mouse, Device::MouseMac] {
             assert_eq!(Device::from_u8(d.to_u8()), Some(d));
         }
     }

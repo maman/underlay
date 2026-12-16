@@ -294,7 +294,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
                    styleMask: covering ? [.borderless] : [.titled, .resizable, .closable, .miniaturizable],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        acceptsMouseMovedEvents = true
+        acceptsMouseMovedEvents = false
         backgroundColor = .black
         if covering {
             let below = BelowNotch(frame: NSRect(origin: .zero, size: screen.frame.size))

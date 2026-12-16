@@ -56,6 +56,11 @@ enum Bridge {
         field(payload, topic: "desktop")
     }
 
+    static func postScrollDirection() {
+        post("scroll-direction", [Config.naturalTrackpad ? "on" : "off",
+                                  Config.naturalMouse ? "on" : "off"])
+    }
+
     /// A bridge frame's payload, on the control socket's thread.
     static func receive(_ payload: Data, from control: Control) {
         if let app = activeApp(payload) {
@@ -106,6 +111,8 @@ enum Bridge {
                 Touch.shared.resend()
                 MacVolume.shared.send()
                 Camera.shared.agentReady()
+                Bridge.post("pointer-flat", [Config.macStylePointers ? "on" : "off"])
+                Bridge.postScrollDirection()
             case Proto.Camera.topic: Camera.shared.agentSaid(fields)
             case Bluetooth.topic: Bluetooth.shared.linuxSaid(fields)
             case "disk": DiskLock.shared.asked(fields, from: control)
