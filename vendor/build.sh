@@ -118,6 +118,9 @@ build_mesa() {
     checkout mesa "$MESA_URL" "$MESA_REV" apply
     python_env
     local dir=$SRC/mesa
+    # LLVM 23 emits objc_msgSendClass stubs that Xcode 26's linker leaves
+    # unresolved. Use the SDK's compiler for Metal and Homebrew LLVM for Mesa.
+    export OBJC=/usr/bin/clang
     export PATH=$BREW/opt/llvm/bin:$PATH
     if [ ! -f "$dir/build/build.ninja" ]; then
         meson setup "$dir/build" "$dir" --buildtype=release -Db_ndebug=true --prefix="$PREFIX" \
@@ -125,6 +128,10 @@ build_mesa() {
             -Dgles1=disabled -Dgles2=disabled -Degl=disabled -Dglx=disabled -Dgbm=disabled \
             -Dplatforms= -Dllvm=enabled -Dshared-llvm=enabled -Dvideo-codecs= -Dtools= \
             -Dvulkan-layers=
+    elif [ "$(python3 -c 'import json, sys; print(json.load(sys.stdin)["host"]["objc"]["exelist"][-1])' \
+              < "$dir/build/meson-info/intro-compilers.json")" != "$OBJC" ]; then
+        # Meson caches the compiler across source updates and reconfigures.
+        meson setup --wipe "$dir/build" "$dir"
     fi
     meson compile -C "$dir/build"
     meson install -C "$dir/build" --quiet

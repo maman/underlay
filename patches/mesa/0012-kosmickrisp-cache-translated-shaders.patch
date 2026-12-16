@@ -28,7 +28,7 @@ DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE,
 OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
-index 9950b19..1fd29c9 100644
+index db22f24..fc4e13a 100644
 --- a/src/kosmickrisp/vulkan/kk_device.c
 +++ b/src/kosmickrisp/vulkan/kk_device.c
 @@ -314,6 +314,18 @@ kk_CreateDevice(VkPhysicalDevice physicalDevice,
@@ -69,10 +69,10 @@ index 9950b19..1fd29c9 100644
     if (dev->heap)
        kk_destroy_bo(dev, dev->heap);
 diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
-index 65b99ed..f6c0230 100644
+index 22bf4cb..c1c1f17 100644
 --- a/src/kosmickrisp/vulkan/kk_physical_device.c
 +++ b/src/kosmickrisp/vulkan/kk_physical_device.c
-@@ -962,6 +962,13 @@ kk_get_device_properties(
+@@ -968,6 +968,13 @@ kk_get_device_properties(
              "Mesa " PACKAGE_VERSION MESA_GIT_SHA1);
  }
  
@@ -86,7 +86,7 @@ index 65b99ed..f6c0230 100644
  static void
  kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
  {
-@@ -973,12 +980,43 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
+@@ -979,12 +986,43 @@ kk_physical_device_init_pipeline_cache(struct kk_physical_device *pdev)
     _mesa_blake3_update(&blake3_ctx, instance->driver_build_sha,
                         sizeof(instance->driver_build_sha));
  
@@ -130,7 +130,7 @@ index 65b99ed..f6c0230 100644
  }
  
  static void
-@@ -1223,6 +1261,7 @@ kk_enumerate_physical_devices(struct vk_instance *_instance)
+@@ -1232,6 +1270,7 @@ kk_enumerate_physical_devices(struct vk_instance *_instance)
     return VK_SUCCESS;
  
  fail_disk_cache:
@@ -139,24 +139,28 @@ index 65b99ed..f6c0230 100644
  fail_mtl_dev:
     mtl_release(pdev->mtl_dev_handle);
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
-index 41602ae..208ddb9 100644
+index f24979d..86dacff 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
-@@ -110,7 +110,7 @@ has_static_depth_stencil_state(const struct vk_graphics_pipeline_state *state)
+@@ -110,9 +110,7 @@ has_static_depth_stencil_state(const struct vk_graphics_pipeline_state *state)
  }
  
  struct kk_vs_key {
 -   bool is_points;
+-   /* Topology class, which picks the passthrough GS input */
+-   enum mesa_prim reduced_prim;
 +   VkPrimitiveTopology topology;
     struct vk_vertex_input_state vi;
  };
  
-@@ -119,11 +119,16 @@ kk_populate_vs_key(struct kk_vs_key *key,
+@@ -121,13 +119,16 @@ kk_populate_vs_key(struct kk_vs_key *key,
                     const struct vk_graphics_pipeline_state *state)
  {
     memset(key, 0, sizeof(*key));
 -   key->is_points =
 -      (state->ia->primitive_topology == VK_PRIMITIVE_TOPOLOGY_POINT_LIST);
+-   key->reduced_prim =
+-      u_reduced_prim(vk_topology_to_mesa(state->ia->primitive_topology));
 +   key->topology = state->ia->primitive_topology;
     key->vi = *state->vi;
  }
@@ -170,7 +174,7 @@ index 41602ae..208ddb9 100644
  struct kk_fs_key {
     VkFormat color_formats[MESA_VK_MAX_COLOR_ATTACHMENTS];
     struct vk_color_blend_state color_blend;
-@@ -131,11 +136,21 @@ struct kk_fs_key {
+@@ -135,11 +136,21 @@ struct kk_fs_key {
     uint32_t rasterization_samples;
     uint16_t static_sample_mask;
     bool sample_shading_enable;
@@ -196,7 +200,7 @@ index 41602ae..208ddb9 100644
  };
  
  static void
-@@ -149,31 +164,35 @@ kk_populate_fs_key(struct kk_fs_key *key,
+@@ -153,31 +164,35 @@ kk_populate_fs_key(struct kk_fs_key *key,
     memcpy(key->color_formats, state->rp->color_attachment_formats,
            sizeof(key->color_formats));
  
@@ -243,7 +247,7 @@ index 41602ae..208ddb9 100644
  }
  
  enum kk_feature_key {
-@@ -210,17 +229,28 @@ kk_hash_graphics_state(struct vk_physical_device *device,
+@@ -214,17 +229,28 @@ kk_hash_graphics_state(struct vk_physical_device *device,
        _mesa_blake3_update(&blake3_ctx, &key, sizeof(key));
     }
  
@@ -273,18 +277,17 @@ index 41602ae..208ddb9 100644
  
     _mesa_blake3_final(&blake3_ctx, blake3_out);
  }
-@@ -1755,6 +1785,10 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+@@ -2102,6 +2128,9 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
  
     enum kk_feature_key features = kk_make_feature_key(enabled_features);
  
-+   /* Account for NIR lowering and MSL generation separately from Metal. */
 +   const char *log = getenv("MESA_KK_COMPILE_LOG");
 +   int64_t start = log && *log == '1' ? os_time_get_nano() : 0;
 +
-    /* Vulkan doesn't enforce a fragment shader to build pipelines. We may need
-     * to create one. */
-    nir_shader *nir_shaders[shader_count + 1u];
-@@ -1832,6 +1866,10 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
+    /* Leave room for a generated fragment shader and an XFB passthrough GS. */
+    nir_shader *nir_shaders[shader_count + 2u];
+    struct kk_shader *shaders[shader_count + 2u];
+@@ -2247,6 +2276,10 @@ kk_compile_shaders(struct vk_device *device, uint32_t shader_count,
        }
     }
  
@@ -295,11 +298,10 @@ index 41602ae..208ddb9 100644
     /* Compile pipeline:
      * 1. Compute pipeline
      * 2. Graphics with all stages (since we don't support GPL nor shader
-@@ -1904,6 +1942,15 @@ kk_msl_deserialize(struct blob_reader *blob, mesa_shader_stage stage,
+@@ -2356,6 +2389,14 @@ kk_msl_deserialize(struct blob_reader *blob, struct msl_compile_data *data)
  {
     const uint32_t entrypoint_length = blob_read_uint32(blob);
     const uint32_t code_length = blob_read_uint32(blob);
-+   /* Validate lengths and terminators before allocating or calling Metal. */
 +   if (blob->overrun || !entrypoint_length || !code_length ||
 +       (uint64_t)entrypoint_length + code_length > (size_t)(blob->end - blob->current))
 +      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
@@ -308,10 +310,10 @@ index 41602ae..208ddb9 100644
 +   if (entrypoint[entrypoint_length - 1] || code[code_length - 1])
 +      return VK_ERROR_INCOMPATIBLE_SHADER_BINARY_EXT;
 +
-    struct msl_compile_data *data = &shader->msl_data[stage];
     data->entrypoint_name = ralloc_array(NULL, char, entrypoint_length);
     if (data->entrypoint_name == NULL)
-@@ -1913,11 +1960,8 @@ kk_msl_deserialize(struct blob_reader *blob, mesa_shader_stage stage,
+       return VK_ERROR_OUT_OF_HOST_MEMORY;
+@@ -2364,11 +2405,8 @@ kk_msl_deserialize(struct blob_reader *blob, struct msl_compile_data *data)
     if (data->code == NULL)
        return VK_ERROR_OUT_OF_HOST_MEMORY;
  
@@ -325,7 +327,7 @@ index 41602ae..208ddb9 100644
  
     return VK_SUCCESS;
  }
-@@ -1932,20 +1976,31 @@ kk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
+@@ -2383,20 +2421,30 @@ kk_deserialize_shader(struct vk_device *vk_dev, struct blob_reader *blob,
  
     struct kk_shader_info info;
     blob_copy_bytes(blob, &info, sizeof(info));
@@ -349,9 +351,8 @@ index 41602ae..208ddb9 100644
     if (shader == NULL)
        return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
  
-+   /* The failure path destroys partly restored per-stage allocations. */
 +   shader->info = info;
-    VkResult result = kk_msl_deserialize(blob, info.stage, shader);
+    VkResult result = kk_msl_deserialize(blob, &shader->msl_data[info.stage]);
     if (result != VK_SUCCESS)
        goto fail;
  
@@ -359,7 +360,7 @@ index 41602ae..208ddb9 100644
 -
     if (shader->info.stage == MESA_SHADER_VERTEX) {
        u_foreach_bit(stage, shader->info.vs.additional_stages_bits) {
-          result = kk_msl_deserialize(blob, stage, shader);
+          result = kk_msl_deserialize(blob, &shader->msl_data[stage]);
 diff --git a/src/util/disk_cache.c b/src/util/disk_cache.c
 index 3aaa4a8..6b658c4 100644
 --- a/src/util/disk_cache.c

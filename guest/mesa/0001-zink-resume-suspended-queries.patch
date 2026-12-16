@@ -1,0 +1,13 @@
+diff --git a/src/gallium/drivers/zink/zink_context.c b/src/gallium/drivers/zink/zink_context.c
+--- a/src/gallium/drivers/zink/zink_context.c
++++ b/src/gallium/drivers/zink/zink_context.c
+@@ -3739,8 +3739,7 @@ zink_batch_rp(struct zink_context *ctx)
+       zink_clear_framebuffer(ctx, clear_buffers);
+       zink_update_depth_state(ctx);
+    }
+-   /* unable to previously determine that queries didn't split renderpasses: ensure queries start inside renderpass */
+-   if (!ctx->queries_disabled && maybe_has_query_ends && !list_is_empty(&ctx->suspended_queries)) {
++   if (!ctx->queries_disabled && !list_is_empty(&ctx->suspended_queries)) {
+       zink_resume_queries(ctx);
+       if (ctx->vertices_query || !list_is_empty(&ctx->primitives_generated_queries))
+          zink_query_update_gs_states(ctx);
