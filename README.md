@@ -111,6 +111,7 @@ dist/dev-build.sh   # underlayd and the app
 | [Security](docs/security.md) | The trust boundary between the guest and the host |
 | [Patches](docs/patches.md) | The patches carried on libkrun, virglrenderer, Mesa and the Linux kernel |
 | [Benchmarking](docs/benchmarking.md) | The measurement harness and its suites |
+| [Maintaining this fork](CONTRIBUTING.md) | Upstream merges, feature squashes and verification without rewriting published history |
 
 ## Support
 
