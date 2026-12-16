@@ -207,7 +207,9 @@ final class App: NSObject, NSApplicationDelegate {
             framesLock.lock(); frames += 1; framesLock.unlock()
         }
         display.onCursor = { [weak self] scanout, cursor in
-            self?.windows[Int(scanout)]?.view.setCursor(cursor)
+            guard let self, let w = windows[Int(scanout)] else { return }
+            let cap = capScanout
+            w.view.setCursor(cursor, scale: w.screen.map { Screens.scanoutScale($0, cap: cap) })
         }
         display.start()
         boot()
@@ -354,7 +356,8 @@ final class App: NSObject, NSApplicationDelegate {
         NSSound(named: display.trace.isOn ? "Tink" : "Pop")?.play()
     }
 
-    private var hideNotch: Bool { !options.windowed && bootedWith?.hideNotch == true }
+    private var hideNotch: Bool { !options.windowed && Config.hideNotch }
+    private var capScanout: Bool { Config.capScanoutToPanel }
 
     /// Starts the guest: a control socket of its own for each boot, the
     /// displays as they are now, and in the bundle the disk and network.
@@ -393,7 +396,7 @@ final class App: NSObject, NSApplicationDelegate {
         var args: [String] = []
         for slot in 0..<Screens.count {
             let fallback = slot == Screens.builtIn ? Screens.builtInFallback : Screens.externalFallback
-            let mode = screens[slot].map { Screens.mode($0.screen, hideNotch: hideNotch) } ?? fallback
+            let mode = screens[slot].map { Screens.mode($0.screen, hideNotch: hideNotch, cap: capScanout) } ?? fallback
             // A guest reboot reuses the previous boot's windows.
             if let screen = screens[slot]?.screen, modes[slot]?.topInset != mode.topInset {
                 windows[slot]?.cover(screen, topInset: mode.topInset)
@@ -610,7 +613,7 @@ final class App: NSObject, NSApplicationDelegate {
     func sendNotches() {
         let screens = Screens.current()
         for slot in 0..<Screens.count {
-            let n = options.windowed || hideNotch ? nil : (screens[slot]?.screen).flatMap(Screens.notch)
+            let n = options.windowed || hideNotch ? nil : screens[slot].flatMap { Screens.notch($0.screen, cap: capScanout) }
             control.send(Proto.notch(scanout: UInt32(slot), x: UInt32(n?.x ?? 0), y: 0,
                                      width: UInt32(n?.width ?? 0), height: UInt32(n?.height ?? 0)))
             if let n { NSLog("Underlay: scanout %d notch %dx%d at %d", slot, n.width, n.height, n.x) }
@@ -631,7 +634,7 @@ final class App: NSObject, NSApplicationDelegate {
         for slot in 0..<Screens.count {
             if let shown = screens[slot] {
                 let screen = shown.screen
-                let mode = Screens.mode(screen, hideNotch: hideNotch)
+                let mode = Screens.mode(screen, hideNotch: hideNotch, cap: capScanout)
                 // By the display's identity: a window that is hidden with
                 // the app has no screen to compare.
                 if windows[slot] != nil, slotDisplay[slot] != shown.id {
@@ -651,6 +654,7 @@ final class App: NSObject, NSApplicationDelegate {
                 }
                 slotDisplay[slot] = shown.id
                 modes[slot] = mode
+                windows[slot]?.view.rescaleCursor(Screens.scanoutScale(screen, cap: capScanout))
                 NSLog("Underlay: scanout %d on %@ at %@", slot, screen.localizedName, mode.arg)
             } else if windows[slot] != nil {
                 close(slot)
