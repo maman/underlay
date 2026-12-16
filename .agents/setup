@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Prepares an orb to work on Underlay from Linux: installs the Rust
+# toolchain with rustfmt and clippy, caches every crate in Cargo.lock, and
+# prebuilds underlay-proto and underlay-agent, the crates that build on Linux.
+# underlayd, underlay-cli, underlay-bench and the Swift app in host/ need
+# macOS; the guest packages need Arch Linux ARM (docs/building.md).
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
+export RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
+export PATH="$CARGO_HOME/bin:$PATH"
+
+step_start=$SECONDS
+say() { printf '\n==> %s\n' "$*"; }
+done_step() { printf '    %ss\n' "$((SECONDS - step_start))"; step_start=$SECONDS; }
+
+if command -v rustc >/dev/null 2>&1 && command -v cargo >/dev/null 2>&1; then
+    say "Rust toolchain already present: $(rustc --version), $(cargo --version)"
+else
+    say "Installing Rust stable (rustup, minimal profile)"
+    curl --proto '=https' --tlsv1.2 -sSf --compressed https://sh.rustup.rs |
+        sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
+fi
+
+missing=()
+for component in rustfmt clippy; do
+    rustup component list --installed | grep -q "^$component-" || missing+=("$component")
+done
+if [ "${#missing[@]}" -gt 0 ]; then
+    say "Adding Rust components: ${missing[*]}"
+    rustup component add "${missing[@]}"
+fi
+done_step
+
+# Amp keeps PATH directories that setup adds to the login profiles when it
+# saves a project snapshot. Non-login shells read .bashrc.
+for profile in "$HOME/.bash_profile" "$HOME/.profile" "$HOME/.bashrc"; do
+    touch "$profile"
+    if ! grep -Fq '# Underlay orb: Rust toolchain' "$profile"; then
+        printf '\n# Underlay orb: Rust toolchain\nexport PATH="$HOME/.cargo/bin:$PATH"\n' >>"$profile"
+    fi
+done
+
+say "Fetching crates from Cargo.lock"
+cargo fetch --locked
+done_step
+
+say "Prebuilding crates that build on Linux (underlay-proto, underlay-agent)"
+cargo test --locked --no-run -p underlay-proto -p underlay-agent
+done_step
+
+agents="$HOME/.config/amp/AGENTS.md"
+mkdir -p "$(dirname "$agents")"
+if ! grep -Fq '# Underlay orb notes' "$agents" 2>/dev/null; then
+    cat >>"$agents" <<'EOF'
+
+# Underlay orb notes
+
+- Rust stable with rustfmt and clippy is installed. `cargo test -p underlay-proto -p underlay-agent` runs on Linux.
+- `underlayd`, `underlay-cli`, `underlay-bench` and the Swift app in `host/` need macOS; guest packages need Arch Linux ARM (see `docs/building.md`).
+EOF
+fi
