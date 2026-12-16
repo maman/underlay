@@ -168,5 +168,54 @@ work; do not mark an entire branch merged with the `ours` strategy merely
 because the feature is present. This workflow preserves ancestry going forward
 but does not repair those earlier imports automatically.
 
+The `camera`, `zink-webgl2`, `flatpak-gl-underlay` and `notch-toggle` histories
+have now been reconciled through real merges. Those resolutions preserve the
+current fork implementation, including packaged Flatpak/Snap drivers and the
+MacBook-specific notch behavior. The original branch commits remain ancestors;
+the feature branches start new work from the completed integration baseline.
+
+## Include feature branches in every upstream sync
+
+An upstream sync covers `main`, `amahardi-main` and all four maintained feature
+branches above. Leave unrelated branches, such as bot-generated proposals,
+alone. After resolving and committing upstream's merge into `amahardi-main`,
+update each maintained feature branch before publishing the sync.
+
+For each branch, replace `feature/name` below with its actual name. Create a
+local tracking branch from `origin/feature/name` first if it does not exist.
+
+```sh
+git switch feature/name
+git merge --ff-only origin/feature/name
+git merge --no-commit amahardi-main
+```
+
+This brings upstream and the fork prerequisites into the feature branch
+together. A fast-forward needs no merge commit. If Git starts a merge, review
+and resolve it, run the applicable checks, stage the resolutions and commit.
+Stop on failure; do not run a blind loop across branches.
+
+Check that `git merge-base --is-ancestor upstream/main HEAD` succeeds. Then
+merge the branch back into `amahardi-main` using the feature workflow above.
+This carries any new feature commits into the integration branch. Repeat for
+each of the four branches, verifying any changes introduced by the merges.
+
+Once all four are integrated, fast-forward each feature branch to the final
+`amahardi-main` with `git merge --ff-only amahardi-main` while on that branch.
+This is intentional: every maintained branch starts its next improvement
+from the same tested baseline. If a fast-forward fails, a branch still has
+unintegrated work; investigate instead of resetting it.
+
+Return to `amahardi-main` and publish the verified refs together:
+
+```sh
+git switch amahardi-main
+git push --atomic origin main amahardi-main camera zink-webgl2 flatpak-gl-underlay notch-toggle
+```
+
+An atomic push updates all refs or none. If another contributor advanced any
+branch, fetch and reconcile their commits before retrying. Routine syncs never
+require a force-push.
+
 For a concise view of the integration branch, use
 `git log --first-parent --oneline amahardi-main`.
