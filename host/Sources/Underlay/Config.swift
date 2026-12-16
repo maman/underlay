@@ -92,7 +92,7 @@ enum Config {
     /// A display in a scaled mode gives the guest no more pixels than the
     /// panel has, not macOS's backing store (twice the "looks like" size).
     /// Off unless switched on; read at each start. The key is the one
-    /// `defaults write io.github.seg6.underlay capScanoutToPanel -bool true`
+    /// `defaults write me.mahardi.underlay capScanoutToPanel -bool true`
     /// sets.
     static var capScanoutToPanel: Bool {
         get { flag("capScanoutToPanel", default: false) }
