@@ -252,18 +252,26 @@ index 5b37c0b..6b46649 100644
  
                  let out = InitOut {
                      major: KERNEL_VERSION,
-@@ -1182,9 +1185,10 @@ impl<F: FileSystem + Sync> Server<F> {
-         }
-     }
- 
--    fn destroy(&self) -> Result<usize> {
-+    pub(super) fn destroy(&self) -> Result<usize> {
-         // No reply to this function.
+@@ -1185,6 +1188,7 @@ impl<F: FileSystem + Sync> Server<F> {
+     fn destroy(&self, in_header: InHeader, w: Writer) -> Result<usize> {
          self.fs.destroy();
 +        self.mounted.store(false, Ordering::Relaxed);
  
-         Ok(0)
+         // The guest's virtio-fs driver checks that every answer starts with
+         // a header, so an empty answer is logged as an error. libfuse
+         // answers this request with a header and error 0 too.
+@@ -1193,6 +1197,11 @@ impl<F: FileSystem + Sync> Server<F> {
+         reply_ok(None::<u8>, None, in_header.unique, w)
      }
+ 
++    pub(super) fn reset(&self) {
++        self.fs.destroy();
++        self.mounted.store(false, Ordering::Relaxed);
++    }
++
+     fn ioctl(
+         &self,
+         in_header: InHeader,
 @@ -1476,6 +1480,16 @@ fn reply_ok<T: ByteValued>(
      Ok(w.bytes_written())
  }
@@ -422,10 +430,10 @@ index 9fc288f..307138a 100644
 +    pub(super) fn reset(&self) {
 +        match self {
 +            Self::ReadOnly(s) => {
-+                let _ = s.destroy();
++                s.reset();
 +            }
 +            Self::ReadWrite(s) => {
-+                let _ = s.destroy();
++                s.reset();
 +            }
 +            _ => (),
 +        }
@@ -540,4 +548,3 @@ index c972c64..e206caf 100644
  #[unsafe(no_mangle)]
 -- 
 2.56.1
-
