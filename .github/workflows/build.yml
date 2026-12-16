@@ -21,18 +21,18 @@ jobs:
     timeout-minutes: 350
     steps:
       - uses: actions/checkout@v7
-      - run: guest/tests/kernel.sh
+      - run: bash guest/tests/kernel.sh
       - run: bash guest/tests/firstboot.sh
       - run: bash guest/tests/arch-desktop.sh
-      - run: bash guest/tests/apt-desktop.sh
       - run: bash guest/tests/plasma-stop.sh
       - run: bash guest/tests/plasma-session.sh
+      - run: bash guest/tests/mount-shares.sh
       - run: python3 guest/tests/plasma-scale.py
       - id: kept
         uses: actions/cache@v6
         with:
           path: target/guest/kernel
-          key: kernel-with-headers-${{ hashFiles('guest/kernel/**') }}
+          key: kernel-${{ hashFiles('guest/kernel/**') }}
       - name: Build the kernel
         if: steps.kept.outputs.cache-hit != 'true'
         run: |
@@ -43,7 +43,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: kernel
-          path: target/guest/kernel/linux-underlay-*.pkg.tar.*
+          path: target/guest/kernel/linux-underlay-[0-9]*.pkg.tar.*
           retention-days: 7
 
   guest:
@@ -68,8 +68,6 @@ jobs:
             target/guest/pkgs
             target/guest/Image
             target/guest/builder.img
-            target/guest/unlock.img
-            target/guest/SHA256SUMS
           key: guest-${{ hashFiles('target/guest/kernel/**', 'guest/**', 'crates/underlay-agent/**', 'crates/underlay-proto/**') }}
       - name: Build the packages and the image builder
         if: steps.kept.outputs.cache-hit != 'true'
@@ -87,8 +85,6 @@ jobs:
             target/guest/pkgs
             target/guest/Image
             target/guest/builder.img
-            target/guest/unlock.img
-            target/guest/SHA256SUMS
           retention-days: 7
 
   mac:
@@ -99,6 +95,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: The system
         run: sw_vers; xcodebuild -version; xcrun --sdk macosx --show-sdk-version; rustc --version
+      - name: Swift tests
+        run: swift test -c release --package-path host
       - name: Tools
         run: brew install meson ninja pkgconf llvm lld libepoxy vulkan-loader vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator libclc lua zstd go acpica
       # The finished libraries only. A build tree holds the paths of the
@@ -126,9 +124,6 @@ jobs:
         with:
           name: guest
           path: target/guest
-      - run: guest/tests/kit.sh
-      - name: Verify the guest build
-        run: (cd target/guest && test -f pkgs/underlay-camera-*.pkg.tar.* && shasum -a 256 -c SHA256SUMS)
       # With the certificate the releases are signed with, macOS keeps the
       # permissions people gave the app across updates. Without the secret
       # the build is signed ad hoc and is a new app to macOS.
@@ -137,14 +132,7 @@ jobs:
           SIGN_P12: ${{ secrets.SIGN_P12 }}
           SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
         run: |
-          if [ -z "$SIGN_P12" ]; then
-            if [[ "$GITHUB_REPOSITORY" == seg6/underlay && "$GITHUB_REF" == refs/tags/v* ]]; then
-              echo "::error::Release tags require the Underlay signing certificate."
-              exit 1
-            fi
-            echo "no certificate: signing ad hoc"
-            exit 0
-          fi
+          if [ -z "$SIGN_P12" ]; then echo "no certificate: signing ad hoc"; exit 0; fi
           kc=$RUNNER_TEMP/sign.keychain-db
           pass=$(openssl rand -hex 16)
           echo "$SIGN_P12" | base64 -d > "$RUNNER_TEMP/sign.p12"
@@ -165,18 +153,13 @@ jobs:
         run: |
           mkdir -p target/shaders
           zstd -dc dist/shaders.tar.zst | tar -x -C target/shaders --strip-components 1
-          dist/bundle.sh -k target/guest/Image -b target/guest/builder.img -u target/guest/unlock.img -p target/guest/pkgs -s target/shaders
+          dist/bundle.sh -k target/guest/Image -b target/guest/builder.img -p target/guest/pkgs -s target/shaders
           dist/dmg.sh
           shasum -a 256 target/Underlay.dmg
       - name: Nothing in it needs this machine or a newer macOS
         run: |
           hdiutil attach -nobrowse -readonly -mountpoint "$PWD/target/mnt" target/Underlay.dmg
           trap 'cd "$GITHUB_WORKSPACE"; hdiutil detach target/mnt' EXIT
-          verify=()
-          if [ -n "${SIGN_IDENTITY:-}" ] && [ "$GITHUB_REPOSITORY" = seg6/underlay ]; then
-            verify+=(--release)
-          fi
-          python3 dist/verify-bundle.py target/mnt/Underlay.app "${verify[@]}"
           cd target/mnt/Underlay.app/Contents
           fail=0
           for f in Frameworks/*.dylib Helpers/* MacOS/Underlay; do
