@@ -19,11 +19,15 @@
 //!   others) or GNOME's session manager, the interfaces a video player
 //!   uses, so it holds for any desktop, a disk brought from elsewhere too.
 //!
+//! - keeps the default sink's volume and mute the same as the Mac's output
+//!   (see `volume`).
+//!
 //! All travel as [`Bridge`] messages, which the host only carries to the
 //! app: `notice` (application, summary, body) and `media-cmd` (play, pause,
 //! playpause, next, previous, stop) go up; `media` (state, title, artist,
 //! album, length and position in microseconds, the Mac application's name)
-//! and `focus` (yes, no) come down.
+//! and `focus` (yes, no) come down; `volume` (percent, muted `yes` or `no`)
+//! goes both ways.
 
 use crate::sessions::Login;
 use std::collections::HashMap;
@@ -35,6 +39,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use underlay_proto::agent::Msg;
 use underlay_proto::{Bridge, Error};
+
+use crate::volume::{Level, Volume};
 
 const SCAN: Duration = Duration::from_secs(2);
 const RESTART: Duration = Duration::from_secs(10);
@@ -143,12 +149,15 @@ impl Desks {
 
     fn forward(&self, helper: Option<u32>, b: Bridge) -> bool {
         let mut out = Vec::new();
-        Msg::Bridge(b).encode(&mut out);
+        Msg::Bridge(b.clone()).encode(&mut out);
         let mut inner = self.0.lock().unwrap();
         if let Some(pid) = helper {
             inner.refresh();
             if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
                 return false;
+            }
+            if b.topic == "volume" {
+                inner.latest.insert(b.topic.clone(), b);
             }
         }
         match inner.host.as_mut().map(|h| h.write_all(&out)) {
@@ -234,7 +243,7 @@ impl Desks {
                             buf.drain(..len);
                             // Only what a session may say to the Mac.
                             if let Msg::Bridge(b) = m
-                                && matches!(b.topic.as_str(), "notice" | "media-cmd")
+                                && matches!(b.topic.as_str(), "notice" | "media-cmd" | "volume")
                             {
                                 me.forward(Some(pid), b);
                             }
@@ -579,6 +588,7 @@ fn player() -> zbus::Result<()> {
         .serve_at(PLAYER_PATH, Player { media: media.clone(), up })?
         .build()?;
     let mut named = false;
+    let volume = Volume::start(say);
     let idle = Arc::new(Mutex::new(IdleHold::default()));
     {
         let (idle, conn) = (idle.clone(), conn.clone());
@@ -610,6 +620,12 @@ fn player() -> zbus::Result<()> {
             };
             if b.topic == "focus" {
                 idle.lock().unwrap().hold(&conn, b.fields().first() == Some(&"no"));
+                continue;
+            }
+            if b.topic == "volume" {
+                if let Some(level) = Level::from(&b) {
+                    volume.set(level);
+                }
                 continue;
             }
             if b.topic != "media" {
