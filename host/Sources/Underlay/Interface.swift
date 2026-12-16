@@ -6,7 +6,7 @@
 import AppKit
 import SwiftUI
 
-extension App: NSMenuDelegate, NSMenuItemValidation {
+extension App: NSMenuDelegate {
     /// While the guest is in front nothing of macOS shows and nothing of
     /// it answers: no Dock, no menu bar, and with process switching off no
     /// Cmd-Tab and no Mission Control, whose keys and trackpad gestures
@@ -99,11 +99,6 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         app.addItem(withTitle: guest ? "Shut Down Linux and Quit" : "Quit Underlay",
                     action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         main.addItem(withTitle: "Underlay", action: nil, keyEquivalent: "").submenu = app
-        if guest {
-            let file = NSMenu(title: "File")
-            file.addItem(withTitle: "New Machine…", action: #selector(menuNewMachine), keyEquivalent: "n").target = self
-            main.addItem(withTitle: "File", action: nil, keyEquivalent: "").submenu = file
-        }
         let edit = NSMenu(title: "Edit")
         edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
         edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
@@ -128,17 +123,18 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             s.model.onHUD = { [weak self] in self?.windows.keys.forEach { self?.showHUD($0) } }
             s.model.onRestart = { [weak self] in self?.restartGuest() }
             s.model.onLogs = { [weak self] in self?.showLogs() }
+            s.model.diagnostics = { [weak self] in self?.diagnostics() ?? Diagnostics(text: "No machine running") }
             s.model.onDisplays = { [weak self] in self?.syncScreens() }
             s.onClose = { [weak self] in self?.settingsClosed() }
             settings = s
         }
         settings?.model.booted = vm?.isRunning == true ? bootedWith : nil
+        connectShares()
         if let tab { settings?.model.tab = tab }
         hideEscape()
         if !away && !options.windowed {
             settingsFromLinux = NSApp.isActive && !NSApp.isHidden
             away = true
-            Gamepads.shared.focusChanged()
             windows.values.forEach { $0.view.input.releaseAll() }
             releasePointer()
             if settingsFromLinux { clipboard.leaving() }
@@ -168,11 +164,15 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             away = false
             installMainMenu(false)
             guard !stopping || vm?.isRunning == true else { return }
-            NSApp.presentationOptions = options.windowed ? [] : App.guestPresentation
-            if settingsFromLinux, !windows.isEmpty {
-                activateGuest()
+            NSApp.presentationOptions = App.guestPresentation
+            windows.values.forEach { $0.orderFront(nil) }
+            // Display links of windows that were off screen: new ones.
+            pacers.forEach { slot, pacer in windows[slot].map { pacer.attach(to: $0.view) } }
+            if settingsFromLinux {
+                windows.values.first { $0.screen == NSScreen.main }?.makeKey()
+                NSApp.activate(ignoringOtherApps: true)
+                cameBack()
             } else {
-                windows.values.forEach { $0.orderFront(nil) }
                 NSApp.hide(nil)
             }
         }
@@ -184,22 +184,17 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
             settingsFromLinux = true
             settings?.window.close()
         } else {
-            activateGuest()
+            if !options.windowed {
+                // Asked for, Linux shows: on the pointer's display if every
+                // one was given to macOS, and on whatever came while away.
+                giveLinuxADisplay()
+                syncScreens()
+                if let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
+                    GuestSpace.restore(Array(windows.values), focus: focus)
+                }
+            }
+            NSApp.activate(ignoringOtherApps: true)
         }
-    }
-
-    private func activateGuest() {
-        // Unhide before activation so the old Space's saved window order
-        // cannot overwrite our selection. Leave sheets and alerts in front.
-        if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-        if !options.windowed, NSApp.modalWindow == nil, library?.window.attachedSheet == nil,
-           let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
-            GuestSpace.restore(Array(windows.values), focus: focus)
-        }
-        // Already active when returning from the library. Otherwise
-        // didBecomeActive restores display links, input and clipboard.
-        if NSApp.isActive { cameBack() }
-        else { NSApp.activate(ignoringOtherApps: true) }
     }
 
     /// The guest's screens are in front again.
@@ -208,21 +203,18 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
         // Every one of them: unhiding is left to bring back only what it
         // remembers, and with several displays that has not been all.
         windows.values.forEach { $0.orderFront(nil) }
-        // Hiding the app can stop a view's display link just as ordering
-        // its window out for the library does. Rebind once it is on screen.
-        windows.keys.forEach(reattachLinks)
         if sleep.manual {
             sleep.manual = false
-            CameraSharing.shared.suspended = false
             control?.send(Proto.wake())
         }
         // Not from under a window of the app's own that has them (an alert).
-        if NSApp.keyWindow == nil, NSApp.modalWindow == nil {
+        if let lock = LockScreen.current {
+            lock.focus()
+        } else if NSApp.keyWindow == nil, NSApp.modalWindow == nil {
             (windows.values.first { $0.screen == NSScreen.main } ?? windows.values.first)?.makeKeyAndOrderFront(nil)
         }
         windows.values.forEach { $0.makeFirstResponder($0.view) }
         takePointer()
-        Gamepads.shared.focusChanged()
         sendClipboard()
     }
 
@@ -231,9 +223,7 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     func suspendGuest() {
         guard vm?.isRunning == true, !sleep.manual else { return }
         NSLog("Underlay: suspending the guest")
-        CameraSharing.shared.suspended = true
         sleep.manual = true
-        Gamepads.shared.focusChanged()
         control?.send(Proto.sleep())
         hideEscape()
         if !away { NSApp.hide(nil) }
@@ -244,13 +234,16 @@ extension App: NSMenuDelegate, NSMenuItemValidation {
     func restartGuest() {
         guard vm?.isRunning == true, !restarting, !stopping else { return }
         NSLog("Underlay: restarting the guest")
-        CameraSharing.shared.detach()
         restarting = true
-        Gamepads.shared.focusChanged()
         sleep.manual = false
         hideEscape()
-        requestPowerOff()
-        if away, library?.model.setup == nil { goToLinux() }
+        control?.send(Proto.stop())
+        let running = vm
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { [weak self] in
+            guard let self, self.restarting, self.vm === running else { return }
+            running?.terminate()
+        }
+        if away { goToLinux() }
     }
 
     // MARK: The keys, over the guest
@@ -288,20 +281,18 @@ final class EscapeOverlay {
     private let panel: NSPanel
 
     init(over window: NSWindow, stopping: Bool) {
-        let host = NSHostingView(rootView: EscapeView(stopping: stopping, compact: window.frame.width < 660,
-                                                      mode: .presentation(windowed: window.styleMask.contains(.titled))))
+        let host = NSHostingView(rootView: EscapeView(stopping: stopping))
         let size = host.fittingSize
         let f = window.frame
         panel = NSPanel(contentRect: NSRect(x: f.midX - size.width / 2, y: f.midY - size.height / 2,
                                             width: size.width, height: size.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        panel.appearance = window.appearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
-        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary, .moveToActiveSpace]
+        panel.collectionBehavior = [.fullScreenAuxiliary, .ignoresCycle, .stationary]
         panel.contentView = host
         panel.orderFront(nil)
     }
@@ -311,22 +302,16 @@ final class EscapeOverlay {
     func close() { panel.orderOut(nil) }
 }
 
-/// The modifiers are already held. Settings has the full shortcut list.
 private struct EscapeView: View {
     let stopping: Bool
-    let compact: Bool
-    let mode: GuestAction
 
-    private func item(_ shortcut: GuestShortcut, _ symbol: String, _ label: String? = nil) -> some View {
+    private func item(_ symbol: String, _ title: String, _ key: String) -> some View {
         VStack(spacing: 8) {
-            Image(systemName: symbol).font(.system(size: 20)).frame(height: 24)
-            Text(label ?? shortcut.title)
-                .font(.system(size: 12, weight: .medium))
-                .lineLimit(1).minimumScaleFactor(0.85)
-            Keys(keys: [shortcut.rawValue])
+            Image(systemName: symbol).font(.system(size: 20, weight: .regular)).frame(height: 24)
+            Text(title).font(.system(size: 12))
+            Keycap(key).foregroundStyle(.secondary)
         }
-        .foregroundStyle(stopping && shortcut == .power ? Theme.red : Theme.text)
-        .frame(width: compact ? 80 : 100)
+        .frame(width: 100)
     }
 
     var body: some View {
@@ -338,15 +323,13 @@ private struct EscapeView: View {
                 item("arrow.clockwise", "Restart", "R")
                 item("power", stopping ? "Force stop" : "Shut down", "Q")
             }
-            .frame(width: compact ? 240 : 600)
             if stopping {
                 Text("Linux is shutting down. Q again stops it at once.")
                     .font(.system(size: 11)).foregroundStyle(.secondary)
             }
         }
-        .padding(.horizontal, compact ? 8 : 16).padding(.vertical, 18)
-        .background(.regularMaterial, in: shape)
-        .overlay(shape.strokeBorder(.primary.opacity(0.12)))
-        .padding(12)
+        .padding(.horizontal, 18).padding(.vertical, 20)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .padding(24)
     }
 }

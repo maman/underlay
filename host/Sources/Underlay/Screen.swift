@@ -5,8 +5,6 @@ import AppKit
 final class ScreenView: NSView {
     let input: InputTranslator
     let capture: PointerCapture
-    /// A hidden view may have no window.screen. Remember the panel's
-    /// requested rate across ordering out, reattachment and sleep.
     private(set) var preferredRate: CAFrameRateRange = .default
     var onRateChange: (() -> Void)?
 
@@ -89,20 +87,7 @@ final class ScreenView: NSView {
                               hotSpot: NSPoint(x: c.hot.x / scale, y: c.hot.y / scale))
         } else {
             cursor = nil
-            refreshCursor()
-        } else {
-            fitCursor()
         }
-    }
-
-    private func fitCursor() {
-        guard let c = cursorShape else { return }
-        let scale = tiles.pointsPerPixel(in: bounds) ?? 1 / (window?.backingScaleFactor ?? 2)
-        guard scale != cursorScale else { return }
-        cursorScale = scale
-        let size = NSSize(width: CGFloat(c.image.width) * scale, height: CGFloat(c.image.height) * scale)
-        cursor = NSCursor(image: NSImage(cgImage: c.image, size: size),
-                          hotSpot: NSPoint(x: c.hot.x * scale, y: c.hot.y * scale))
         refreshCursor()
     }
 
@@ -147,7 +132,6 @@ final class ScreenView: NSView {
         super.layout()
         tiles.relayout()
         overlay.relayout()
-        fitCursor()
         hud.place(in: bounds, scale: window?.backingScaleFactor ?? 2)
     }
 
@@ -211,82 +195,31 @@ private final class BelowNotch: NSView {
     }
 }
 
-final class ScreenWindow: NSWindow, NSWindowDelegate {
-    let view: ScreenView
-    private var bar: WindowBar?
-    private var windowedPlacement: (frame: NSRect, display: String)?
-    private static let titledStyle: NSWindow.StyleMask = [.titled, .resizable, .closable, .miniaturizable]
+@MainActor protocol GuestSpaceWindow: AnyObject {
+    var isOnActiveSpace: Bool { get }
+    func orderOut(_ sender: Any?)
+    func orderFront(_ sender: Any?)
+    func makeKeyAndOrderFront(_ sender: Any?)
+}
 
-    /// Keep the view and its live scanout, cursor, input translator and HUD.
-    /// The covering frame must never become the saved window position.
-    func setCovering(_ covering: Bool, on screen: NSScreen, machine: Machine?,
-                     action: @escaping (GuestAction) -> Void) {
-        guard styleMask.contains(.titled) == covering else { return }
-        view.input.releaseAll()
-        if isMiniaturized { deminiaturize(nil) }
-        if covering {
-            windowedPlacement = (frame, Screens.key(self.screen ?? screen))
-            if !frameAutosaveName.isEmpty {
-                saveFrame(usingName: frameAutosaveName)
-                setFrameAutosaveName("")
+@preconcurrency @MainActor enum GuestSpace {
+    static func restore<Window: GuestSpaceWindow>(_ windows: [Window], focus: Window) {
+        for window in windows where window !== focus {
+            if window.isOnActiveSpace {
+                window.orderFront(nil)
+            } else {
+                window.orderOut(nil)
+                window.makeKeyAndOrderFront(nil)
             }
-            toolbar = nil
-            bar = nil
-            styleMask = .borderless
-            configureCovering()
-            cover(screen)
-        } else {
-            level = .normal
-            collectionBehavior = [.fullScreenNone]
-            styleMask = Self.titledStyle
-            hasShadow = true
-            installBar(on: screen, machine: machine, action: action)
         }
-        makeFirstResponder(view)
-        view.refreshCursor()
+        if !focus.isOnActiveSpace { focus.orderOut(nil) }
+        focus.makeKeyAndOrderFront(nil)
     }
+}
 
-    private func configureCovering() {
-        level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-        // GuestSpace.restore orders each off-Space scanout back in.
-        collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
-        hasShadow = false
-    }
+final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
+    let view: ScreenView
 
-    func installBar(on screen: NSScreen, machine: Machine?, action: @escaping (WindowBar.Action) -> Void) {
-        guard styleMask.contains(.titled) else { return }
-        let desktop = machine?.desktop.flatMap(Desktop.init(name:))
-        let detail = desktop.flatMap { $0 == .none ? nil : $0.title }
-        let logo = machine.flatMap { DistroMark.logo($0.distro ?? "linux") }
-        bar = WindowBar(window: self, name: machine?.name ?? "Linux", desktop: detail,
-                        logo: logo, managed: machine != nil, action: action)
-        // Each scanout remembers its window independently of fullscreen.
-        cover(screen)
-        let key = machine.map { "Guest-\($0.id)-\(Screens.key(screen))" }
-        defer { if let key { setFrameAutosaveName(key) } }
-        let initial = frame
-        let chrome = frame.height - contentRect(forFrameRect: frame).height
-        let saved: NSRect
-        let destination: NSScreen
-        if let placement = windowedPlacement {
-            saved = placement.frame
-            destination = NSScreen.screens.first { Screens.key($0) == placement.display } ?? screen
-        } else if let key, setFrameUsingName(key, force: true) {
-            saved = frame
-            destination = self.screen ?? screen
-        } else {
-            return
-        }
-        let restored = WindowPlacement.guest(saved, in: destination.visibleFrame, aspect: screen.frame.size, chrome: chrome)
-        setFrame(restored ?? initial, display: true)
-    }
-
-    func windowDidResize(_ notification: Notification) {
-        bar?.resize(to: frame.width)
-    }
-
-    // Switching to a sheet or another scanout can take the key window
-    // away without the app itself resigning active.
     func windowDidResignKey(_ notification: Notification) {
         view.input.releaseAll()
     }
@@ -295,12 +228,9 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         view.input.releaseAll()
     }
 
-    func windowDidBecomeKey(_ notification: Notification) {
-        guard let bar, bar.managed else { return }
-        let name = Machines.current.name
-        if title != name {
-            title = name
-            bar.rename(name)
+    func windowDidChangeScreen(_ notification: Notification) {
+        if styleMask.contains(.titled), let screen {
+            view.setRefreshRate(screen.maximumFramesPerSecond)
         }
     }
 
@@ -310,7 +240,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
     init(screen: NSScreen, input: InputTranslator, capture: PointerCapture, covering: Bool, topInset: CGFloat) {
         view = ScreenView(frame: NSRect(origin: .zero, size: screen.frame.size), input: input, capture: capture)
         super.init(contentRect: screen.frame,
-                   styleMask: covering ? [.borderless] : Self.titledStyle,
+                   styleMask: covering ? [.borderless] : [.titled, .resizable, .closable, .miniaturizable],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
         acceptsMouseMovedEvents = true
@@ -330,13 +260,14 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
         delegate = self
         if covering {
             level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 1)
-            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary]
+            collectionBehavior = [.fullScreenNone, .ignoresCycle, .stationary, .moveToActiveSpace]
             hasShadow = false
         }
         cover(screen, topInset: topInset)
     }
 
     func cover(_ screen: NSScreen, topInset: CGFloat) {
+        view.setRefreshRate(screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : 60)
         guard styleMask.contains(.titled) else {
             setFrame(screen.frame, display: true)
             // AppKit's origin is at the bottom. Leave only the top strip black.
@@ -363,5 +294,21 @@ final class ScreenWindow: NSWindow, NSWindowDelegate {
     // Borderless windows are otherwise kept below the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         styleMask.contains(.titled) ? super.constrainFrameRect(frameRect, to: screen) : frameRect
+    }
+}
+
+extension NSAlert {
+    /// Shows the alert over the guest's covering windows: as a sheet on the
+    /// screen window showing it, or modally when no screen window is
+    /// visible. A plain modal alert sits at the modal-panel level, below the
+    /// covering window, and would be hidden behind the guest.
+    func present(overGuest then: @escaping (NSApplication.ModalResponse) -> Void) {
+        let screens = NSApp.windows.compactMap { $0 as? ScreenWindow }
+        let parent = NSApp.keyWindow as? ScreenWindow ?? screens.first { $0.isVisible }
+        if let parent {
+            beginSheetModal(for: parent, completionHandler: then)
+        } else {
+            then(runModal())
+        }
     }
 }
