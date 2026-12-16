@@ -1,0 +1,197 @@
+Base: mesa-26.3.1 (fec8830) + 0009
+Generated-by: LLM
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index d02c887..14d1c5f 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1066,8 +1066,11 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+       mtl_render_pipeline_state *render = kk_gs_adjacency(cmd)
+                                              ? vs->pipeline.gfx.render_adjacency
+                                              : kk_shader_render_pipeline(vs);
+-      if (render)
+-         mtl_render_set_pipeline_state(enc, render);
++      if (unlikely(render == NULL)) {
++         vk_command_buffer_set_error(&cmd->vk, VK_ERROR_UNKNOWN);
++         return;
++      }
++      mtl_render_set_pipeline_state(enc, render);
+       if (gfx->depth_stencil_state)
+          mtl_set_depth_stencil_state(enc, gfx->depth_stencil_state);
+    }
+@@ -1656,6 +1659,8 @@ kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
+ 
+    kk_flush_render_pass(cmd);
+    kk_flush_pipeline(cmd);
++   if (vk_command_buffer_has_error(&cmd->vk))
++      return;
+ 
+    if (desc->push_dirty)
+       kk_cmd_buffer_flush_push_descriptors(cmd, desc);
+@@ -2539,7 +2544,11 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
++   if (vk_command_buffer_has_error(&cmd->vk))
++      return;
+    kk_flush_gfx_state(cmd);
++   if (vk_command_buffer_has_error(&cmd->vk))
++      return;
+ 
+    data->restart = dyn->ia.primitive_restart_enable;
+    data->restart_index = dyn->ia.primitive_restart_index;
+@@ -2654,6 +2663,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+        * split render pass */
+       if (cmd->state.gfx.need_to_start_render_pass)
+          kk_flush_gfx_state(cmd);
++      if (vk_command_buffer_has_error(&cmd->vk))
++         return;
+ 
+       kk_dispatch_draw(cmd, draw_data);
+    }
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 4ebf612..f24979d 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -33,6 +33,7 @@
+ #include "vk_pipeline.h"
+ #include "util/os_time.h"
+ #include "util/u_atomic.h"
++#include "util/u_call_once.h"
+ #include "util/u_queue.h"
+ #ifdef __APPLE__
+ #include <pthread/qos.h>
+@@ -1583,12 +1584,11 @@ static struct {
+    once_flag once;
+    bool ok;
+    bool log;
++   mtl_device *device;
+    struct util_queue queue;
+    mtl_compiler *compilers[KK_COMPILE_MAX_THREADS];
+ } kk_compile_pool = {.once = ONCE_FLAG_INIT};
+ 
+-static mtl_device *kk_compile_pool_device;
+-
+ /* Counters for the process the driver runs in, which has no other way to
+  * know that a frame waited for a compile. MESA_KK_COMPILE_STATS holds the
+  * address (hex) of six uint64_t of that process's own, which are added to
+@@ -1630,8 +1630,9 @@ kk_stat_add(unsigned which, uint64_t since)
+ }
+ 
+ static void
+-kk_compile_pool_init(void)
++kk_compile_pool_init(const void *data)
+ {
++   const struct kk_device *device = data;
+    unsigned threads = 4;
+    const char *env = getenv("MESA_KK_COMPILE_THREADS");
+    if (env)
+@@ -1645,21 +1646,30 @@ kk_compile_pool_init(void)
+       return;
+ 
+    for (unsigned i = 0; i < threads; i++) {
+-      kk_compile_pool.compilers[i] = mtl_new_compiler(kk_compile_pool_device);
++      kk_compile_pool.compilers[i] = mtl_new_compiler(device->mtl_handle);
+       if (kk_compile_pool.compilers[i] == NULL)
+-         return;
++         goto fail;
+    }
+    kk_compile_pool.ok = util_queue_init(&kk_compile_pool.queue, "kk:comp", 256,
+                                         threads,
+                                         UTIL_QUEUE_INIT_RESIZE_IF_FULL, NULL);
++   if (kk_compile_pool.ok) {
++      kk_compile_pool.device = device->mtl_handle;
++      return;
++   }
++fail:
++   for (unsigned i = 0; i < threads; ++i) {
++      if (kk_compile_pool.compilers[i])
++         mtl_release(kk_compile_pool.compilers[i]);
++      kk_compile_pool.compilers[i] = NULL;
++   }
+ }
+ 
+ static bool
+ kk_compile_pool_get(struct kk_device *device)
+ {
+-   kk_compile_pool_device = device->mtl_handle;
+-   call_once(&kk_compile_pool.once, kk_compile_pool_init);
+-   return kk_compile_pool.ok;
++   util_call_once_data_slow(&kk_compile_pool.once, kk_compile_pool_init, device);
++   return kk_compile_pool.ok && kk_compile_pool.device == device->mtl_handle;
+ }
+ 
+ static void
+@@ -1686,19 +1696,17 @@ kk_compile_render_job(void *data, UNUSED void *gdata, int thread_index)
+       kk_compile_pool.compilers[thread_index], kk_device_physical(device), vs);
+    vs->render_done = true;
+    kk_stat_add(KK_STAT_COMPILES, began);
+-   if (vs->pipeline.gfx.render == NULL)
+-      mesa_loge("kk: a render pipeline failed to compile; its draws are lost");
+    if (kk_compile_pool.log) {
+       fprintf(stderr, "kk: compiled %p in %.1f ms (thread %d)\n", (void *)vs,
+               (os_time_get_nano() - start) / 1e6, thread_index);
+    }
+ }
+ 
+-mtl_render_pipeline_state *
+-kk_shader_render_pipeline(struct kk_shader *vs)
++static void
++kk_finish_render_pipeline(const void *data)
+ {
+-   if (vs->render_queued &&
+-       !util_queue_fence_is_signalled(&vs->render_fence)) {
++   struct kk_shader *vs = *(struct kk_shader *const *)data;
++   if (!util_queue_fence_is_signalled(&vs->render_fence)) {
+       int64_t start = kk_compile_pool.log ? os_time_get_nano() : 0;
+       uint64_t began = kk_stat_now();
+       /* Takes the job back if no thread has begun it, and else waits for
+@@ -1719,6 +1727,15 @@ kk_shader_render_pipeline(struct kk_shader *vs)
+                  (os_time_get_nano() - start) / 1e6, (void *)vs);
+       }
+    }
++   if (vs->pipeline.gfx.render == NULL)
++      mesa_loge("kk: render pipeline compilation failed at first use");
++}
++
++mtl_render_pipeline_state *
++kk_shader_render_pipeline(struct kk_shader *vs)
++{
++   if (vs->render_queued)
++      util_call_once_data_slow(&vs->render_once, kk_finish_render_pipeline, &vs);
+    return vs->pipeline.gfx.render;
+ }
+ 
+@@ -1787,6 +1804,7 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+ 
+    vs->render_vs_stage = vs_stage;
+    if (kk_compile_pool_get(device)) {
++      vs->render_once = (once_flag)ONCE_FLAG_INIT;
+       util_queue_fence_init(&vs->render_fence);
+       vs->render_queued = true;
+       util_queue_add_job(&kk_compile_pool.queue, vs, &vs->render_fence,
+diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 69ca479..545854e 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.h
++++ b/src/kosmickrisp/vulkan/kk_shader.h
+@@ -171,6 +171,7 @@ struct kk_shader {
+    struct util_queue_fence render_fence;
+    bool render_queued;
+    bool render_done;
++   once_flag render_once;
+    mesa_shader_stage render_vs_stage;
+ };
+ 
+diff --git a/src/util/u_queue.h b/src/util/u_queue.h
+index de32baf..6c980d4 100644
+--- a/src/util/u_queue.h
++++ b/src/util/u_queue.h
+@@ -143,7 +143,7 @@ void util_queue_fence_signal(struct util_queue_fence *fence);
+  * \warning The caller must ensure that no other thread may currently be
+  *          waiting (or about to wait) on the fence.
+  */
+-#if !THREAD_SANITIZER
++#if !THREAD_SANITIZER && !defined(__APPLE__)
+ static inline void
+ util_queue_fence_reset(struct util_queue_fence *fence)
+ {
