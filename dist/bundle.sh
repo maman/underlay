@@ -41,7 +41,8 @@ cat > "$c/Info.plist" <<EOF
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppleEventsUsageDescription</key><string>Allow Linux to play, pause and skip tracks in this app.</string>
     <key>NSMicrophoneUsageDescription</key><string>Linux apps that record sound get the microphone while they record.</string>
-    <key>NSCameraUsageDescription</key><string>Allow Linux apps in this machine to use the Mac’s built-in camera while they capture video.</string>
+    <key>NSCameraUsageDescription</key><string>Linux apps that use a camera get the Mac's camera while they use it.</string>
+    <key>NSCameraUseContinuityCameraDeviceType</key><true/>
 </dict>
 </plist>
 EOF

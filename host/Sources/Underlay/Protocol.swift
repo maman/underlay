@@ -174,6 +174,45 @@ enum Proto {
         }
         return frame(.displays, p)
     }
+
+    /// The camera (underlay-proto's `camera`). The app says `on` with the
+    /// Mac camera's name, or `off`, on the bridge topic, and the agent
+    /// answers `listening`, or `unavailable` and why. On the link the app
+    /// sends the greeting, the agent answers `accepted`, and then each
+    /// `frame` byte from the agent is answered with `written`. The pixels
+    /// do not cross the link: each frame is in the frame file, 1280x720
+    /// I420 at offset 0, with its sequence number right after it.
+    enum Camera {
+        static let topic = "camera"
+        static let on = "on"
+        static let off = "off"
+        static let listening = "listening"
+        static let unavailable = "unavailable"
+
+        static let greeting = Array("ULCAM1\n".utf8)
+        static let accepted: UInt8 = 1
+        static let frame: UInt8 = 2
+        static let written: UInt8 = 3
+        /// The sequence number of a frame file that holds no picture.
+        /// Never announced.
+        static let noFrame: UInt64 = 0
+
+        static let width = 1280
+        static let height = 720
+        /// One I420 frame: the luma plane, then two quarter-size chroma
+        /// planes.
+        static let frameLength = width * height * 3 / 2
+        static let fileName = "frame"
+        /// One of the guest's 2 MiB mapping units.
+        static let fileLength = 2 * 1024 * 1024
+        static let sequenceOffset = frameLength
+
+        /// The answer to a `frame` that wrote `sequence` (underlay-proto's
+        /// `written`): the byte, then the number as 8 little-endian bytes.
+        static func answer(_ sequence: UInt64) -> [UInt8] {
+            [written] + (0..<8).map { UInt8(truncatingIfNeeded: sequence >> (8 * $0)) }
+        }
+    }
 }
 
 extension Data {

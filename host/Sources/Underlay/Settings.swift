@@ -46,6 +46,21 @@ final class SettingsModel: ObservableObject {
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
+    /// Whether Linux may use the Mac's camera: the running machine's switch.
+    /// It takes effect at once, so it is not one of `MachineSettings`.
+    @Published var camera = Machines.current.camera ?? false {
+        didSet {
+            Machines.update { $0.camera = camera }
+            Camera.shared.setSharing(camera)
+        }
+    }
+    @Published var cameraPermission = CameraDevices.permission
+    @Published var cameras = Camera.shared.devices.all
+    /// The camera the person pinned, nil for Automatic.
+    @Published var cameraPin = Camera.shared.devices.pin {
+        didSet { if cameraPin != Camera.shared.devices.pin { Camera.shared.devices.pin = cameraPin } }
+    }
+    @Published var cameraStatus = Camera.shared.status
     @Published var diskUsed = Config.diskUsedBytes
     /// What the running guest has; nil when none runs.
     @Published var booted: MachineSettings?
@@ -150,6 +165,17 @@ final class SettingsModel: ObservableObject {
         if keys != keysAllowed { keysAllowed = keys }
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
         if mic != microphone { microphone = mic }
+        let permission = CameraDevices.permission
+        if permission != cameraPermission {
+            cameraPermission = permission
+            Camera.shared.permissionChanged()
+        }
+        let cams = Camera.shared.devices.all
+        if cams != cameras { cameras = cams }
+        let pin = Camera.shared.devices.pin
+        if pin != cameraPin { cameraPin = pin }
+        let status = Camera.shared.status
+        if status != cameraStatus { cameraStatus = status }
         let used = Config.diskUsedBytes
         if used != diskUsed { diskUsed = used }
     }
@@ -589,13 +615,17 @@ private struct AppsSegment: View {
     }
 }
 
-/// What of the Mac's hardware and state Linux gets: the microphone,
-/// Touch ID, and the settings Linux follows.
+/// What of the Mac's hardware and state Linux gets: the camera, the
+/// microphone, Touch ID, and the settings Linux follows.
 private struct DevicesSegment: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         Segment {
+            if Bundled.isBundle {
+                CameraSection(model: model)
+                Separator()
+            }
             Section {
                 Row("Microphone", note: "For Linux apps that record.") {
                     switch model.microphone {
@@ -625,6 +655,60 @@ private struct DevicesSegment: View {
                     Check(title: "Time zone", isOn: $model.followTimeZone, note: "Linux's clock moves with the Mac's when you travel.")
                     Check(title: "Scroll direction", isOn: $model.followScrolling, note: "Natural scrolling as set in System Settings.")
                     Check(title: "Sleep", isOn: $model.guestSleepsMac, note: "Suspending in Linux puts the Mac to sleep. The Mac's own sleep always suspends Linux first.")
+                }
+            }
+        }
+    }
+}
+
+private struct CameraSection: View {
+    @ObservedObject var model: SettingsModel
+
+    /// What Linux is doing with the camera, under the picker. Nothing while
+    /// the sharing is off or macOS has not allowed the camera.
+    private var status: String? {
+        switch model.cameraStatus {
+        case .off, .needsPermission: return nil
+        case .noCamera: return "The Mac has no camera to share."
+        case .waiting: return "Waiting for Linux."
+        case .shared(let name): return "Linux has “\(name)”. No Linux app is using it."
+        case .streaming(let name): return "A Linux app is using “\(name)”."
+        case .unavailable(let reason): return "Linux cannot share the camera: \(reason)."
+        case .failed(let reason): return "Sharing stopped: \(reason). Turn it off and on to try again."
+        }
+    }
+
+    var body: some View {
+        Section {
+            Row("Camera") {
+                Check(title: "Linux can use the Mac's camera", isOn: $model.camera,
+                      note: "The camera turns on only while a Linux app uses it. Linux sees it under the Mac camera's name.")
+            }
+            if model.camera {
+                if model.cameraPermission != .granted {
+                    Row("Access", note: "For Linux apps that use a camera.") {
+                        if model.cameraPermission == .undetermined {
+                            Button("Allow") {
+                                CameraDevices.askPermission {
+                                    Camera.shared.permissionChanged()
+                                    model.refresh()
+                                }
+                            }
+                        } else {
+                            Button("Open System Settings") { CameraDevices.openSettings() }
+                        }
+                    }
+                }
+                Row("Device") {
+                    Picker("", selection: $model.cameraPin) {
+                        Text("Automatic").tag(String?.none)
+                        ForEach(model.cameras, id: \.id) { Text($0.name).tag(Optional($0.id)) }
+                        if let pin = model.cameraPin, !model.cameras.contains(where: { $0.id == pin }) {
+                            Text("Pinned camera (not connected)").tag(Optional(pin))
+                        }
+                    }
+                    .labelsHidden().fixedSize()
+                    if let status { Note(status).lineLimit(3) }
                 }
             }
         }

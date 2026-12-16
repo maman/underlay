@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: underlay <underlay@localhost>
+Date: Mon, 14 Dec 2026 22:07:27 +0000
+Subject: [PATCH] virtio-fs: answer FUSE_DESTROY with a header
+
+When the guest unmounts a virtio-fs share, its kernel logs
+"virtio-fs: response too short (0)". The unmount's last request is
+FUSE_DESTROY, and libkrun answered it with no bytes at all, so the
+guest had nothing to read as a reply.
+
+Linux checks that every answer to a virtio-fs request starts with a
+fuse_out_header (virtio_fs_verify_response in fs/fuse/virtio_fs.c).
+An empty answer fails that check, so the kernel logs the line and
+fails the request. libfuse answers FUSE_DESTROY with a header and
+error 0, so the guest's driver sees the usual reply.
+
+destroy now takes the request's header and writer. It still calls
+the filesystem's destroy, then answers with a header and no data,
+as the other requests that return nothing do.
+---
+ src/devices/src/virtio/fs/server.rs | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/server.rs b/src/devices/src/virtio/fs/server.rs
+index 5b37c0bb..34170a9f 100644
+--- a/src/devices/src/virtio/fs/server.rs
++++ b/src/devices/src/virtio/fs/server.rs
+@@ -134,7 +134,7 @@ impl<F: FileSystem + Sync> Server<F> {
+             x if x == Opcode::Create as u32 => self.create(in_header, r, w),
+             x if x == Opcode::Interrupt as u32 => self.interrupt(in_header),
+             x if x == Opcode::Bmap as u32 => self.bmap(in_header, r, w),
+-            x if x == Opcode::Destroy as u32 => self.destroy(),
++            x if x == Opcode::Destroy as u32 => self.destroy(in_header, w),
+             x if x == Opcode::Ioctl as u32 => self.ioctl(in_header, r, w, exit_code),
+             x if x == Opcode::Poll as u32 => self.poll(in_header, r, w),
+             x if x == Opcode::NotifyReply as u32 => self.notify_reply(in_header, r, w),
+@@ -1182,11 +1182,13 @@ impl<F: FileSystem + Sync> Server<F> {
+         }
+     }
+ 
+-    fn destroy(&self) -> Result<usize> {
+-        // No reply to this function.
++    fn destroy(&self, in_header: InHeader, w: Writer) -> Result<usize> {
+         self.fs.destroy();
+ 
+-        Ok(0)
++        // The guest's virtio-fs driver checks that every answer starts with
++        // a header, so an empty answer is logged as an error. libfuse
++        // answers this request with a header and error 0 too.
++        reply_ok(None::<u8>, None, in_header.unique, w)
+     }
+ 
+     fn ioctl(
+-- 
+2.55.0
+
