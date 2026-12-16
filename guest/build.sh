@@ -6,11 +6,13 @@
 #
 #   guest/build.sh container           # on the host: makes the image "alarm"
 #   guest/build.sh kernel|packages     # inside it, as root
+#   guest/build.sh sandbox             # inside Ubuntu 24.04, before packages
 #
 # Inside, the checkout is at /src (read only is enough) and results go to
 # /out:
 #
 #   docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out alarm /src/guest/build.sh kernel
+#   docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out ubuntu:24.04 /src/guest/build.sh sandbox
 #   docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out alarm /src/guest/build.sh packages
 #
 # kernel writes /out/kernel/linux-underlay-*.pkg.tar.*, and does nothing if
@@ -70,6 +72,42 @@ kernel() {
     cp /build/guest/kernel/linux-underlay-*.pkg.tar.* /out/kernel/
 }
 
+# Build against the older userspace shipped by core24, not rolling Arch.
+# Neither Flatpak nor snapd needs to be installed on the build machine.
+sandbox() {
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y --no-install-recommends build-essential ca-certificates curl git \
+        bison flex ninja-build pkg-config python3-mako python3-packaging python3-venv \
+        python3-yaml libdrm-dev libglvnd-dev libwayland-dev libwayland-egl-backend-dev \
+        libx11-xcb-dev libxcb-dri3-dev libxcb-glx0-dev libxcb-present-dev libxcb-shm0-dev \
+        libxcb-sync-dev libxcb-xfixes0-dev libxext-dev libxrandr-dev libxshmfence-dev \
+        libxxf86vm-dev libzstd-dev zlib1g-dev
+    python3 -m venv --system-site-packages /build
+    export PATH=/build/bin:$PATH
+    pip install meson==1.7.0
+    cd /build
+    source /src/guest/mesa/PKGBUILD
+    curl -fsSL -o mesa.tar.xz "${source[0]}"
+    echo "${sha256sums[0]}  mesa.tar.xz" | sha256sum -c -
+    tar xf mesa.tar.xz
+    cp "/src/guest/mesa/${source[1]}" .
+    (prepare)
+    local mesa=mesa-$pkgver
+    patch -d "$mesa" -p1 < /src/guest/mesa/0002-static-drirc-kernel-driver.patch
+    cp /src/guest/underlay-guest/50-underlay-venus.conf "$mesa/src/util/"
+    # Flatpak caches ld.so paths by extension commit. GL.host always has
+    # the same identifier (local), even when the guest updates Mesa.
+    meson setup drivers "$mesa" --prefix=/usr --libdir=lib --buildtype=release --strip \
+        -Db_ndebug=true -Dplatforms=x11,wayland -Dglvnd=enabled -Dglx=dri -Degl=enabled \
+        -Dgbm=enabled -Dgallium-drivers=zink,softpipe -Dllvm=disabled -Dvulkan-drivers=virtio \
+        -Dvulkan-layers= -Dtools= -Dlibunwind=disabled -Dvalgrind=disabled \
+        -Ddisplay-info=disabled -Dxmlconfig=disabled -Dexpat=disabled -Dunversion-libgallium=true
+    meson install -C drivers --destdir /build/stage
+    install -Dm644 "$mesa/docs/license.rst" stage/usr/share/licenses/mesa/license.rst
+    tar -C stage/usr -cf /out/sandbox.tar lib share/glvnd share/vulkan share/licenses
+}
+
 packages() {
     local k headers
     k=$(kernel_package)
@@ -77,6 +115,11 @@ packages() {
     [[ -f $headers ]] || { echo "missing $headers" >&2; exit 1; }
     setup
     (cd /build/guest/underlay-agent && runuser -u alarm -- makepkg --noconfirm)
+    (cd /build/guest/mesa
+     source PKGBUILD
+     pacman -S --needed --noconfirm "${depends[@]}" "${makedepends[@]}"
+     runuser -u alarm -- makepkg --noconfirm)
+    cp /out/sandbox.tar /build/guest/underlay-guest/
     # Files only: what it depends on is for the guest to have, not the builder.
     (cd /build/guest/underlay-guest && runuser -u alarm -- makepkg --noconfirm --nodeps)
     # Build against the exact kernel that will be shipped. Extract its
@@ -89,7 +132,7 @@ packages() {
         runuser -u alarm -- env KDIR="$1" makepkg --noconfirm --nodeps
     )
     rm -rf /out/pkgs && mkdir -p /out/pkgs
-    cp "$k" /build/guest/underlay-{agent,guest,camera}/*.pkg.tar.* /out/pkgs/
+    cp "$k" /build/guest/{mesa,underlay-agent,underlay-guest}/*.pkg.tar.* /out/pkgs/
     # The builder's initramfs holds this kernel's modules.
     pacman -U --noconfirm "$k"
     bsdtar -xf /out/pkgs/underlay-agent-*.pkg.tar.* -C / usr/lib/underlay/underlay-agent
@@ -101,6 +144,6 @@ packages() {
 }
 
 case "${1:-}" in
-    container | kernel | packages) "$1" ;;
-    *) sed -n '2,18p' "$0" >&2; exit 2 ;;
+    container | kernel | sandbox | packages) "$1" ;;
+    *) sed -n '2,20p' "$0" >&2; exit 2 ;;
 esac

@@ -75,6 +75,7 @@ jobs:
         if: steps.kept.outputs.cache-hit != 'true'
         run: |
           sudo guest/build.sh container
+          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out ubuntu:24.04 /src/guest/build.sh sandbox
           sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out alarm /src/guest/build.sh packages
           sudo chown -R "$(id -u)" target/guest
       - name: Check the cached guest uses this kernel
