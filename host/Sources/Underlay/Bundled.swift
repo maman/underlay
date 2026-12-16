@@ -199,16 +199,8 @@ enum Bundled {
         // `underlay` command finds the machine, and gvproxy's API.
         let dir = net.deletingLastPathComponent()
         args += ["--exec", dir.appendingPathComponent("exec.sock").path]
-        let socket = dir.appendingPathComponent("usb-" + UUID().uuidString.prefix(12))
-        // Preserve the existing boot path even under a long custom TMPDIR.
-        usbProcess = nil
-        usbSocket = socket.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) ? socket : nil
-        if let usbSocket { args += ["--usb", usbSocket.path] }
-        let camera = dir.appendingPathComponent("cam-" + UUID().uuidString.prefix(12))
-        if camera.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) {
-            args += ["--webcam", camera.path]
-        }
-        if bridge == nil, Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
+        args += Camera.shared.arguments(in: dir)
+        if Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
         if Config.openOnMac {
             args += ["--host-open"]
             if let apps = MacApps.write(to: dir.appendingPathComponent("apps")) { args += ["--mac-apps", apps.path] }

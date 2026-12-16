@@ -20,14 +20,11 @@ struct Machine: Codable, Equatable, Identifiable {
     /// 0: the app's default for this Mac.
     var cpus = 0
     var memoryMiB = 0
-    var nested: Bool?
-    var startNested: Bool { nested == true }
-    var bridgeInterface: String?
     var diskGiB = 0
-    var effectiveCPUs: Int { cpus > 0 ? cpus : max(2, ProcessInfo.processInfo.activeProcessorCount - 2) }
-    var effectiveMemoryMiB: Int { memoryMiB > 0 ? memoryMiB : Int(ProcessInfo.processInfo.physicalMemory / 2 / (1 << 20)) }
-    var effectiveDiskGB: Int { diskGiB > 0 ? diskGiB : 128 }
     var shares: [SharedFolder] = []
+    /// Whether Linux may use the Mac's camera. Optional so a machine.json
+    /// written before the switch existed still decodes: nil is off.
+    var camera: Bool?
     /// The Mesa the agent last reported, for the host's old-Mesa note.
     var mesa: String?
     var created = Date()
