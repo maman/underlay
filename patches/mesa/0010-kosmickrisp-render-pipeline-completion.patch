@@ -2,12 +2,13 @@ Base: mesa-26.3.1 (fec8830) + 0009
 Generated-by: LLM
 
 diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index d02c887..14d1c5f 100644
 --- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
 +++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
-@@ -1003,8 +1003,11 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
-    if (IS_SHADER_DIRTY(VERTEX)) {
-       struct kk_shader *vs = cmd->state.shaders[MESA_SHADER_VERTEX];
-       mtl_render_pipeline_state *render = kk_shader_render_pipeline(vs);
+@@ -1066,8 +1066,11 @@ kk_flush_pipeline(struct kk_cmd_buffer *cmd)
+       mtl_render_pipeline_state *render = kk_gs_adjacency(cmd)
+                                              ? vs->pipeline.gfx.render_adjacency
+                                              : kk_shader_render_pipeline(vs);
 -      if (render)
 -         mtl_render_set_pipeline_state(enc, render);
 +      if (unlikely(render == NULL)) {
@@ -18,7 +19,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cm
        if (gfx->depth_stencil_state)
           mtl_set_depth_stencil_state(enc, gfx->depth_stencil_state);
     }
-@@ -1453,6 +1456,8 @@ kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
+@@ -1656,6 +1659,8 @@ kk_flush_gfx_state(struct kk_cmd_buffer *cmd)
  
     kk_flush_render_pass(cmd);
     kk_flush_pipeline(cmd);
@@ -27,9 +28,9 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cm
  
     if (desc->push_dirty)
        kk_cmd_buffer_flush_push_descriptors(cmd, desc);
-@@ -2070,7 +2075,11 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
- {
+@@ -2539,7 +2544,11 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
     struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
  
 +   if (vk_command_buffer_has_error(&cmd->vk))
 +      return;
@@ -39,7 +40,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cm
  
     data->restart = dyn->ia.primitive_restart_enable;
     data->restart_index = dyn->ia.primitive_restart_index;
-@@ -2100,6 +2109,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+@@ -2654,6 +2663,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
         * split render pass */
        if (cmd->state.gfx.need_to_start_render_pass)
           kk_flush_gfx_state(cmd);
@@ -49,6 +50,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cm
        kk_dispatch_draw(cmd, draw_data);
     }
 diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 4ebf612..f24979d 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.c
 +++ b/src/kosmickrisp/vulkan/kk_shader.c
 @@ -33,6 +33,7 @@
@@ -59,7 +61,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
  #include "util/u_queue.h"
  #ifdef __APPLE__
  #include <pthread/qos.h>
-@@ -1535,12 +1536,11 @@ static struct {
+@@ -1583,12 +1584,11 @@ static struct {
     once_flag once;
     bool ok;
     bool log;
@@ -73,7 +75,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
  /* Counters for the process the driver runs in, which has no other way to
   * know that a frame waited for a compile. MESA_KK_COMPILE_STATS holds the
   * address (hex) of six uint64_t of that process's own, which are added to
-@@ -1582,8 +1582,9 @@ kk_stat_add(unsigned which, uint64_t since)
+@@ -1630,8 +1630,9 @@ kk_stat_add(unsigned which, uint64_t since)
  }
  
  static void
@@ -84,7 +86,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
     unsigned threads = 4;
     const char *env = getenv("MESA_KK_COMPILE_THREADS");
     if (env)
-@@ -1597,21 +1598,30 @@ kk_compile_pool_init(void)
+@@ -1645,21 +1646,30 @@ kk_compile_pool_init(void)
        return;
  
     for (unsigned i = 0; i < threads; i++) {
@@ -120,7 +122,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
  }
  
  static void
-@@ -1638,19 +1648,17 @@ kk_compile_render_job(void *data, UNUSED void *gdata, int thread_index)
+@@ -1686,19 +1696,17 @@ kk_compile_render_job(void *data, UNUSED void *gdata, int thread_index)
        kk_compile_pool.compilers[thread_index], kk_device_physical(device), vs);
     vs->render_done = true;
     kk_stat_add(KK_STAT_COMPILES, began);
@@ -144,7 +146,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
        int64_t start = kk_compile_pool.log ? os_time_get_nano() : 0;
        uint64_t began = kk_stat_now();
        /* Takes the job back if no thread has begun it, and else waits for
-@@ -1671,6 +1679,15 @@ kk_shader_render_pipeline(struct kk_shader *vs)
+@@ -1719,6 +1727,15 @@ kk_shader_render_pipeline(struct kk_shader *vs)
                   (os_time_get_nano() - start) / 1e6, (void *)vs);
        }
     }
@@ -160,18 +162,19 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shad
     return vs->pipeline.gfx.render;
  }
  
-@@ -1711,6 +1728,7 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
-        * application creates the pipelines of a frame ahead of the draws
-        * that use them, so they are compiled side by side from here on and
-        * waited for where a draw first needs one. */
+@@ -1787,6 +1804,7 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+ 
+    vs->render_vs_stage = vs_stage;
+    if (kk_compile_pool_get(device)) {
 +      vs->render_once = (once_flag)ONCE_FLAG_INIT;
        util_queue_fence_init(&vs->render_fence);
        vs->render_queued = true;
        util_queue_add_job(&kk_compile_pool.queue, vs, &vs->render_fence,
 diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shader.h
+index 69ca479..545854e 100644
 --- a/src/kosmickrisp/vulkan/kk_shader.h
 +++ b/src/kosmickrisp/vulkan/kk_shader.h
-@@ -139,6 +139,7 @@ struct kk_shader {
+@@ -171,6 +171,7 @@ struct kk_shader {
     struct util_queue_fence render_fence;
     bool render_queued;
     bool render_done;
@@ -180,6 +183,7 @@ diff --git a/src/kosmickrisp/vulkan/kk_shader.h b/src/kosmickrisp/vulkan/kk_shad
  };
  
 diff --git a/src/util/u_queue.h b/src/util/u_queue.h
+index de32baf..6c980d4 100644
 --- a/src/util/u_queue.h
 +++ b/src/util/u_queue.h
 @@ -143,7 +143,7 @@ void util_queue_fence_signal(struct util_queue_fence *fence);

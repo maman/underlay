@@ -1,0 +1,15 @@
+Base: mesa-26.3.1 (fec8830) + backports 01-03
+Source: Mesa main d9d36e788e82 ("poly: Strip KosmicKrisp image fences with geometry shader stores")
+
+diff --git a/src/poly/nir/poly_nir_lower_gs.c b/src/poly/nir/poly_nir_lower_gs.c
+index e13f4cd..2722e2d 100644
+--- a/src/poly/nir/poly_nir_lower_gs.c
++++ b/src/poly/nir/poly_nir_lower_gs.c
+@@ -637,6 +637,7 @@ strip_side_effect_from_main(nir_builder *b, nir_intrinsic_instr *intr,
+    case nir_intrinsic_image_store:
+    case nir_intrinsic_bindless_image_store:
+    case nir_intrinsic_fence_pbe_to_tex_agx:
++   case nir_intrinsic_bindless_image_fence_kk:
+       if (data) {
+          nir_instr_remove(&intr->instr);
+          return true;

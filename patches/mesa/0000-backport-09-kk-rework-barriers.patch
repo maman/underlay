@@ -1,0 +1,1335 @@
+Base: mesa-26.3.1 (fec8830) + backports 01-08
+Source: Mesa main 2768560fc3fe ("kk: Rework barriers")
+Changed: without two hunks of kk_query_pool.c that only rewrap text
+added by 245be1a, which 26.3.1 does not have.
+Generated-by: LLM (the change above)
+
+diff --git a/src/kosmickrisp/bridge/mtl_types.h b/src/kosmickrisp/bridge/mtl_types.h
+index 657c938..5501e3d 100644
+--- a/src/kosmickrisp/bridge/mtl_types.h
++++ b/src/kosmickrisp/bridge/mtl_types.h
+@@ -276,6 +276,9 @@ enum mtl_stages {
+        MTL_STAGE_MACHINE_LEARNING),
+ 
+ };
++#define MTL_STAGES_ALL_COMPUTE_ENCODER (MTL_STAGE_DISPATCH | MTL_STAGE_BLIT | MTL_STAGE_ACCELERATION_STRUCTURE)
++
++#define MTL_STAGES_ALL_RENDER_ENCODER (MTL_STAGE_VERTEX | MTL_STAGE_FRAGMENT | MTL_STAGE_TILE | MTL_STAGE_MESH | MTL_STAGE_OBJECTS)
+ 
+ enum mtl_render_stages {
+    MTL_RENDER_STAGE_VERTEX = (1UL << 0),
+diff --git a/src/kosmickrisp/bridge/vk_to_mtl_map.c b/src/kosmickrisp/bridge/vk_to_mtl_map.c
+index 7e5e6d6..e63c1a0 100644
+--- a/src/kosmickrisp/bridge/vk_to_mtl_map.c
++++ b/src/kosmickrisp/bridge/vk_to_mtl_map.c
+@@ -330,3 +330,115 @@ mtl_command_queue_error_to_string(enum mtl_command_queue_error error)
+       UNREACHABLE("Unsupported error value");
+    }
+ }
++
++enum mtl_stages
++vk_pipeline_stages_to_mtl_stages(VkPipelineStageFlagBits2 stages, bool is_src,
++                                 bool cond_rendering_ext_enabled)
++{
++   enum mtl_stages result = 0;
++   u_foreach_bit64(i, (uint64_t)stages) {
++      VkPipelineStageFlagBits2 stage = (VkPipelineStageFlagBits2)(1ul << i);
++      if (stage == VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT ||
++          stage == VK_PIPELINE_STAGE_2_VERTEX_INPUT_BIT ||
++          stage == VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT ||
++          stage == VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT) {
++         /* We can ignore unrolling here because that does the required barrier
++          * itself. */
++         result |= MTL_STAGE_VERTEX;
++      } else if (stage == VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT ||
++                 stage == VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT ||
++                 stage == VK_PIPELINE_STAGE_2_EARLY_FRAGMENT_TESTS_BIT ||
++                 stage == VK_PIPELINE_STAGE_2_LATE_FRAGMENT_TESTS_BIT) {
++         result |= MTL_STAGE_FRAGMENT;
++      } else if (stage == VK_PIPELINE_STAGE_2_CLEAR_BIT) {
++         /* TODO: Dispatch is required because of vkCmdUpdateBuffer and
++          * vkCmdFillBuffer, implement those as copies to get rid of Dispatch
++          * here. */
++         result |= MTL_STAGE_BLIT | MTL_STAGE_FRAGMENT | MTL_STAGE_DISPATCH;
++      } else if (stage == VK_PIPELINE_STAGE_2_COPY_BIT) {
++         /* vkCmdCopyQueryResults does the required barrier itself,
++          * so we only need BLIT here. */
++         result |= MTL_STAGE_BLIT;
++      } else if (stage == VK_PIPELINE_STAGE_2_RESOLVE_BIT) {
++         result |= MTL_STAGE_FRAGMENT;
++      } else if (stage == VK_PIPELINE_STAGE_2_BLIT_BIT) {
++         result |= MTL_STAGE_BLIT | MTL_STAGE_FRAGMENT;
++      } else if (stage == VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT) {
++         /* vkCmdWriteBufferMarker2AMD does the required barrier itself,
++          * so we don't need DISPATCH for that here. */
++         /* TODO: Implement vkCmdUpdateBuffer & vkCmdFillBuffer as copies
++          *       to get rid of DISPATCH. See above. */
++         result |= MTL_STAGE_BLIT | MTL_STAGE_FRAGMENT | MTL_STAGE_DISPATCH;
++      } else if (stage == VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT) {
++         result |= MTL_STAGE_DISPATCH;
++      } else if (stage == VK_PIPELINE_STAGE_2_DRAW_INDIRECT_BIT) {
++         result |= MTL_STAGE_DISPATCH | MTL_STAGE_VERTEX;
++      } else if (stage == VK_PIPELINE_STAGE_2_CONDITIONAL_RENDERING_BIT_EXT) {
++         result |= MTL_STAGE_DISPATCH;
++      } else if (stage == VK_PIPELINE_STAGE_2_MESH_SHADER_BIT_EXT) {
++         result |= MTL_STAGE_MESH;
++      } else if (stage == VK_PIPELINE_STAGE_2_TASK_SHADER_BIT_EXT) {
++         result |= MTL_STAGE_OBJECTS;
++      } else if (stage ==
++                    VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR ||
++                 stage ==
++                    VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_COPY_BIT_KHR) {
++         result |= MTL_STAGE_ACCELERATION_STRUCTURE;
++      } else if (stage ==
++                    VK_PIPELINE_STAGE_2_TESSELLATION_EVALUATION_SHADER_BIT ||
++                 stage == VK_PIPELINE_STAGE_2_GEOMETRY_SHADER_BIT ||
++                 stage == VK_PIPELINE_STAGE_2_TESSELLATION_CONTROL_SHADER_BIT) {
++         /* Emulated stages do barrier beforehand anyway which covers DISPATCH.
++          * Tess Eval or Geometry can be compiled to a Metal vertex shader, and
++          * we need at least one stage for execution dependency chain tracking. */
++         result |= MTL_STAGE_VERTEX;
++      } else if (stage == VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT) {
++         result |= is_src ? 0u : MTL_STAGE_ALL;
++      } else if (stage == VK_PIPELINE_STAGE_2_BOTTOM_OF_PIPE_BIT) {
++         result |= is_src ? MTL_STAGE_ALL : 0u;
++      } else if (stage == VK_PIPELINE_STAGE_ALL_COMMANDS_BIT) {
++         result |= MTL_STAGE_ALL;
++      } else if (stage == VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT) {
++         result |= MTL_STAGES_ALL_RENDER_ENCODER;
++         if (cond_rendering_ext_enabled)
++            result |= MTL_STAGE_DISPATCH;
++      } else if (stage == VK_PIPELINE_STAGE_2_PRE_RASTERIZATION_SHADERS_BIT) {
++         result |= MTL_STAGES_ALL_RENDER_ENCODER &
++                   ~(MTL_STAGE_FRAGMENT | MTL_STAGE_TILE);
++      } else if (stage == VK_PIPELINE_STAGE_2_HOST_BIT) {
++         /* HOST is a pseudo-stage that cannot build dependency chains. */
++      } else {
++         assert(false);
++      }
++   }
++   return result;
++}
++
++void
++vk_dependency_info_to_mtl(const struct VkDependencyInfo *pDependencyInfo,
++                          enum mtl_stages *after_stages,
++                          enum mtl_stages *before_stages,
++                          bool cond_rendering_ext_enabled)
++{
++   VkPipelineStageFlagBits2 src_stages_temp = 0u;
++   VkPipelineStageFlagBits2 dst_stages_temp = 0u;
++   for (uint i = 0u; i < pDependencyInfo->memoryBarrierCount; i++) {
++      src_stages_temp |= pDependencyInfo->pMemoryBarriers[i].srcStageMask;
++      dst_stages_temp |= pDependencyInfo->pMemoryBarriers[i].dstStageMask;
++   }
++   for (uint i = 0u; i < pDependencyInfo->imageMemoryBarrierCount; i++) {
++      src_stages_temp |= pDependencyInfo->pImageMemoryBarriers[i].srcStageMask;
++      dst_stages_temp |= pDependencyInfo->pImageMemoryBarriers[i].dstStageMask;
++   }
++   for (uint i = 0u; i < pDependencyInfo->bufferMemoryBarrierCount; i++) {
++      src_stages_temp |= pDependencyInfo->pBufferMemoryBarriers[i].srcStageMask;
++      dst_stages_temp |= pDependencyInfo->pBufferMemoryBarriers[i].dstStageMask;
++   }
++
++   if (after_stages)
++      *after_stages = vk_pipeline_stages_to_mtl_stages(
++         src_stages_temp, true, cond_rendering_ext_enabled);
++   if (before_stages)
++      *before_stages = vk_pipeline_stages_to_mtl_stages(
++         dst_stages_temp, false, cond_rendering_ext_enabled);
++}
+diff --git a/src/kosmickrisp/bridge/vk_to_mtl_map.h b/src/kosmickrisp/bridge/vk_to_mtl_map.h
+index d16a68b..94a2850 100644
+--- a/src/kosmickrisp/bridge/vk_to_mtl_map.h
++++ b/src/kosmickrisp/bridge/vk_to_mtl_map.h
+@@ -6,6 +6,9 @@
+ #ifndef KK_MTL_TO_VK_MAP_H
+ #define KK_MTL_TO_VK_MAP_H 1
+ 
++#include <stdbool.h>
++#include <stdint.h>
++
+ struct mtl_origin;
+ struct mtl_size;
+ enum mtl_primitive_type;
+@@ -24,9 +27,11 @@ enum mtl_index_type;
+ enum mtl_command_queue_error;
+ enum mtl_depth_resolve_filter;
+ enum mtl_stencil_resolve_filter;
++enum mtl_stages;
+ 
+ struct VkOffset3D;
+ struct VkExtent3D;
++struct VkDependencyInfo;
+ union VkClearColorValue;
+ enum VkPrimitiveTopology;
+ enum VkAttachmentLoadOp;
+@@ -40,6 +45,7 @@ enum VkCompareOp;
+ enum VkFrontFace;
+ enum VkCullModeFlagBits;
+ enum VkResolveModeFlagBits;
++typedef uint64_t VkPipelineStageFlagBits2;
+ 
+ /* STRUCTS */
+ struct mtl_origin vk_offset_3d_to_mtl_origin(const struct VkOffset3D *offset);
+@@ -99,4 +105,13 @@ unsigned mtl_index_type_to_size_B(enum mtl_index_type type);
+ const char *
+ mtl_command_queue_error_to_string(enum mtl_command_queue_error error);
+ 
++enum mtl_stages
++vk_pipeline_stages_to_mtl_stages(VkPipelineStageFlagBits2 stages, bool is_src,
++                                 bool cond_rendering_ext_enabled);
++
++void vk_dependency_info_to_mtl(const struct VkDependencyInfo *pDependencyInfo,
++                               enum mtl_stages *after_stages,
++                               enum mtl_stages *before_stages,
++                               bool cond_rendering_ext_enabled);
++
+ #endif /* KK_MTL_TO_VK_MAP_H */
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index bfc9fba..a46f162 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -62,9 +62,35 @@ kk_cmd_release_resources(struct kk_device *dev, struct kk_cmd_buffer *cmd)
+ static void
+ end_recording(struct kk_cmd_buffer *cmd)
+ {
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++
+    if (cmd->vk.state != MESA_VK_COMMAND_BUFFER_STATE_RECORDING)
+       return;
+ 
++   /* Add a barrier for all dependency chain stages for which we haven't seen
++    * actual work because we can only track within the command buffer. */
++   enum mtl_stages chained_stages_after = 0u;
++   for (uint i = 0u; i < ARRAY_SIZE(cmd->barrier.chained_stages); i++) {
++      if (!cmd->barrier.chained_stages[i])
++         continue;
++
++      chained_stages_after |= cmd->barrier.chained_stages[i];
++   }
++
++   enum mtl_stages enabled_stages = kk_enabled_stages(dev);
++   if ((chained_stages_after & enabled_stages) != 0u) {
++      if (cmd->metal.compute != NULL) {
++         mtl_barrier_after_stages(
++            cmd->metal.compute, chained_stages_after,
++            enabled_stages, MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++      } else {
++         /* Start a new compute encoder which will flush the pending barrier. */
++         cmd->barrier.pending.after = chained_stages_after;
++         cmd->barrier.pending.before = enabled_stages;
++         cs_get_compute(cmd);
++      }
++   }
++
+    cs_end(cmd);
+    mtl_end_command_buffer(cmd->metal.cmd_buf);
+    kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd), cmd->metal.allocator);
+@@ -170,6 +196,12 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+ 
+    memset(&cmd->state, 0, sizeof(cmd->state));
+    cmd->uses_heap = false;
++
++   cmd->barrier.pending.after = 0u;
++   cmd->barrier.pending.before = 0u;
++   memset(cmd->barrier.chained_stages, 0, sizeof(cmd->barrier.chained_stages));
++   memset(cmd->barrier.needs_consumer_barrier, 0,
++          sizeof(cmd->barrier.needs_consumer_barrier));
+ }
+ 
+ static void
+@@ -257,6 +289,34 @@ kk_encoder_update_debug(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
+       mtl_encoder_push_debug_group(encoder, label->pLabelName);
+ }
+ 
++static void
++kk_cmd_flush_pending_barriers(struct kk_cmd_buffer *cmd,
++                              mtl_command_encoder *encoder)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   enum mtl_stages enabled_stages = kk_enabled_stages(dev);
++
++   cmd->barrier.pending.after &= enabled_stages;
++   cmd->barrier.pending.before &= enabled_stages;
++
++   if (cmd->barrier.pending.before != 0u && cmd->barrier.pending.after != 0u) {
++      mtl_barrier_after_queue_stages(encoder, cmd->barrier.pending.after,
++                                     cmd->barrier.pending.before,
++                                     MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++      u_foreach_bit(i, (uint32_t)cmd->barrier.pending.before) {
++         /* We won't need consumer barriers for these stages in the future. */
++         enum mtl_stages stage = (enum mtl_stages)(1u << i);
++         uint index = mtl_stage_to_index(stage);
++         cmd->barrier.needs_consumer_barrier[index] &=
++            ~cmd->barrier.pending.after;
++      }
++   }
++
++   cmd->barrier.pending.before = 0u;
++   cmd->barrier.pending.after = 0u;
++}
++
+ void
+ cs_start_render(struct kk_cmd_buffer *cmd)
+ {
+@@ -270,6 +330,7 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+    cmd->metal.render = mtl_new_render_command_encoder_with_descriptor(
+       cmd->metal.cmd_buf, state->render_pass_descriptor);
+ 
++   kk_cmd_flush_pending_barriers(cmd, cmd->metal.render);
+    kk_encoder_update_debug(cmd, cmd->metal.render);
+    /* Starting a new render pass means we already flushed and no barrier is
+     * needed. */
+@@ -307,6 +368,9 @@ cs_get_render(struct kk_cmd_buffer *cmd)
+       cs_start_render(cmd);
+    }
+ 
++   assert(cmd->barrier.pending.after == 0u);
++   assert(cmd->barrier.pending.before == 0u);
++
+    return cmd->metal.render;
+ }
+ 
+@@ -316,6 +380,9 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+    /* If we are inside render, we need to force a restart later */
+    if (cmd->metal.render) {
+       kk_apply_attachment_store_ops(cmd, true);
++      mtl_barrier_after_stages(cmd->metal.render, MTL_STAGE_FRAGMENT,
++                               MTL_STAGE_FRAGMENT,
++                               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+       cs_end(cmd);
+       kk_cmd_buffer_dirty_all_gfx(cmd);
+       cmd->state.gfx.need_to_start_render_pass = true;
+@@ -325,17 +392,31 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+       cmd->metal.compute = mtl_new_compute_command_encoder(cmd->metal.cmd_buf);
+       mtl_compute_set_argument_table(cmd->metal.compute, cmd->argument_table);
+       kk_encoder_update_debug(cmd, cmd->metal.compute);
++
++      for (uint i = 0u; i < ARRAY_SIZE(cmd->barrier.needs_consumer_barrier);
++           i++) {
++         cmd->barrier.needs_consumer_barrier[i] = MTL_STAGE_ALL;
++      }
++
++      kk_cmd_flush_pending_barriers(cmd, cmd->metal.compute);
+    }
+ 
++   assert(cmd->barrier.pending.after == 0u);
++   assert(cmd->barrier.pending.before == 0u);
++
+    return cmd->metal.compute;
+ }
+ 
+ static void
+ end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
+ {
+-   /* TODO_KOSMICKRISP This is probably overkill */
+-   mtl_barrier_after_stages(encoder, MTL_STAGE_ALL, MTL_STAGE_ALL,
+-                            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++
++   /* Resolving the counter heap is part of MTL_STAGE_BLIT. */
++   if (util_dynarray_num_elements(&cmd->ts_resolves, struct kk_ts_resolve) > 0u)
++      mtl_barrier_after_stages(encoder, kk_enabled_stages(dev), MTL_STAGE_BLIT,
++                               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
+    mtl_end_encoding(encoder);
+    mtl_release(encoder);
+ 
+@@ -348,15 +429,128 @@ end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
+    util_dynarray_clear(&cmd->ts_resolves);
+ }
+ 
++void
++kk_cmd_barrier(struct kk_cmd_buffer *cmd, enum mtl_stages after_stages,
++               enum mtl_stages before_stages)
++{
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   assert(cmd->metal.render == NULL);
++
++   enum mtl_stages enabled_stages = kk_enabled_stages(dev);
++   after_stages &= enabled_stages;
++   before_stages &= enabled_stages;
++
++   if (after_stages == 0u || before_stages == 0u)
++      return;
++
++   if (cmd->metal.compute) {
++      enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
++
++      /* If we emit a producer barrier, we handle the stages of previous
++       * encoders there. That way we can hopefully omit the consumer barrier
++       * here more often. */
++      enum mtl_stages consumer_before_stages =
++         (used_stages & after_stages)
++            ? (before_stages & MTL_STAGES_ALL_COMPUTE_ENCODER)
++            : before_stages;
++      enum mtl_stages producer_after_stages = (used_stages & after_stages)
++                                                 ? after_stages
++                                                 : (after_stages & used_stages);
++
++      enum mtl_stages consumer_after_stages = 0u;
++      u_foreach_bit(i, (uint32_t)consumer_before_stages) {
++         /* Look for stage->stage combinations for which we haven't emitted a
++          * consumer barrier in this encoder. */
++         enum mtl_stages stage = (enum mtl_stages)(1u << i);
++         uint index = mtl_stage_to_index(stage);
++         consumer_after_stages |=
++            after_stages & cmd->barrier.needs_consumer_barrier[index];
++         cmd->barrier.needs_consumer_barrier[index] &= ~after_stages;
++      }
++      if (consumer_after_stages) {
++         /* Make work from previous encoders available for commands in this
++          * and subsequent encoders. */
++         mtl_barrier_after_queue_stages(
++            cmd->metal.compute, consumer_after_stages, consumer_before_stages,
++            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++      }
++
++      if (producer_after_stages) {
++         /* Make work from this and previous encoders available for subsequent
++          * encoders. */
++         mtl_barrier_after_stages(cmd->metal.compute, producer_after_stages,
++                                  before_stages,
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++         if (before_stages & MTL_STAGES_ALL_COMPUTE_ENCODER) {
++            /* Make work from this encoder available for future commands in this
++             * encoder. */
++            mtl_barrier_after_encoder_stages(
++               cmd->metal.compute, after_stages & used_stages,
++               before_stages & MTL_STAGES_ALL_COMPUTE_ENCODER,
++               MTL_VISIBILITY_OPTION_DEVICE);
++         }
++      }
++   } else {
++      /* Don't start a compute encoder for the barrier, let the next encoder
++       * flush it using a consumer barrier. */
++      cmd->barrier.pending.before |= before_stages;
++      cmd->barrier.pending.after |= after_stages;
++   }
++}
++
++enum mtl_stages
++kk_cmd_add_chained_barrier_stages(struct kk_cmd_buffer *cmd,
++                                  enum mtl_stages after_stages,
++                                  enum mtl_stages before_stages)
++{
++   /*
++    * Vulkan execution dependency chains:
++    * There's two pipeline barriers: STAGE A -> STAGE B + STAGE B -> STAGE C
++    * STAGE C is guaranteed to wait for STAGE A even if there was never any work
++    * that fits STAGE B.
++    * Metal doesn't guarantee this and will just drop the barrier if there's no
++    * work for a stage. So we need to work around that.
++    */
++
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++
++   enum mtl_stages enabled_stages = kk_enabled_stages(dev);
++   after_stages &= enabled_stages;
++   before_stages &= enabled_stages;
++
++   /* Collect all chained stages for the stages we need to wait for */
++   enum mtl_stages chained_stages = 0u;
++   u_foreach_bit(i, (uint32_t)after_stages) {
++      enum mtl_stages stage = (enum mtl_stages)(1u << i);
++      uint index = mtl_stage_to_index(stage);
++      chained_stages |= cmd->barrier.chained_stages[index];
++   }
++
++   /* Add all chained stages to each of the stage we delay */
++   u_foreach_bit(i, (uint32_t)before_stages) {
++      enum mtl_stages stage = (enum mtl_stages)(1u << i);
++      uint index = mtl_stage_to_index(stage);
++      cmd->barrier.chained_stages[index] |=
++         (after_stages | chained_stages) & ~stage;
++   }
++   return chained_stages;
++}
++
+ static void
+ flush_post_render_writes(struct kk_cmd_buffer *cmd)
+ {
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
+    assert(cmd->metal.render == NULL);
+ 
+    if (!util_dynarray_num_elements(&cmd->post_render_writes,
+                                    struct libkk_imm_write))
+       return;
+ 
++   cmd->barrier.pending.after |=
++      MTL_STAGES_ALL_RENDER_ENCODER & kk_enabled_stages(dev);
++   cmd->barrier.pending.before |= MTL_STAGE_DISPATCH;
++
+    util_dynarray_foreach(&cmd->post_render_writes, struct libkk_imm_write, w) {
+       libkk_write_u32(cmd, kk_grid_1d(1), true, (uint64_t)w->address, w->value);
+    }
+@@ -461,11 +655,27 @@ kk_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+                        const VkDependencyInfo *pDependencyInfo)
+ {
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++
++   enum mtl_stages after_stages = 0u;
++   enum mtl_stages before_stages = 0u;
++   vk_dependency_info_to_mtl(pDependencyInfo, &after_stages, &before_stages,
++                             dev->vk.enabled_features.conditionalRendering);
++
++   enum mtl_stages enabled_stages = kk_enabled_stages(dev);
++   after_stages &= enabled_stages;
++   before_stages &= enabled_stages;
++
++   after_stages |=
++      kk_cmd_add_chained_barrier_stages(cmd, after_stages, before_stages);
+ 
+    /* TODO_KOSMICKRISP Lighten barriers according to the actual requested
+     * barrier. To take advantage of this we need to remove the chaining of
+     * encoders. */
+    if (cmd->metal.render) {
++      after_stages &= MTL_STAGES_ALL_RENDER_ENCODER;
++      before_stages &= MTL_STAGES_ALL_RENDER_ENCODER;
++
+       /* Multisample attachments require render pass split always. Then based on
+        * the barrier and if we are using depth/stencil or not, we may have to
+        * break the render pass. See comment in kk_barrier_requires_encoder_split
+@@ -473,20 +683,29 @@ kk_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+       if (cmd->state.gfx.render.samples > 1 ||
+           kk_barrier_requires_encoder_split(cmd, pDependencyInfo)) {
+          kk_apply_attachment_store_ops(cmd, true);
++         mtl_barrier_after_stages(cmd->metal.render,
++                                  after_stages | MTL_STAGE_FRAGMENT,
++                                  before_stages | MTL_STAGE_FRAGMENT,
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+          cs_end(cmd);
+          cs_start_render(cmd);
+-      } else
+-         mtl_barrier_after_encoder_stages(cmd->metal.render, MTL_STAGE_VERTEX,
+-                                          MTL_STAGE_FRAGMENT,
+-                                          MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+-   } else if (cmd->metal.compute) {
+-      /* We chain encoders, so an intra-encoder barrier is enough here:
+-       * no need to tear down and recreate the encoder.
+-       */
+-      mtl_barrier_after_encoder_stages(cmd->metal.compute,
+-                                       MTL_STAGE_DISPATCH | MTL_STAGE_BLIT,
+-                                       MTL_STAGE_DISPATCH | MTL_STAGE_BLIT,
+-                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++      } else {
++         /* Metal doesn't require a barrier for framebuffer fetch.
++          * So if the barrier was just for that, we can drop it.
++          * Metal allows only the pre-raster stages for `afterStages` in
++          * an intra-render-encoder barrier. */
++         after_stages &= MTL_STAGE_VERTEX | MTL_STAGE_OBJECTS | MTL_STAGE_MESH;
++         if (after_stages != 0u) {
++            /* Barriers in Vulkan render passes only support stages related to
++             * render passes. So we can just use the intra-encoder barrier here.
++             */
++            mtl_barrier_after_encoder_stages(
++               cmd->metal.render, after_stages, before_stages,
++               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++         }
++      }
++   } else {
++      kk_cmd_barrier(cmd, after_stages, before_stages);
+    }
+ }
+ 
+@@ -813,9 +1032,6 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
+    struct kk_precompiled_shader *prog = &dev->precompiled_cache.shaders[idx];
+ 
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+-   mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
+-                                    MTL_STAGE_DISPATCH,
+-                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+    struct kk_ptr data_gpu = kk_pool_upload(cmd, data, data_size, 8u);
+    if (unlikely(!data_gpu.gpu))
+@@ -835,9 +1051,8 @@ kk_dispatch_precomp(struct kk_cmd_buffer *cmd, struct kk_grid grid,
+    else
+       mtl_dispatch_threadgroups_with_indirect_buffer(encoder, grid.addr,
+                                                      local_size);
+-   mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
+-                                    MTL_STAGE_DISPATCH,
+-                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_DISPATCH);
+ 
+    /* Rebind the existing root. */
+    mtl_set_address(cmd->argument_table, cmd->state.root_addr, 0u);
+@@ -1056,22 +1271,32 @@ VKAPI_ATTR void VKAPI_CALL
+ kk_CmdWriteMarkerToMemoryAMD(VkCommandBuffer commandBuffer,
+                              const VkMemoryMarkerInfoAMD *pInfo)
+ {
+-   VK_FROM_HANDLE(kk_cmd_buffer, cmd_buffer, commandBuffer);
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
+    struct libkk_imm_write write;
+ 
+-   /* If we are inside a compute encoder, we can directly encode the write but
+-    * we need the barrier. If we are mid render, we will queue it for when it is
+-    * closed. */
+-   if (cmd_buffer->metal.compute) {
+-      mtl_barrier_after_encoder_stages(cmd_buffer->metal.compute,
+-                                       MTL_STAGE_DISPATCH | MTL_STAGE_BLIT,
+-                                       MTL_STAGE_DISPATCH | MTL_STAGE_BLIT,
+-                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+-   }
++   /* We accept breaking render passes here because this is a debugging tool.
++    * Batching writes to execute them at the end of the render pass would defeat
++    * the purpose. */
++   struct mtl_compute_encoder *enc = cs_get_compute(cmd);
++
++   enum mtl_stages marker_stages = vk_pipeline_stages_to_mtl_stages(
++      pInfo->stage, true, dev->vk.enabled_features.conditionalRendering);
++   marker_stages |= MTL_STAGE_DISPATCH; // The order between marker writes needs
++                                        // to be preserved
++
++   enum mtl_stages used_stages = mtl_compute_used_stages(enc);
++   if (used_stages & marker_stages)
++      mtl_barrier_after_encoder_stages(
++         enc, marker_stages & MTL_STAGES_ALL_COMPUTE_ENCODER,
++         MTL_STAGE_DISPATCH, MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++   mtl_barrier_after_queue_stages(enc, marker_stages, MTL_STAGE_DISPATCH,
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+    write.value = pInfo->marker;
+    write.address = pInfo->dstRange.address;
+-   kk_cmd_write(cmd_buffer, write);
++   kk_cmd_write(cmd, write);
+ }
+ 
+ void
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 20e5854..514ed85 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -279,6 +279,15 @@ struct kk_cmd_buffer {
+    /* Metal command buffers are single-shot: a resubmission must re-record
+     * by replaying the enqueued commands (see rerecord_cmd_buffer). */
+    bool submitted;
++
++   struct {
++      struct {
++         enum mtl_stages before;
++         enum mtl_stages after;
++      } pending;
++      enum mtl_stages needs_consumer_barrier[10];
++      enum mtl_stages chained_stages[10];
++   } barrier;
+ };
+ 
+ VK_DEFINE_HANDLE_CASTS(kk_cmd_buffer, vk.base, VkCommandBuffer,
+@@ -319,6 +328,56 @@ void cs_end(struct kk_cmd_buffer *cmd);
+ void kk_cmd_bind_root_to_argument_table(struct kk_cmd_buffer *cmd,
+                                         uint64_t addr);
+ 
++/**
++ * Emits a simple pipeline barrier with Metal stage flags
++ * It takes care of Metal barrier types and works both with or without an active
++ * compute encoder. It must not be called with an active render encoder (inside
++ * a render pass). It also does not follow the rules for Vulkan execution
++ * dependency chains.
++ */
++void kk_cmd_barrier(struct kk_cmd_buffer *cmd, enum mtl_stages after_stages,
++                    enum mtl_stages before_stages);
++
++/**
++ * Turns a single MTLStage into an index.
++ */
++static inline uint
++mtl_stage_to_index(enum mtl_stages stage)
++{
++   assert(__builtin_popcount(stage) == 1u);
++   uint index = ffs(stage) - 1u;
++   /* The MTLStage bit mask has a large gap. MTL_STAGE_RESOURCE_STATE is bit 27
++    * and there are no entries for bits 5-26. So subtract those 21 bits. */
++   if (index >= 26u)
++      index -= 21;
++   return index;
++}
++
++/**
++ * There has been work for the given Metal stage.
++ * Clear the mask of stages we'd otherwise have to wait for in the next barrier.
++ */
++static inline void
++kk_cmd_barrier_chain_clear_stage(struct kk_cmd_buffer *cmd,
++                                 enum mtl_stages stage)
++{
++   /* We have seen work for the given stage.
++    * Clear the mask of stages which we'd have to wait for otherwise. */
++   uint index = mtl_stage_to_index(stage);
++   cmd->barrier.chained_stages[index] = 0u;
++}
++
++/**
++ * Add `after_stages` to the mask of stages a future barrier, that waits for
++ * `before_stages` will also need to wait for.
++ * Also returns the mask of additional stages the current barrier
++ * (`after_stages` -> `before_stages`) also needs to wait for.
++ */
++enum mtl_stages
++kk_cmd_add_chained_barrier_stages(struct kk_cmd_buffer *cmd,
++                                  enum mtl_stages after_stages,
++                                  enum mtl_stages before_stages);
++
+ static void
+ kk_cmd_buffer_dirty_all_gfx(struct kk_cmd_buffer *cmd)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_copy.c b/src/kosmickrisp/vulkan/kk_cmd_copy.c
+index 04582c6..9f7ada9 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_copy.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_copy.c
+@@ -26,6 +26,8 @@ kk_CmdCopyBuffer2(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(kk_buffer, src, pCopyBufferInfo->srcBuffer);
+    VK_FROM_HANDLE(kk_buffer, dst, pCopyBufferInfo->dstBuffer);
+ 
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_BLIT);
++
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+    for (uint32_t i = 0; i < pCopyBufferInfo->regionCount; i++) {
+       const VkBufferCopy2 *region = &pCopyBufferInfo->pRegions[i];
+@@ -91,6 +93,8 @@ kk_CmdCopyBufferToImage2(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(kk_buffer, buffer, pCopyBufferToImageInfo->srcBuffer);
+    VK_FROM_HANDLE(kk_image, image, pCopyBufferToImageInfo->dstImage);
+ 
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_BLIT);
++
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+    for (int r = 0; r < pCopyBufferToImageInfo->regionCount; r++) {
+       const VkBufferImageCopy2 *region = &pCopyBufferToImageInfo->pRegions[r];
+@@ -121,6 +125,8 @@ kk_CmdCopyImageToBuffer2(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(kk_image, image, pCopyImageToBufferInfo->srcImage);
+    VK_FROM_HANDLE(kk_buffer, buffer, pCopyImageToBufferInfo->dstBuffer);
+ 
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_BLIT);
++
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+    for (unsigned r = 0; r < pCopyImageToBufferInfo->regionCount; r++) {
+       const VkBufferImageCopy2 *region = &pCopyImageToBufferInfo->pRegions[r];
+@@ -260,6 +266,8 @@ copy_through_buffer(struct kk_cmd_buffer *cmd, struct kk_image *src,
+       buffer_offset += info.buffer_slice_size_B;
+    }
+ 
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_BLIT);
++
+    return buffer_offset;
+ }
+ 
+@@ -357,6 +365,8 @@ kk_CmdCopyImage2(VkCommandBuffer commandBuffer,
+    VK_FROM_HANDLE(kk_image, src, pCopyImageInfo->srcImage);
+    VK_FROM_HANDLE(kk_image, dst, pCopyImageInfo->dstImage);
+ 
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_BLIT);
++
+    size_t buffer_size = 0u;
+ 
+    /* Copy as much as we can through Metal's image to image copy that only
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+index 4df22e7..21f8bcc 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_dispatch.c
+@@ -55,6 +55,11 @@ kk_predicate_compute(struct kk_cmd_buffer *cmd, uint64_t indirect_addr_out,
+       libkk_predicate_indirect_neq_zero(cmd, grid, false, indirect_addr_out,
+                                         indirect_addr_in, cond_addr, 3u, 3u);
+    }
++
++   /* Make indirect count visible. */
++   mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++                                    MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -110,6 +115,8 @@ kk_CmdDispatchBase(VkCommandBuffer commandBuffer, uint32_t baseGroupX,
+       kk_flush_compute_state(cmd);
+       mtl_dispatch_threads(encoder, grid_size, local_size);
+    }
++
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_DISPATCH);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -148,4 +155,6 @@ kk_CmdDispatchIndirect2KHR(VkCommandBuffer commandBuffer,
+       mtl_dispatch_threadgroups_with_indirect_buffer(
+          encoder, pInfo->addressRange.address, local_size);
+    }
++
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_DISPATCH);
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 3ccf54d..b50f8bf 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -362,6 +362,16 @@ kk_CmdBeginRendering(VkCommandBuffer commandBuffer,
+ 
+    render->rendering_to_whole_framebuffer = is_whole_framebuffer;
+ 
++   if (!is_whole_framebuffer) {
++      /* Vulkan allows overlapping render passes with the same images as long
++       * as their render areas don't overlap.
++       * Metal does not.
++       * The render pass can also overlap with other work if that's outside
++       * the render area so we need a barrier for all stages unfortunately. */
++      cmd->barrier.pending.after |= MTL_STAGE_ALL;
++      cmd->barrier.pending.before |= MTL_STAGE_FRAGMENT;
++   }
++
+    /* renderTargetWidth/Height doesn't seem to guarantee
+     * that the attachments won't get touched outside the area
+     * so just checking for offset = 0 doesn't cut it. */
+@@ -628,6 +638,16 @@ kk_CmdEndRendering2KHR(VkCommandBuffer commandBuffer,
+ 
+    kk_apply_attachment_store_ops(cmd, false);
+ 
++   if (render->flags & VK_RENDERING_SUSPENDING_BIT) {
++      /* We assume suspending render passes are at the end of the command buffer
++       * so avoid adding pending stages which would force us to create a compute
++       * encoder. Hopefully we'll be able to properly support suspend+resume at
++       * some point which will make this barrier obsolete. */
++      mtl_barrier_after_stages(cmd->metal.render, MTL_STAGE_FRAGMENT,
++                               MTL_STAGE_FRAGMENT,
++                               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   }
++
+    /* Clean up previous encoder */
+    cs_end(cmd);
+    mtl_release(cmd->state.gfx.render_pass_descriptor);
+@@ -637,11 +657,26 @@ kk_CmdEndRendering2KHR(VkCommandBuffer commandBuffer,
+        (VK_RENDERING_SUSPENDING_BIT | VK_RENDERING_CUSTOM_RESOLVE_BIT_EXT))
+       need_meta_resolve = false;
+ 
++   if (need_meta_resolve ||
++       (render->flags & VK_RENDERING_CUSTOM_RESOLVE_BIT_EXT)) {
++      cmd->barrier.pending.after |= MTL_STAGE_FRAGMENT;
++      cmd->barrier.pending.before |= MTL_STAGE_FRAGMENT;
++   }
++
++   bool rendering_to_whole_framebuffer = render->rendering_to_whole_framebuffer;
+    memset(render, 0, sizeof(*render));
+ 
+    if (need_meta_resolve) {
+       kk_meta_resolve_rendering(cmd, &vk_render);
+    }
++
++   if (!rendering_to_whole_framebuffer) {
++      /* The render pass could overlap with other work as long as the render
++       * area doesn't overlap with read/writes from that work.
++       * We need a barrier in Metal. */
++      cmd->barrier.pending.after |= MTL_STAGE_FRAGMENT;
++      cmd->barrier.pending.before |= MTL_STAGE_ALL;
++   }
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -967,6 +1002,9 @@ kk_flush_render_pass(struct kk_cmd_buffer *cmd)
+          kk_apply_attachment_store_ops(cmd, true);
+       }
+ 
++      mtl_barrier_after_stages(cmd->metal.render, MTL_STAGE_FRAGMENT,
++                               MTL_STAGE_FRAGMENT,
++                               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+       cs_end(cmd);
+       kk_cmd_buffer_dirty_all_gfx(cmd);
+       cmd->state.gfx.need_to_start_render_pass = true;
+@@ -1053,20 +1091,35 @@ kk_heap(struct kk_cmd_buffer *cmd)
+ 
+    /* We need to free all allocations after each command buffer execution */
+    if (!cmd->uses_heap) {
++      /* Wait for the stages that use the heap in other command buffers. */
++      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
++      mtl_barrier_after_queue_stages(enc, MTL_STAGE_DISPATCH | MTL_STAGE_VERTEX,
++                                     MTL_STAGE_DISPATCH,
++                                     MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++      enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
++      if (used_stages & MTL_STAGE_DISPATCH)
++         mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
++                                          MTL_STAGE_DISPATCH,
++                                          MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
+       uint64_t addr = dev->heap->gpu;
+ 
+       /* Zeroing the allocated index frees everything. Force compute encoder
+        * since this path is only taken by tessellation, GS and unroll, which
+        * already force a compute encoder break */
+-      mtl_compute_encoder *encoder = cs_get_compute(cmd);
+-      kk_cmd_write(cmd, (struct libkk_imm_write){
+-                           addr + offsetof(struct poly_heap, bottom), 0});
++      libkk_write_u32(cmd, kk_grid_1d(1), true,
++                      addr + offsetof(struct poly_heap, bottom), 0u);
+ 
+-      /* Ensure heap is set to 0 before we allocate anything. */
+-      mtl_barrier_after_encoder_stages(encoder, MTL_STAGE_DISPATCH,
++      mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
+                                        MTL_STAGE_DISPATCH,
+                                        MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
++      /* Ensure heap is set to 0 before we allocate anything. */
++      mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
++                               MTL_STAGE_DISPATCH | MTL_STAGE_VERTEX,
++                               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
+       cmd->uses_heap = true;
+    }
+ 
+@@ -1617,6 +1670,13 @@ kk_predicate_draws(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+          in_addr = patched.gpu;
+          in_stride_el = out_stride_el;
+       }
++
++      /* Make the indirect commands visible for future compute work.
++       * There will be a future barrier that makes it visible for the vertex
++       * stage. */
++      mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++                                       MTL_STAGE_DISPATCH,
++                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+    }
+ 
+    data->indirect_command.addr = patched.gpu;
+@@ -1682,6 +1742,12 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    kk_set_unrolled_draw(cmd, data, u_decomposed_prim(data->prim),
+                         out_draws.gpu);
+ 
++   /* Intra-encoder barrier in case there's more pre-draw compute work after
++    * this. */
++   mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++                                    MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
+    return true;
+ }
+ 
+@@ -1717,6 +1783,12 @@ kk_unroll_adjacency(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ 
+    kk_set_unrolled_draw(cmd, data, u_reduced_prim(data->prim), out_draws.gpu);
+ 
++   /* Intra-encoder barrier in case there's more pre-draw compute work after
++    * this. */
++   mtl_barrier_after_encoder_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++                                    MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
+    return true;
+ }
+ 
+@@ -2088,6 +2160,8 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+    uint64_t state = gfx->per_draw_data.tess_params;
+    struct kk_tess_info info = gfx->tess.info;
+ 
++   mtl_compute_encoder *enc = cs_get_compute(cmd);
++
+    /* Setup grids */
+    if (kk_grid_is_indirect(draw.grid)) {
+       struct libkk_tess_setup_indirect_args args = {
+@@ -2107,6 +2181,9 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+       }
+ 
+       libkk_tess_setup_indirect_struct(cmd, kk_grid_1d(1), true, args);
++      mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
++                                       MTL_STAGE_DISPATCH,
++                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+       uint32_t grid_stride = sizeof(uint32_t) * 3;
+       grid_vs = kk_grid_indirect(gfx->tess.indirect_ptr.gpu + 0u * grid_stride);
+@@ -2123,16 +2200,14 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+    }
+ 
+    /* First launch the VS and TCS */
+-
+-   mtl_compute_encoder *enc = cs_get_compute(cmd);
+    {
+       mtl_compute_pipeline_state *pipeline = vs->pipeline.gfx.pre_render[0];
+       struct mtl_size local_size = {KK_POLY_WG_SIZE, 1, 1};
++      mtl_compute_set_pipeline_state(enc, pipeline);
++      kk_dispatch_compute(enc, grid_vs, local_size);
+       mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
+                                        MTL_STAGE_DISPATCH,
+                                        MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+-      mtl_compute_set_pipeline_state(enc, pipeline);
+-      kk_dispatch_compute(enc, grid_vs, local_size);
+    }
+    {
+       mtl_compute_pipeline_state *pipeline = vs->pipeline.gfx.pre_render[1];
+@@ -2141,18 +2216,23 @@ kk_launch_tess(struct kk_cmd_buffer *cmd, struct kk_draw_data draw)
+        * empty data. We set restart to true to avoid unroll. */
+       if (grid_tcs.mode == KK_GRID_DIRECT && grid_tcs.size.x == 0u)
+          return (struct kk_draw_data){.grid = kk_grid_1d(0u)};
++
++      mtl_compute_set_pipeline_state(enc, pipeline);
++      kk_dispatch_compute(enc, grid_tcs, local_size);
+       mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
+                                        MTL_STAGE_DISPATCH,
+                                        MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+-      mtl_compute_set_pipeline_state(enc, pipeline);
+-      kk_dispatch_compute(enc, grid_tcs, local_size);
+    }
+ 
+    /* First generate counts, then prefix sum them, and then tessellate. */
+    libkk_tessellate(cmd, grid_tess, true, info.mode, POLY_TESS_MODE_COUNT,
+                     state);
++   mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH, MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+    libkk_prefix_sum_tess(cmd, kk_grid_1d(1024u), true, state);
++   mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH, MTL_STAGE_DISPATCH,
++                                    MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+    libkk_tessellate(cmd, grid_tess, true, info.mode, POLY_TESS_MODE_WITH_COUNTS,
+                     state);
+@@ -2215,9 +2295,15 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
+ 
+    enum mesa_prim mode = kk_gs_in_prim(cmd);
+ 
++   mtl_compute_encoder *enc = cs_get_compute(cmd);
++
+    if (restart) {
+       draw = kk_draw_without_restart(cmd, data, draw);
+       mode = u_decomposed_prim(mode);
++
++      mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
++                                       MTL_STAGE_DISPATCH,
++                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+    }
+ 
+    if (kk_grid_is_indirect(draw.grid)) {
+@@ -2258,7 +2344,6 @@ kk_launch_gs_prerast(struct kk_cmd_buffer *cmd,
+     * pipelines */
+    uint32_t pre_render_count = vs->pipeline.gfx.pre_render_count;
+    struct mtl_size local_size = {KK_POLY_WG_SIZE, 1, 1};
+-   mtl_compute_encoder *enc = cs_get_compute(cmd);
+ 
+    /* KK_WORKAROUND_19 */
+    if (!(pdev->settings.disabled_workarounds & BITFIELD64_BIT(19)))
+@@ -2343,6 +2428,7 @@ static void
+ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+ {
+    struct vk_dynamic_graphics_state *dyn = &cmd->vk.dynamic_graphics_state;
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
+ 
+    kk_flush_gfx_state(cmd);
+ 
+@@ -2352,26 +2438,80 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+       dyn->rs.provoking_vertex == VK_PROVOKING_VERTEX_MODE_FIRST_VERTEX_EXT;
+ 
+    /* Convert to indirect and process predicates. Skip draw if we fail. */
++   bool draw_was_predicated = data->predicate_count > 0;
+    if (data->predicate_count > 0 && !kk_predicate_draws(cmd, data))
+       return;
+ 
+    bool tess = cmd->state.shaders[MESA_SHADER_TESS_EVAL];
+    bool geom = cmd->state.shaders[MESA_SHADER_GEOMETRY];
++   bool fs = cmd->state.shaders[MESA_SHADER_FRAGMENT];
++
++   bool draw_requires_unroll = requires_unroll(cmd, data);
++   if (draw_requires_unroll || mesa_prim_has_adjacency(data->prim) || tess ||
++       geom) {
++      /* Do a barrier here because the vertex shader is now executed as a
++       * compute shader or relies on work that comes from a compute shader.
++       * We want to avoid emitting MTL_STAGE_DISPATCH for regular
++       * VK_PIPELINE_STAGE_VERTEX_SHADER and
++       * VK_PIPELINE_STAGE_VERTEX_ATTRIBUTE_BIT barriers. Make sure any changes
++       * to the vertex/index buffers are visible to compute shaders. We can use
++       * the emulated dependency chains here. */
++
++      /* Make sure we have interrupted the render pass. */
++      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
++
++      enum mtl_stages stages =
++         MTL_STAGE_VERTEX |
++         cmd->barrier.chained_stages[mtl_stage_to_index(MTL_STAGE_VERTEX)];
++      mtl_barrier_after_queue_stages(enc, stages, MTL_STAGE_DISPATCH,
++                                     MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++      enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
++      if (stages & used_stages) {
++         /* Compute or copy was in the chained stages, and we had compute/copy
++          * work in the encoder. */
++         mtl_barrier_after_encoder_stages(enc, stages & used_stages,
++                                          MTL_STAGE_DISPATCH,
++                                          MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++      }
++   }
+ 
+    /* Unroll geometry. Skip draw if we fail. */
+-   if (requires_unroll(cmd, data) && !kk_unroll_geometry(cmd, data))
++   if (draw_requires_unroll && !kk_unroll_geometry(cmd, data))
+       return;
+ 
+    if (!geom && mesa_prim_has_adjacency(data->prim) &&
+        !kk_unroll_adjacency(cmd, data))
+       return;
+ 
++   if (draw_requires_unroll || mesa_prim_has_adjacency(data->prim) ||
++       draw_was_predicated) {
++      /* Make the unrolled geometry or the indirect command visible to the
++       * vertex stage. Do this even when TESS/GS is active because that might
++       * execute as a Metal VS. */
++      struct mtl_compute_encoder *enc = cs_get_compute(cmd);
++      mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
++                               MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
++                               MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++      /* There might be more compute work because of tess or geometry shaders. */
++      mtl_barrier_after_encoder_stages(enc, MTL_STAGE_DISPATCH,
++                                       MTL_STAGE_DISPATCH,
++                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   }
++
+    /* Patch lists do not restart, so only a GS fed by the input assembly needs
+     * its restarts unrolled. The unroll kernel reads an indirect draw. */
+    bool gs_restart = geom && !tess && data->restart && data->indexed;
+    if (gs_restart && !kk_convert_to_indirect_draw(cmd, data))
+       return;
+ 
++   if (fs)
++      kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_FRAGMENT);
++
++   /* Only clear VERTEX chain stages after unroll and emulated stage barrier.
++    * So we can use the chained stages there. */
++   kk_cmd_barrier_chain_clear_stage(cmd, MTL_STAGE_VERTEX);
++
+    for (uint32_t i = 0; i < data->draw_count; i++) {
+       struct kk_draw_data draw_data = build_draw_data(cmd, data, i);
+ 
+@@ -2384,6 +2524,13 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+       if (geom)
+          draw_data = kk_launch_gs_prerast(cmd, data, draw_data, gs_restart);
+ 
++      if (tess || geom) {
++         mtl_compute_encoder *enc = cs_get_compute(cmd);
++         mtl_barrier_after_stages(enc, MTL_STAGE_DISPATCH,
++                                  kk_enabled_stages(dev),
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++      }
++
+       /* TODO_KOSMICKRISP Remove this once unroll, tess and any compute does not
+        * split render pass */
+       if (cmd->state.gfx.need_to_start_render_pass)
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 9950b19..db22f24 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -468,6 +468,13 @@ kk_device_make_resources_resident(struct kk_device *dev)
+    simple_mtx_unlock(&dev->residency_set.mutex);
+ }
+ 
++enum mtl_stages
++kk_enabled_stages(struct kk_device *dev)
++{
++   /* Check whether ray tracing, mesh shaders or sparse are enabled when we support those. */
++   return MTL_STAGE_VERTEX | MTL_STAGE_FRAGMENT | MTL_STAGE_DISPATCH | MTL_STAGE_BLIT;
++}
++
+ /* VK_EXT_debug_utils */
+ VKAPI_ATTR VkResult VKAPI_CALL
+ kk_SetDebugUtilsObjectNameEXT(VkDevice device,
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index e3795ba..617121c 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -126,6 +126,8 @@ void kk_device_remove_buffer_from_residency_set(struct kk_device *dev,
+                                                 mtl_buffer *buffer);
+ void kk_device_make_resources_resident(struct kk_device *dev);
+ 
++enum mtl_stages kk_enabled_stages(struct kk_device *dev);
++
+ /* Required to create a sampler */
+ mtl_sampler *kk_sampler_create(struct kk_device *dev,
+                                const struct mtl_sampler_packed *packed);
+diff --git a/src/kosmickrisp/vulkan/kk_event.c b/src/kosmickrisp/vulkan/kk_event.c
+index 3e6db31..5df8a61 100644
+--- a/src/kosmickrisp/vulkan/kk_event.c
++++ b/src/kosmickrisp/vulkan/kk_event.c
+@@ -7,6 +7,8 @@
+ 
+ #include "kk_event.h"
+ 
++#include "kosmickrisp/bridge/mtl_encoder.h"
++#include "kosmickrisp/bridge/vk_to_mtl_map.h"
+ #include "kk_bo.h"
+ #include "kk_cmd_buffer.h"
+ #include "kk_device.h"
+@@ -95,7 +97,25 @@ kk_CmdSetEvent2(VkCommandBuffer commandBuffer, VkEvent _event,
+ {
+    VK_FROM_HANDLE(kk_event, event, _event);
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+-   kk_cmd_write(cmd, (struct libkk_imm_write){event->addr, VK_EVENT_SET});
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++
++   enum mtl_stages after_stages = 0u;
++   enum mtl_stages before_stages = 0u;
++   vk_dependency_info_to_mtl(pDependencyInfo, &after_stages, &before_stages,
++                             dev->vk.enabled_features.conditionalRendering);
++
++   if (pDependencyInfo->dependencyFlags &
++          VK_DEPENDENCY_ASYMMETRIC_EVENT_BIT_KHR ||
++       before_stages == 0u) {
++      /* Second half runs in CmdWaitEvents with the write in the middle. */
++      before_stages = MTL_STAGE_DISPATCH;
++   }
++
++   after_stages |=
++      kk_cmd_add_chained_barrier_stages(cmd, after_stages, before_stages);
++   kk_cmd_barrier(cmd, after_stages, before_stages);
++
++   libkk_write_u32(cmd, kk_grid_1d(1), true, event->addr, VK_EVENT_SET);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -104,7 +124,14 @@ kk_CmdResetEvent2(VkCommandBuffer commandBuffer, VkEvent _event,
+ {
+    VK_FROM_HANDLE(kk_event, event, _event);
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+-   kk_cmd_write(cmd, (struct libkk_imm_write){event->addr, VK_EVENT_RESET});
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++
++   enum mtl_stages stages = vk_pipeline_stages_to_mtl_stages(
++      stageMask, true, dev->vk.enabled_features.conditionalRendering);
++   stages |= kk_cmd_add_chained_barrier_stages(cmd, stages, MTL_STAGE_DISPATCH);
++   kk_cmd_barrier(cmd, stages, MTL_STAGE_DISPATCH);
++
++   libkk_write_u32(cmd, kk_grid_1d(1), true, event->addr, VK_EVENT_RESET);
+ }
+ 
+ VKAPI_ATTR void VKAPI_CALL
+@@ -112,5 +139,22 @@ kk_CmdWaitEvents2(VkCommandBuffer commandBuffer, uint32_t eventCount,
+                   const VkEvent *pEvents,
+                   const VkDependencyInfo *pDependencyInfos)
+ {
+-   /* We do nothing, event should already be set by the time we are here. */
++   VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
++   struct kk_device *dev = kk_cmd_buffer_device(cmd);
++   enum mtl_stages before_stages = 0u;
++
++   for (uint i = 0u; i < eventCount; i++) {
++      if (!(pDependencyInfos[i].dependencyFlags &
++            VK_DEPENDENCY_ASYMMETRIC_EVENT_BIT_KHR))
++         continue;
++
++      enum mtl_stages before_stages_event = 0u;
++      vk_dependency_info_to_mtl(&pDependencyInfos[i], NULL,
++                                &before_stages_event,
++                                dev->vk.enabled_features.conditionalRendering);
++      before_stages |= before_stages_event;
++   }
++
++   if (before_stages != 0u)
++      kk_cmd_barrier(cmd, MTL_STAGE_DISPATCH, before_stages);
+ }
+diff --git a/src/kosmickrisp/vulkan/kk_query_pool.c b/src/kosmickrisp/vulkan/kk_query_pool.c
+index 30b2a90..9d4069b 100644
+--- a/src/kosmickrisp/vulkan/kk_query_pool.c
++++ b/src/kosmickrisp/vulkan/kk_query_pool.c
+@@ -277,6 +277,27 @@ kk_mv_query_count(struct kk_cmd_buffer *cmd)
+    return render->view_mask ? util_bitcount(render->view_mask) : 1;
+ }
+ 
++static enum mtl_stages
++kk_query_stages(struct kk_query_pool *pool)
++{
++   enum mtl_stages stages = 0u;
++
++   /* The resolveCounterHeap runs on the blit stage and it needs to be available
++    * for the compute job to copy results to the bo. */
++   if (kk_pool_is_ts(pool))
++      stages |= MTL_STAGE_BLIT;
++
++   /* kk_cmd_write executions for query availability, timestamps or
++    * CopyQueryResults. */
++   stages |= MTL_STAGE_DISPATCH;
++
++   /* Occlusion queries */
++   if (kk_pool_is_oq(pool))
++      stages |= MTL_STAGE_FRAGMENT;
++
++   return stages;
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ kk_CmdResetQueryPool(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+                      uint32_t firstQuery, uint32_t queryCount)
+@@ -292,7 +313,45 @@ kk_CmdResetQueryPool(VkCommandBuffer commandBuffer, VkQueryPool queryPool,
+    if (util_dynarray_num_elements(&cmd->ts_resolves, struct kk_ts_resolve) > 0)
+       cs_end(cmd);
+ 
++   /* The Vulkan spec section on vkCmdResetQueryPool states:
++    * This command defines an execution dependency between other query commands
++    * that reference the same query.
++    *
++    * The first synchronization scope includes all commands which reference
++    * the queries in queryPool indicated by firstQuery and queryCount that
++    * occur earlier in submission order.
++    *
++    * The second synchronization scope includes all commands which reference
++    * the queries in queryPool indicated by firstQuery and queryCount that
++    * occur later in submission order.
++    *
++    * The operation of this command happens after the first scope and happens
++    * before the second scope. */
++
++   struct mtl_compute_encoder *encoder = cs_get_compute(cmd);
++   enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
++   enum mtl_stages query_stages = kk_query_stages(pool);
++
++   mtl_barrier_after_queue_stages(encoder, query_stages, MTL_STAGE_DISPATCH,
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++   if (query_stages & used_stages) {
++      mtl_barrier_after_encoder_stages(encoder, query_stages & used_stages,
++                                       MTL_STAGE_DISPATCH,
++                                       MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   }
++
+    emit_zero_queries(cmd, pool, firstQuery, queryCount, false);
++
++   if (query_stages & MTL_STAGES_ALL_COMPUTE_ENCODER) {
++      mtl_barrier_after_encoder_stages(
++         encoder, MTL_STAGE_DISPATCH,
++         query_stages & MTL_STAGES_ALL_COMPUTE_ENCODER,
++         MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   }
++
++   mtl_barrier_after_stages(encoder, MTL_STAGE_DISPATCH, query_stages,
++                            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ }
+ 
+ typedef struct {
+@@ -570,10 +629,18 @@ kk_CmdCopyQueryPoolResultsToMemoryKHR(
+    if (util_dynarray_num_elements(&cmd->ts_resolves, struct kk_ts_resolve) > 0)
+       cs_end(cmd);
+ 
++   enum mtl_stages after_stages = kk_query_stages(pool);
++
++   /* We have no way to check availability of query results, so always sync. */
+    mtl_compute_encoder *encoder = cs_get_compute(cmd);
+-   /* The resolveCounterHeap runs on the blit stage and it needs to be available
+-    * for the compute job to copy results to the bo. */
+-   mtl_barrier_after_queue_stages(encoder, MTL_STAGE_BLIT, MTL_STAGE_DISPATCH, MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   mtl_barrier_after_queue_stages(encoder, after_stages, MTL_STAGE_DISPATCH,
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++   enum mtl_stages used_stages = mtl_compute_used_stages(cmd->metal.compute);
++   if (used_stages & after_stages)
++      mtl_barrier_after_encoder_stages(
++         encoder, after_stages & MTL_STAGES_ALL_COMPUTE_ENCODER,
++         MTL_STAGE_DISPATCH, MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+    struct kk_bo *results_bo =
+       kk_pool_is_oq(pool) ? dev->occlusion_queries.bo : pool->bo;
+@@ -589,4 +656,13 @@ kk_CmdCopyQueryPoolResultsToMemoryKHR(
+       .reports_per_query = kk_reports_per_query(pool),
+    };
+    libkk_copy_queries_struct(cmd, kk_grid_1d(queryCount), false, args);
++
++   enum mtl_stages enabled_stages = kk_enabled_stages(dev);
++   mtl_barrier_after_encoder_stages(
++      cmd->metal.compute, MTL_STAGE_DISPATCH,
++      enabled_stages & MTL_STAGES_ALL_COMPUTE_ENCODER,
++      MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   mtl_barrier_after_stages(cmd->metal.compute, MTL_STAGE_DISPATCH,
++                            enabled_stages,
++                            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ }
