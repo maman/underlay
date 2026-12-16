@@ -15,6 +15,7 @@ for i in "${!source[@]}"; do
     file=${source[i]}
     [[ ${sha256sums[i]} =~ ^[a-f0-9]{64}$ ]] || fail "invalid digest for $file"
     case "$file" in
+        *::https://*) [[ -n $cache ]] || continue; file=$cache/${file%%::*} ;;
         https://*) [[ -n $cache ]] || continue; file=$cache/${file##*/} ;;
         *.patch) patches+=("$file") ;;
     esac
@@ -23,7 +24,8 @@ done
 series=$(printf '%s\n' "${patches[@]}")
 [[ $series == "$(printf '%s\n' *.patch | LC_ALL=C sort)" ]] || fail "unlisted or misordered patch"
 [[ $series == "$(sed -n 's|^ *git apply \.\./\(.*\.patch\)$|\1|p' PKGBUILD)" ]] || fail "prepare order differs from source"
-grep -Fxq "_kernel=$pkgver-$pkgrel" ../underlay-camera/PKGBUILD || fail "update the camera module recipe and pkgrel"
+grep -Fq 'M="$srcdir/v4l2loopback-${_loopbackver}" modules' PKGBUILD || fail "camera module is not built with the kernel"
+grep -Fq 'INSTALL_MOD_DIR=updates/underlay' PKGBUILD || fail "camera module is not packaged"
 echo "kernel: $pkgver-$pkgrel, ${#patches[@]} patches, recipe verified"
 [[ -n $cache ]] || exit 0
 
