@@ -237,7 +237,7 @@ fi
 sign=(-s "${SIGN_IDENTITY:--}" -f)
 [ -n "${SIGN_KEYCHAIN:-}" ] && sign+=(--keychain "$SIGN_KEYCHAIN")
 [ -n "${SIGN_RUNTIME:-}" ] && sign+=(--options runtime --timestamp)
-for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay"; do
+for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/Helpers/underlay-usb"; do
     codesign "${sign[@]}" "$f"
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
