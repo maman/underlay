@@ -26,10 +26,12 @@ On the Mac:
 - Go
 - Homebrew packages: `meson ninja pkgconf llvm lld libepoxy vulkan-loader
   vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator
-  libclc lua zstd`
+  libclc lua zstd acpica`
 
-For the guest kernel and packages, use an arm64 Linux machine with
-Docker and GnuPG. The build runs inside an Arch Linux ARM container.
+For the guest kernel and packages:
+
+- A machine running Arch Linux ARM with `base-devel`. An existing
+  Underlay guest works.
 
 ## Host components
 
@@ -41,6 +43,15 @@ project at a pinned commit. The first build takes about ten minutes.
 vendor/build.sh           # libkrun, virglrenderer and KosmicKrisp into target/vendor/
 vendor/build.sh libkrun   # rebuild one of them after changing its patches
 ```
+
+The libkrun build also builds its EFI firmware from the pinned EDK2 source,
+with `patches/edk2` applied. Krun's EFI uses the physical timer because HVF's
+virtual timer stalls firmware running at EL2 with nested virtualization
+([Apple FB21649319](https://lists.nongnu.org/archive/html/qemu-devel/2026-04/msg05889.html)).
+The build embeds `target/vendor/prefix/share/underlay/KRUN_EFI.fd` through
+`KRUN_EDK2_BINARY_PATH`, rather than libkrun's bundled firmware. To rebuild
+only the firmware, run `vendor/build.sh edk2`; rebuild libkrun afterward to
+embed it in the library.
 
 Then build `underlayd` and the app:
 
@@ -55,8 +66,7 @@ macOS requires before a process may create a virtual machine.
 
 ```sh
 host/.build/release/Underlay --underlayd target/release/underlayd [--windowed] -- \
-    --kernel Image --disk disk.img --cmdline "console=hvc0 $ARGUMENTS rw" \
-    --share-ro underlay-kit=KIT --net gvproxy.sock
+    --disk disk.img --net gvproxy.sock
 ```
 
 Arguments after `--` are passed to `underlayd`. The app adds a
@@ -65,18 +75,16 @@ service.
 
 | App option | Effect |
 |---|---|
-| `--windowed` | Starts in a window with a compact native toolbar. Press ⌃⌥⌘W to enter or exit full screen without restarting the VM. In a bundled run it opens the machine library, shared folders and resources. A standalone developer run has a performance monitor button. The pointer stays with macOS and is sent to the guest as an absolute pointer. |
+| `--windowed` | Runs in a window. The pointer stays with macOS and is sent to the guest as an absolute pointer. |
 | `--background` | Starts behind other applications |
-| `--onboarding` | Shows the library as a new installation does |
-| `--start` | From the bundle: starts the machine last chosen without showing the library |
-| `--new` | From the bundle: opens the library asking for a new machine |
-| `--ui-snapshots DIR` | Writes images of the library in each of its states and of the shortcut overlay without starting a guest |
+| `--onboarding` | Shows the first-run window as a new installation does |
+| `--ui-snapshots DIR` | Writes images of the first-run pages, settings tabs and shortcut overlay without starting a guest |
 | `--build-image DISK` | Builds a machine's disk from the terminal, as the first run does |
-| `--pack-image` | Compresses the kernel image with LZFSE for inclusion in a bundle |
+| `--pack-image` | Compresses a disk image with LZFSE for inclusion in a bundle |
 
 | `underlayd` option | Effect |
 |---|---|
-| `--kernel Image [--initrd FILE]` | The kernel is required for every boot. Supply an initramfs for the builder or an encrypted disk. |
+| `--kernel Image [--initrd FILE]` | Boots a kernel directly instead of through the firmware |
 | `--pace guest` | Uses the guest's own vblank timer instead of host pacing |
 | `--share-owner UID:GID` | Sets the owner that shared files have in the guest |
 | `--disk-key-file FILE`, `--disk-pass-file FILE` | Answers disk unlock requests without the app |
@@ -87,86 +95,58 @@ each build.
 
 ## Guest packages
 
-Run the same two Linux jobs as the release workflow from the repository
-root. Each job gets a fresh container. The second uses the first job's
-matching kernel and headers to compile the camera module.
+Build the guest packages with `makepkg` on Arch Linux ARM. Build the
+sandbox drivers in Ubuntu 24.04 first so they link against the libraries
+available in core24. Run each command from the repository root:
 
 ```sh
-mkdir -p target/guest
-sudo guest/build.sh container
-for job in kernel packages; do
-    sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out alarm /src/guest/build.sh "$job"
-done
-(cd target/guest && sha256sum -c SHA256SUMS)
+(cd guest/kernel && makepkg -s)          # linux-underlay
+(cd guest/mesa && makepkg -s)            # mesa with patched Zink
+(cd guest/underlay-agent && makepkg -s)  # underlay-agent, built from the workspace
+docker run --rm -v "$PWD":/src:ro -v "$PWD/guest/underlay-guest":/out \
+    ubuntu:24.04 /src/guest/build.sh sandbox
+(cd guest/underlay-guest && makepkg --nodeps)
 ```
 
-Transfer `Image`, `builder.img`, `unlock.img`, `SHA256SUMS` and `pkgs/`
-from `target/guest` to the Mac. The packages are `linux-underlay`,
-`underlay-agent`, `underlay-guest` and `underlay-camera`. Keep headers
-in the Linux build directory. Run `shasum -a 256 -c SHA256SUMS` beside
-the copied files.
+The kernel build also produces the `Image` file that the image builder
+boots.
+
+The package build also includes the disabled-by-default
+[KWin pointer integration](pointer.md). To build it separately,
+run `(cd guest/underlay-pointer && makepkg -s)`.
 
 ## Disk images
 
-The builder creates the filesystem inside a VM. The app supplies its own
-kernel and uses a second initramfs to open encrypted disks. To rebuild
-just these images on Arch Linux ARM, use the matching `linux-underlay`
-kernel and the exact `underlay-agent` binary from the kit. Install
-`mkinitcpio`, `cryptsetup`, `e2fsprogs`, `gnupg`, `libarchive`, `curl`,
-`iproute2`, `util-linux`, `zstd` and `qemu-img` in the build environment.
+macOS cannot write ext4 or chroot into a Linux tree, so images are built
+inside a VM. The builder is a small initramfs made on Arch Linux ARM:
 
 ```sh
+# On Arch Linux ARM, with linux-underlay, dosfstools and gnupg installed:
 guest/image/make-builder.sh builder.img
-guest/unlock/build.sh unlock.img
 ```
 
 With the kernel's `Image`, `builder.img` and a directory that contains
 the built packages, an image can be built on the Mac:
 
 ```sh
-dist/build-image.sh -k Image -i builder.img -p pkgs/ -o disk.img [-c config-directory]
+dist/build-image.sh -k Image -i builder.img -p pkgs/ -o disk.img [-c image.conf]
 ```
 
 `image.conf` sets the host name, an account, additional packages or a
 root SSH key. The available settings are listed at the top of
-`guest/image/build-image.sh`. `DISTRO=fedora`, `ubuntu` or `debian` there
-builds that distribution from its official image instead, and
-`DISTRO=disk` with `SOURCE=FILE` imports a disk image placed beside
-`image.conf`; `guest/image/import-image.sh` lists what those take. Beside
-every image the script writes `disk.img.conf`, with the kernel
-arguments the image boots with:
+`guest/image/build-image.sh`. An image built with an SSH key has sshd
+enabled. Images built by the app do not.
 
-```sh
-ARGUMENTS=$(sed -n 's/^arguments=//p' disk.img.conf)
-underlayd --kernel Image --disk disk.img --cmdline "console=hvc0 $ARGUMENTS rw" \
-    --share-ro underlay-kit=KIT ...
-```
-
-The kit is made from the same package directory, on the Mac or on Linux:
-
-```sh
-guest/kit/build.sh pkgs/ KIT Image
-```
-
-An image built with an SSH key has sshd enabled. Images built by the app
-do not.
-
-Rebuild both initramfs images when the kernel, agent or their hooks
-change. The bundle verifies the required hooks, module paths and exact
-agent binary in each image.
-
-For an unlock smoke test, run `guest/unlock/test-image.sh fixture.img`
-as root in a disposable Arch Linux ARM VM with loop and dm-crypt support.
-Copy the fixture to the Mac. Run
-`guest/unlock/test.sh fixture.img Image unlock.img` to test a working key,
-passphrase fallback, cancellation, bad credentials and a mismatched UUID.
-The fixture uses public test credentials and contains only a minimal init.
+`builder.img` needs rebuilding only for a new kernel or a change to its
+initcpio hooks. The build script itself is taken from the checkout on
+each run.
 
 ## App bundle
 
 ```sh
-dist/bundle.sh -k Image -b builder.img -u unlock.img -p pkgs
-dist/dmg.sh  # target/Underlay.dmg
+dist/bundle.sh -k Image -b builder.img -p pkgs   # target/Underlay.app, about 160 MB
+dist/bundle.sh -i disk.img -p pkgs               # with a finished image inside, about 630 MB
+dist/dmg.sh                                      # target/Underlay.dmg
 ```
 
 The bundle contains:
@@ -176,8 +156,9 @@ The bundle contains:
 - the vendored libraries and every non-system library they load, with
   install names rewritten to `@rpath`
 - the Vulkan driver manifest
-- the shared guest kit, including modules matched to the kernel
-- the compressed kernel, image builder and unlock initramfs
+- the guest packages as a pacman repository, generated by `dist/repo.py`
+- either the image builder (`-k` and `-b`) or a compressed disk image
+  (`-i`)
 
 `-s DIR` adds a starter shader log, which lets a new installation warm
 Metal's shader cache before the desktop starts.
@@ -188,24 +169,27 @@ Releases are built by `.github/workflows/build.yml` on GitHub's runners,
 from the repository alone:
 
 1. On Linux (arm64), `guest/build.sh` builds the kernel, the guest
-   packages and both initramfs images in Arch Linux ARM containers. The
-   kernel and header packages are cached until `guest/kernel` changes.
+   packages and the image builder in an Arch Linux ARM container, with
+   the sandbox drivers built separately in Ubuntu 24.04. The
+   kernel package is cached until `guest/kernel` changes.
 2. On macOS 26, the oldest release the app runs on, the workflow builds
    the libraries, `underlayd` and the app, bundles them with the Linux
    parts and makes `Underlay.dmg`. It then checks that every library in
    the image loads and that nothing in it requires a newer macOS.
 
-To release, set the version in `Cargo.toml`, push, and push a tag:
+To release, set the version in `Cargo.toml` using
+`<upstream version>-patched.<patch number>`, push, and push the matching
+tag:
 
 ```sh
-git tag v0.1.3 && git push origin v0.1.3
+git tag v0.2.0-patched.1 && git push origin v0.2.0-patched.1
 ```
 
 The workflow attaches the image to a draft release. Publish the draft
 when the run has passed:
 
 ```sh
-gh release edit v0.1.3 --draft=false --latest
+gh release edit v0.2.0-patched.1 --draft=false --latest
 ```
 
 Run by hand (`gh workflow run build.yml`), the workflow leaves the image
@@ -215,20 +199,32 @@ If the repository has the secrets `SIGN_P12` (a base64-encoded PKCS #12
 file) and `SIGN_P12_PASSWORD`, the bundle is signed with that
 certificate. macOS ties permissions such as Accessibility to the
 signature, so releases signed with one certificate keep them across
-updates. Without the secrets a branch build is signed ad hoc. A release
-tag in `seg6/underlay` fails if the certificate is missing. The project's
+updates. Without the secrets the bundle is signed ad hoc. The project's
 releases are signed with a self-signed certificate that exists only as
 those secrets. Its public half is `dist/release-signing.pem`:
 
 ```sh
-python3 dist/verify-bundle.py --release /Applications/Underlay.app
+codesign -d --extract-certificates /Applications/Underlay.app   # writes codesign0
+openssl x509 -inform der -in codesign0 -noout -fingerprint -sha256
+openssl x509 -in dist/release-signing.pem -noout -fingerprint -sha256
 ```
 
-This checks the app, helpers and libraries against the published certificate,
-checks the hypervisor entitlement and verifies the guest kit manifest.
-For a local ad hoc build, omit `--release`. Run `tests/bundle.sh PATH.app`
-to check rejection of a modified bundle and mismatched initramfs modules
-in a disposable copy.
+To have Apple notarize a build, sign it with a Developer ID and
+`SIGN_RUNTIME=1`, which turns on the hardened runtime, then submit and
+staple first the app and then the image:
+
+```sh
+SIGN_IDENTITY=<SHA-1> SIGN_RUNTIME=1 dist/bundle.sh ...
+ditto -c -k --keepParent target/Underlay.app target/Underlay.zip
+xcrun notarytool submit target/Underlay.zip --key KEY.p8 --key-id ID --issuer ISSUER --wait
+xcrun stapler staple target/Underlay.app
+dist/dmg.sh
+codesign -s <SHA-1> --timestamp target/Underlay.dmg
+xcrun notarytool submit target/Underlay.dmg --key KEY.p8 --key-id ID --issuer ISSUER --wait
+xcrun stapler staple target/Underlay.dmg
+```
+
+The self-signed certificate cannot be used with `SIGN_RUNTIME`.
 
 `dist/shaders.tar.zst` is the starter shader log that the workflow passes
 to `dist/bundle.sh -s`.
@@ -243,31 +239,24 @@ The website in `site/` is deployed to GitHub Pages by
 ## Tests and checks
 
 ```sh
-cargo test --workspace --locked
-cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test
+cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
-swift test --package-path host
-bash guest/tests/firstboot.sh
-bash guest/tests/kit.sh
-bash guest/tests/mount-shares.sh
 ```
 
-With the local vendor builds and a standalone app, run the driver and
-bundle checks. The bundle test injects failures in a temporary copy.
+On an EL2-capable Mac, check EFI boot against a powered-off Underlay disk:
 
 ```sh
-bash tests/bundle.sh target/Underlay.app
-bash tests/audio.sh
-bash tests/mesa/run.sh
-cargo test --release -p underlayd --locked -- --ignored --test-threads=1
+dist/test-efi.sh target/release/underlayd /path/to/disk.img \
+  target/vendor/prefix/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
 ```
 
-With cached bases and a matching kernel and kit, use `tests/platform.py`
-with `--check-kit --bridge` to test virtual displays and an isolated
-network. Use `tests/live_shares.py BASE IMAGE KIT` for busy folders,
-permission changes and restarts. See [first-run verification](first-run.md#verification)
-for physical checks. Verify a published build with the release certificate
-as described above.
+The test boots APFS clones with and without `--nested`. Each must reach the
+Linux disk-unlock request or guest-agent connection within 30 seconds. It
+rejects a fallback to non-nested mode, supplies no disk keys, and stops each
+VM before removing its clone. Logs remain under `target/efi-test.*`.
+This checks the EFI-to-Linux handoff; a full boot and a KVM guest still need
+separate runtime checks.
 
 ## Development options
 
@@ -281,6 +270,7 @@ as described above.
 | `UNDERLAY_UI=FIFO` | Reads interface actions from a FIFO, one per line, for scripted testing (`Remote.swift`) |
 | `UNDERLAY_SYNTH=FIFO` | Reads synthetic two-finger scroll strokes from a FIFO, as `scroll SECONDS RATE_HZ SPEED_MM_S [JITTER_MS]`. Real touches suspend it for three seconds. |
 | `UNDERLAY_INPUT_LOG=1` | Logs where pointer events are delivered and the trackpad's report rate |
+| `UNDERLAY_CAMERA_LOG=1` | Logs one line of counts, gaps and per-frame CPU time when a camera capture session ends, as [benchmarking.md](benchmarking.md) describes |
 | `UNDERLAY_TRACE_BRIDGE=1` | Logs every bridge message between the app and the guest's sessions |
 | `UNDERLAY_SLEEP_DRYRUN=1` | Logs what would put the Mac to sleep and wakes the guest two seconds later |
 | `UNDERLAY_PACE_EARLY_US`, `UNDERLAY_PACE_LEAD_US` | Tune when the guest is released relative to the display's vsync |

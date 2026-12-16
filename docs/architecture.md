@@ -12,11 +12,12 @@ reasons behind the larger choices are in [design.md](design.md).
 - [Display](#display)
 - [Input](#input)
 - [Sound](#sound)
+- [Camera](#camera)
 - [Power, sleep and the clock](#power-sleep-and-the-clock)
 - [Shared folders](#shared-folders)
 - [Host and guest integration](#host-and-guest-integration)
 - [Disk encryption](#disk-encryption)
-- [Machines and the first run](#machines-and-the-first-run)
+- [The virtual machine and the first run](#the-virtual-machine-and-the-first-run)
 - [Guest package updates](#guest-package-updates)
 - [Files on the Mac](#files-on-the-mac)
 
@@ -74,8 +75,7 @@ top-level directory.
 | `guest/kernel` | The `linux-underlay` package: Arch Linux ARM's kernel recipe with Underlay's configuration and patches |
 | `guest/underlay-agent` | The package for the agent, its systemd service and its initcpio hook |
 | `guest/underlay-guest` | The package that holds the guest's configuration |
-| `guest/image` | The image builder, which installs Arch Linux ARM, or another distribution's own image, onto a disk from inside a VM |
-| `guest/kit` | The guest kit: shared tools, kernel modules and early boot updates |
+| `guest/image` | The image builder, which installs Arch Linux ARM onto a disk from inside a VM |
 | `patches/` | The patch series for libkrun, virglrenderer and Mesa, described in [patches.md](patches.md) |
 | `vendor/build.sh` | Fetches those projects at pinned commits, applies the patches and builds them into `target/vendor/` |
 | `dist/` | Entitlements, code signing, and the scripts that build the image, the app bundle, the disk image and a release |
@@ -83,40 +83,48 @@ top-level directory.
 
 ## The guest
 
-Underlay builds Arch Linux ARM from its signed tarball and Fedora,
-Ubuntu and Debian from their cloud images. A user can also import a copy
-of an arm64 Linux disk. Each distribution manages its user packages.
+The guest's disk holds a stock Arch Linux ARM installation. Four packages
+are added to it:
+
+| Package | Contents |
+|---|---|
+| `linux-underlay` | The kernel, replacing the stock one, and the `v4l2loopback` module for the camera |
+| `mesa` | The guest OpenGL stack with [patched Zink](patches.md#guest-mesa-zink). Arch supplies the Venus Vulkan driver separately. |
+| `underlay-agent` | The agent, its service and the initcpio hook that unlocks an encrypted disk |
+| `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service and boot-time tuning |
 
 ### Boot
 
-The app unpacks the same kernel for every VM and launches `underlayd`
-with `--kernel Image --cmdline ...`. The builder records the root device,
-file system, subvolume and security module in `machine.conf`. The app
-persists these arguments in `machine.json`. A disk without boot metadata
-is left untouched. The old Arch EFI format has no automatic migration.
+An Arch guest boots through libkrun's embedded EDK2 firmware and systemd-boot
+from its own EFI system partition, as a physical machine would. The
+kernel belongs to the guest and is updated by pacman.
 
-The read-only `underlay-kit` share carries the matching modules, guest
-agent, settings and optional camera driver. Before udev loads modules,
-`underlay-kit.service` checks the kit version and installs any changes.
-The installer also labels files and loads the rules in `guest/kit/underlay.cil`
-on SELinux systems.
+The kernel boots without an initramfs. virtio-blk and ext4 are built in,
+so the kernel mounts the root filesystem itself. A second boot entry that
+uses the initramfs is kept for recovery and can be selected once with
+`bootctl set-oneshot arch-initramfs.conf`.
+
+Two units are adjusted to keep systemd from delaying the first second of
+boot. The ESP is mounted at `/boot` by `underlay-esp.service` instead of
+a mount unit, and `var-lib-machines.mount` is masked. The comments in
+`guest/underlay-guest` explain both.
+
+For kernel development, `underlayd --kernel Image --cmdline ...` boots a
+kernel directly, without firmware or an initramfs.
 
 ### Disk
 
-New Arch machines use ext4 on the entire sparse disk. Other images keep
-their existing partition layout. When the Mac enlarges the disk, the kit
-grows the last partition if necessary and extends the root filesystem.
+The disk is a sparse file with a GPT partition table: an EFI system
+partition and a root partition of the discoverable arm64 type. It takes
+only the space in use. When the file is enlarged on the Mac,
+`systemd-repart` extends the root partition and `systemd-growfs` extends
+the filesystem at the next boot.
 
 ## Display
 
-Each display assigned to Linux gets a virtio-gpu scanout. The app opens
-one window per scanout and passes a `--display` argument for each to
-`underlayd`.
-
-⌃⌥⌘W changes all Linux windows between full screen and windowed mode.
-The same views keep their scanouts, surfaces and input translators.
-The app restores each window’s placement, updates the notch information
-and reattaches display links without changing guest display modes.
+Each Mac display becomes a virtio-gpu scanout. The app opens one
+full-screen window per display and passes a `--display` argument for each
+to `underlayd`.
 
 ### Rendering
 
@@ -133,35 +141,35 @@ IOSurface with a GPU blit and sends the app a small Mach message that
 names the surface. The app assigns the surface to a Core Animation layer.
 The app does no rendering of its own.
 
-A whole frame replaces a single background layer. For small changes the
-app adds 256-pixel tiles above that layer, all backed by the newest complete
-surface. When the tiles cover more than a quarter of the grid the newest
-surface becomes the background. This bounds display references to two
-surfaces per scanout. Once the first frame is in place, an empty damage
-report leaves those layers untouched. The app still acknowledges the frame.
+The app displays each scanout as a grid of 256-pixel tiles and updates
+only the tiles that a frame changed, so WindowServer recomposites only
+that part of the screen.
 
 ### Pacing
 
 The guest kernel fences each flush of its primary plane and completes the
 page flip when the host signals the fence. `underlayd` releases the fence
 on the vsync timeline of the display, which the app reports from a
-display link. Each output adjusts how early it releases the next frame
-to reduce replacements within a single refresh. The app pauses the
-display link after five idle ticks. Pacing is described in detail in
+display link. The guest therefore draws at most one frame ahead of the
+Mac's display. Pacing is described in detail in
 [design.md](design.md#frame-pacing-is-driven-by-the-macs-display).
 
 ### Cursor
 
-When the compositor uses the virtio-gpu cursor plane, `underlayd` forwards
-the cursor image and its position to a separate layer in the app. A
-compositor may also redraw the desktop during pointer motion. A software
-cursor travels as part of the frame.
+The guest's cursor is a virtio-gpu cursor plane. `underlayd` forwards the
+cursor image and its position to the app, which draws it in its own
+layer. Moving the pointer does not make the guest render a frame.
 
 ### The notch
 
-In full screen the window covers the panel, including the area either side of
-the MacBook's notch, so the guest has every pixel. The rectangle hidden
-by the notch is published by the agent on the system bus so that a
+By default, Underlay leaves a black strip across the top of a notched
+MacBook panel and gives Linux only the rows below it. The host sets the
+virtual display mode, so Linux needs no Apple display driver. The agent
+reports no notch in this mode.
+
+Turn off **Hide the notch** in **Settings → Displays** to use the full
+panel. The change applies at once, as a new display mode sent to the guest.
+The agent then publishes the hidden rectangle on the system bus so the
 desktop can keep it clear:
 
 ```sh
@@ -173,6 +181,18 @@ Each entry is a scanout number followed by x, y, width and height in
 pixels. Scanout *n* is the output the guest names `Virtual-(n+1)`. The
 property emits `PropertiesChanged` when a display changes, and a display
 without a notch is omitted.
+
+### Scaled display modes
+
+A display in a scaled mode (**Looks like 3200 × 1800** on a 4K panel) has a
+backing store of twice the "looks like" size, 6400 × 3600 there. By default
+the guest gets that many pixels. Turn on **Limit to the panel's pixels** in
+**Settings → Displays** to give it no more than the panel has (3840 × 2160
+there). The guest gets the new display mode at once, with no restart. The app finds the panel's pixels from its native
+display mode, or failing that its largest unscaled mode, and the frame layer
+fits the smaller scanout to the window. The cursor and notch sizes follow the
+scanout's pixels per point. Scanout sizes are rounded down to even numbers.
+The setting is also (read live) `defaults write io.github.seg6.underlay capScanoutToPanel -bool true`.
 
 ### Frame statistics
 
@@ -216,10 +236,7 @@ trace for the benchmarking harness.
 
 ### Trackpad and mouse
 
-In windowed mode macOS keeps the pointer. The guest receives absolute
-coordinates inside each Linux window.
-
-In full screen with Linux in front, the guest owns the pointer. The trackpad's
+While Underlay is in front, the guest owns the pointer. The trackpad's
 touches are forwarded as a multitouch touchpad of the same physical size
 (named "Underlay Touchpad"), and the guest's libinput interprets them.
 `underlay-guest` configures the touchpad with Apple's defaults:
@@ -245,6 +262,94 @@ and holds the microphone only while something in the guest is recording.
 
 The base image has no sound server. PipeWire with WirePlumber, installed
 by the desktop setup, detects the card as a stereo sink and source.
+
+### Volume
+
+The Mac's output volume and mute and the guest's default sink are kept
+equal, and whichever side the person is at leads.
+
+- While Linux is in front, a change of the sink's volume or mute sets the
+  Mac's. This covers the volume keys, a panel's slider and a mixer.
+- Otherwise a change of the Mac's volume or mute sets the sink's.
+- When the guest starts, and when the Mac comes to the front, the Mac's
+  level is sent to the guest, so a change made while Linux was in front
+  that Linux did not make does not last.
+
+The level travels as the `volume` bridge topic in either direction: whole
+percent (0 to 100) and `yes` or `no` for mute. The `desk` helper of each
+session reads and sets the sink with `wpctl` and watches it with
+`pactl subscribe` (`volume.rs`). The app reads and sets the default
+output device through Core Audio and listens for its changes
+(`MacVolume.swift`). Each side applies only what differs, so a level that
+comes back is not sent again. A level above 100 percent in the guest
+reaches the Mac as 100, and the sink is left where it is.
+
+## Camera
+
+A Mac camera appears in Linux as a V4L2 capture device, `/dev/video63`,
+under the name it has on the Mac. Sharing is off by default and is
+switched on in the Devices section of the Sharing settings.
+The camera is the one macOS prefers, unless one is picked there. It runs
+only while a Linux application streams from the device.
+
+In the guest the device belongs to `v4l2loopback`, which is built with
+`linux-underlay` so that the module matches the kernel. `underlay-agent`
+loads the module, creates the device and listens for the app only while
+sharing is on. With sharing off the guest holds no module, no device and
+no listener. Loopback node 63 is reserved for Underlay: the agent
+creates its device there, adopts or removes a loopback device with its
+own configuration that it finds there, and leaves any other device at
+that number alone. A udev rule keeps users away from the node until the
+agent has attached to it, because PipeWire keeps what it sees at its
+first probe.
+
+The app and the agent use three channels.
+
+| Channel | Carries |
+|---|---|
+| The `camera` bridge topic | The app's configuration, which is `off` or `on` with the camera's name, and the agent's answer, which is `listening` or `unavailable` with a reason |
+| A connection from the app to the agent's vsock port 1005 | A greeting from the app and the agent's `accepted`, then a one-byte request from the agent for each frame and a nine-byte answer from the app |
+| The frame file | The pixels: one 1280×720 I420 frame, followed by the frame's sequence number |
+
+The frame file is 2 MiB and is the only file in a directory inside the
+app's runtime directory. `underlayd` shares that directory read-only as
+the virtio-fs device `underlay-camera` and gives it an 8 MiB mapping
+window, which it takes out of the GPU's window. The agent mounts the
+share with `dax=always` below a directory that only root can enter and
+maps the file. The guest then reads the Mac's pages as its own memory,
+and no frame crosses a socket.
+
+Frames are pulled. The agent asks for one only while a Linux application
+holds the device's capture stream. The app captures with AVFoundation
+and keeps at most 30 pictures per second. For each request it converts
+the newest picture to 1280×720 with letterboxing, packs it into the
+file, writes the sequence number and answers. The agent copies the frame
+out of its mapping, checks the sequence number before and after the
+copy, and writes the copy into the device.
+
+When the Linux application stops, the guest suspends or the connection
+is lost, the agent closes the connection and overwrites the device's two
+buffers with black. Closing the connection ends capture on the Mac, and
+the app fills the frame file with zeros. Capture also ends when the
+agent has asked for nothing for two seconds, so a guest that hangs does
+not keep the camera on. The app holds no connection while the Mac sleeps
+or while its login session is not the active one.
+
+Two states outlast their cause, because the driver refuses to remove a
+device that a program has open:
+
+- After sharing is switched off, the device and the module stay until
+  the last Linux program closes the device. Capture and the connection
+  stop at once.
+- After the camera changes, frames come from the new camera at once and
+  the device keeps its old name until no program has it open. The agent
+  then creates it again under the new name, which Linux sees as one
+  camera unplugged and another plugged in.
+
+The Sharing tab shows the camera's state: what Linux has, whether an
+application is using it, and why sharing stopped or is unavailable. On a
+kernel older than 7.3.8-12 the share cannot be mapped and the module is
+missing, so the agent answers `unavailable`.
 
 ## Power, sleep and the clock
 
@@ -284,36 +389,10 @@ the end of `underlayd`'s log and offers to start the guest again.
 
 ## Shared folders
 
-Select a machine in the library and choose **Sharing**. Click the folder
-icon to reveal its location in Finder. The guest toolbar and Mac status
-menu open **Sharing** for the running machine.
-Edits are saved to that machine even while another guest runs. For the
-running machine, the app tracks requested and effective access separately.
-
-At boot, `underlay-shares.service` mounts virtio-fs devices tagged
-`mac-NAME` at `/mnt/mac/NAME`. With `--live-shares`, the daemon also
-reserves four empty devices for additions. Each takes at most one new
-directory per boot. A retired name or a fifth new directory waits
-until restart, when the saved list becomes the boot configuration.
-
-The app serializes changes over `share-live-v1`. Mac paths stay on the
-host. The daemon asks agent version 11 or later over `share-agent-v1`
-to check a new mount point or unmount the exact existing device. The
-agent runs a short-lived systemd service in the system mount namespace.
-An open file or working directory can block the unmount. The daemon
-also checks the host filesystem worker has finished its requests and
-received FUSE_DESTROY before replacing the backend. A second mount can
-keep the old backend busy even after the first unmount succeeds.
-
-After a change the daemon updates the CLI and Finder mappings. Linux
-can retry a failed mount using the per-boot mapping under
-`/run/underlay-shares`. A missing mount does not imply host access has
-ended. The app can query the daemon directly after a lost reply. Older
-guests and older libkrun builds use the saved list at the next boot.
-
-Run `python3 tests/live_shares.py BASE.img Image KIT` to exercise a
-disposable copy, including busy mounts, manual remounts, failure recovery,
-slot exhaustion and a second boot.
+Folders selected in the settings or during the first run are exposed as
+virtio-fs devices tagged `mac-NAME`. `underlay-shares.service` mounts
+each of them at `/mnt/mac/NAME` during boot. The set of shares is fixed
+for the lifetime of a boot. A share can be read-only.
 
 Shares use libkrun's simplified permission model. Files keep the modes
 they have on the Mac, and every file is owned by UID and GID 1000 in the
@@ -337,7 +416,7 @@ can take up to one second to appear in Linux.
 
 ## Host and guest integration
 
-**Settings → Integrations** controls these features for all machines. [security.md](security.md) lists what the host accepts
+Each feature in this section has a switch in Sharing settings. [security.md](security.md) lists what the host accepts
 from the guest for each of them.
 
 ### Port forwarding
@@ -351,20 +430,6 @@ listener goes away.
 A program that listens only on the guest's loopback address is reached
 through a relay port that the agent opens. A port that is already in use
 on the Mac is left alone.
-
-Agent protocol 10 waits for the VMM to request `forward-v1` before it
-opens relays. When gvproxy restarts, the VMM replays its last snapshot
-on a separate worker. The agent sends a datagram to the private gateway
-to register an otherwise idle guest.
-
-When an administrator has configured a [socket_vmnet bridge](https://github.com/lima-vm/socket_vmnet)
-named `socket_vmnet.bridged.en0` or similar in `/var/run`, the Homebrew
-run directory or `/usr/local/var/run`, Resources offers that interface.
-Bridging bypasses gvproxy. Linux gets its own LAN address, services
-listening on that interface are reachable from the LAN and localhost
-forwarding is off. The VMM waits for agent protocol 10 before connecting
-the guest to the LAN. Update older guests on the shared network first.
-Restart the VM after restarting the external bridge.
 
 ### The `underlay` command
 
@@ -416,11 +481,7 @@ agent runs a helper as the user of each graphical session.
 - **Media.** While Spotify or Music is playing on the Mac, the helper
   registers `org.mpris.MediaPlayer2.underlay` with the current track.
   Playback commands from media keys, panels or `playerctl` are passed
-  back to the Mac's player. This integration defaults to on. The host
-  listens for playback notifications. On guest startup it queries a
-  running player only if macOS already allows Automation for that app.
-  Otherwise the next playback notification supplies the track. A playback
-  command may trigger the first Automation prompt for that player.
+  back to the Mac's player.
 
 ### Clipboard
 
@@ -440,9 +501,7 @@ pieces with ICCCM's `INCR`.
 
 ### Touch ID
 
-Linux follows Touch ID enrollment on the Mac until the user changes
-the setting. The app checks enrollment again when it becomes active.
-When enabled, the agent adds one line ahead of the password
+When Touch ID is enabled, the agent adds one line ahead of the password
 line in `/etc/pam.d/sudo`, `/etc/pam.d/polkit-1` and the services screen
 lockers use (`gdm-password` for GNOME, `kde` for Plasma, `hyprlock`):
 
@@ -469,82 +528,64 @@ session bus in KWin and GNOME.
 
 ## Disk encryption
 
-A fresh installation can use a whole-disk LUKS2 volume. The app supplies
-a clean base to a second, offline builder VM over a read-only share.
-`guest/image/encrypt.sh` rejects a nonblank target, formats the new disk,
-verifies both key slots and copies the files into an ext4 filesystem.
-The copy preserves capabilities and labels. Fedora's subvolumes become
-directories. Underlay retains the security module arguments and replaces
-partition-specific arguments with the encrypted mapping. The first
-account and desktop are created after unlock. Imported disks skip this
-step. Existing machines are never converted.
+An encrypted machine uses LUKS2 on its root partition, opened in the
+initramfs with mkinitcpio's `encrypt` hook as on any Arch installation.
+Underlay adds a hook, `underlay-unlock`, that runs first and requests the
+key from the host over vsock.
 
-The installer receives a fresh 64-byte random key and a separate recovery
-passphrase over a pipe. The daemon supplies them to the installer through
-the disk-key port. The app checks completion, LUKS version and UUID before
-publishing the disk. Failed builds discard the partial output.
+The volume has two key slots:
 
-Subsequent boots pass the app's `unlock.img` to the same kernel. The
-initramfs checks the LUKS UUID, requests a credential over vsock and
-opens `/dev/mapper/root`. A cancelled prompt, unavailable key service or
-five rejected credentials powers the VM off. The unlock listener closes
-on success. The initramfs trusts the app for the expected UUID. See the
-[security notes](security.md#disk-encryption) for key handling and scope.
+| Slot | Stored | Used when |
+|---|---|---|
+| A random key | In the Mac's login keychain | Released to the guest after a Touch ID check |
+| A passphrase | Nowhere | Requested by the app when the keychain or Touch ID is unavailable, and by the console when no host responds |
 
-## Machines and the first run
+Either slot opens the disk with plain `cryptsetup` on any Linux system.
 
-### Machines
+Encryption is applied in place. The Encrypt button in the settings takes
+a passphrase and has the agent prepare the boot configuration. On the
+next start, the hook shrinks the filesystem by 32 MiB to make room for
+the header and runs `cryptsetup reencrypt --encrypt`, which resumes if it
+is interrupted. If the process cannot begin, the guest boots unencrypted
+as before.
 
-A machine is one Linux installation. Its directory holds the disk image
-and `machine.json`, which stores the name, the distribution, the desktop,
-the kernel arguments of a machine that boots directly, processor count,
-memory, disk size and shared folders. The library, the app's window,
-lists the machines and creates, starts, renames, duplicates and deletes
-them. Each machine has Overview, Sharing, Resources, Displays and Snapshots
-tabs. A Settings menu at the foot of the sidebar opens app preferences.
+Because every block is written once, the disk file on the Mac grows to
+its full size until the guest's next `fstrim`.
 
-`LibraryModel` owns one `AppPreferences` instance even with an empty library.
-It keeps the running `SettingsModel` wired to the guest when a different
-machine is selected. That machine has its own editor. Opening app settings
-preserves the selection, while a guest toolbar action targets the running
-machine. The restart banner compares saved settings with the booted
-configuration and identifies the affected machine and sections.
+## The virtual machine and the first run
 
-A duplicate is an APFS clone and takes no additional space until the two
-diverge. A snapshot is an APFS clone of the disk as well, kept in the
-machine's `snapshots` directory, taken and restored while the machine is
-off. One machine runs at a time: starting another powers the running one
-off and opens the app again on the new one.
+### One machine
 
-The app opens on the library and starts a machine when asked to. A new
-machine uses the same distribution picker as first run. Browsing leaves
-a running machine alone. After confirmation, Underlay powers it off and
-reopens with just the selected distribution or image path. Account and
-disk credentials are collected after this handoff. The library shows disk
-preparation progress and then the live console until the requested
-session or login screen appears.
-See the [first-run review](first-run.md) for recovery and verification. Powering a
-machine off from the library returns to the library; powering it off from
-within Linux quits the app.
+Underlay keeps one Linux installation. Its directory holds the disk image
+and `machine.json`, which stores the name, processor count, memory, disk
+size and shared folders. The settings window has five tabs: Machine,
+Sharing, Displays, Keys and Advanced. Powering the guest off from within
+Linux quits the app; opening the app again starts the same machine.
 
 | Setting | Default |
 |---|---|
 | `cpus` | All of the Mac's cores but two |
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
-| `encryptedVolume` | LUKS UUID, present only for encrypted disks. |
-| `nested` | Off. Exposes KVM on supported Macs. |
 
-These values are read when the guest starts. The Resources tab
-indicates when a change requires a restart.
+These values are read when the guest starts. The Machine tab indicates
+when a change requires a restart.
 
-The balloon reports free 2 MiB blocks. The VMM asks libkrun to replace
-their backing pages, returning memory to macOS. For diagnostic comparisons
-`underlayd --no-reclaim-memory` uses libkrun's original page reporting.
+On a Mac with an M3 or later, the app starts `underlayd --nested`, which
+asks libkrun for a guest that starts at EL2; the guest's kernel brings up
+KVM. On any other Mac the option is not passed and the guest starts
+without. A virtual machine inside Linux has a physical address space of
+at most 36 bits, so a program that asks KVM for its default of 40 bits is
+refused.
 
-Nested virtualization starts Linux at EL2 for KVM. The app checks support
-through Hypervisor.framework. A machine moved to an unsupported Mac can
-have nesting disabled in Resources.
+The memory is a limit, not a reservation. The Mac backs a page of it
+when the guest first writes to it. Memory that the guest frees is given
+back: its kernel reports free blocks of 2 MiB through the virtio balloon
+(`CONFIG_PAGE_REPORTING` and the `virtio_balloon` module), and libkrun
+replaces their pages with fresh memory, which `underlayd` asks for with
+`--reclaim-memory`. A `madvise`, libkrun's default, does not release
+pages that the guest has written to. The app passes the option unless
+the `reclaimMemory` default is set to false.
 
 ### Building the disk
 
@@ -552,56 +593,37 @@ The app bundle contains an image builder: a kernel and an initramfs that
 run `guest/image/build-image.sh` in a temporary VM. On the first run, the
 builder:
 
-1. formats the empty disk as ext4
+1. partitions an empty disk
 2. downloads the current Arch Linux ARM tarball and verifies its
    signature against the key in `guest/image/archlinuxarm.asc`
-3. removes the distribution kernel and installs the guest kit
-4. writes `machine.conf` with the whole-disk root arguments
+3. replaces the stock kernel with `linux-underlay` and installs the
+   bundled packages
+4. installs systemd-boot
 
-For another distribution the builder runs `guest/image/import-image.sh`
-instead, which:
+The result is kept as `base.img` so a later install is a clone of it and
+needs no network. A base image older than a month is rebuilt on the next
+first run.
 
-1. downloads the distribution's cloud image and its checksum file
-2. verifies the checksum file's signature against the keys in
-   `guest/image/keys` (Fedora and Ubuntu sign theirs; Debian's is
-   unsigned and is trusted to HTTPS), and the image against the checksum
-3. writes the image to the disk with `qemu-img`
-4. finds the root file system, installs the guest kit into it, removes
-   the distribution's kernels and cloud-init's first-boot work
-5. relabels the files it wrote where the system uses SELinux
-6. writes `machine.conf`: the system's name and the kernel arguments
-
-A disk image of the user's goes through steps 3 to 6.
-
-The builder keeps a base image per distribution and clones it for each
-new machine. After a month it tries to refresh the image. A cached
-base saves the image download. Installing desktop packages still needs a network.
+A bundle can instead carry a finished image, compressed with LZFSE, in
+which case the first run needs no network.
 
 ### First-run window
 
-The library checks macOS Accessibility, microphone and camera access
-before creating, importing or duplicating a machine. Each grant requires
-a user action. Revocation leaves existing disks accessible and blocks
-new provisioning. The app checks again before writing the disk.
-Camera sharing is off by default. Each machine has a separate switch in Sharing.
+On first run, the app shows a window that collects:
 
-The user selects a distribution, desktop or console, account, login mode
-and disk protection. Once Linux starts, the library shows its console
-until the session is ready. Imports keep their existing accounts and skip
-desktop provisioning.
+- the Linux account name and password
+- the desktop to install
+- the Accessibility and microphone permissions
+- the folders and clipboard directions to share
 
-The app sends account details to the agent in memory. The guest reads
-them from a root-only file on tmpfs and removes the file. If no account
-arrives, the guest asks for one on its console. For a desktop install,
-`firstboot` records the desktop and username in
-`/var/lib/underlay/pending-desktop` before marking the account created.
-The pending file permits another attempt on reboot. It is removed when
-`setup-desktop` succeeds.
+The account details are sent to the agent, and the `firstboot` service
+creates the account before the first login prompt. A guest that receives
+no account asks for one on the console.
 
 ### Desktop setup
 
 `firstboot` runs `/usr/lib/underlay/setup-desktop` with the chosen
-desktop. On Arch it installs the following from Arch's repositories:
+desktop. It installs the following from Arch's repositories:
 
 | Choice | Installed |
 |---|---|
@@ -610,12 +632,6 @@ desktop. On Arch it installs the following from Arch's repositories:
 | Hyprland | Hyprland with a complete starting configuration, started the same way |
 | GNOME | GNOME with GDM, because GNOME Shell requires a session that logind classifies as graphical |
 | None | Nothing further |
-
-On the other distributions it installs the distribution's own desktop
-groups and a browser: `@gnome-desktop` or `@kde-desktop` on Fedora,
-followed by the switch to the Workstation or KDE edition;
-`ubuntu-desktop-minimal` or `kubuntu-desktop` on Ubuntu; `gnome-core` or
-`kde-plasma-desktop` on Debian. Hyprland is offered on Arch only.
 
 A starting configuration is written to the account's home directory only
 where the desktop's defaults do not suit the machine. Existing files are
@@ -626,16 +642,23 @@ spent in macOS would otherwise count as idle time in the guest.
 
 ## Guest package updates
 
-All distributions take the app's kit at boot. An interrupted update
-leaves the previous version marker in place so the next boot retries.
+The app bundle carries `linux-underlay`, `mesa`, `underlay-agent` and
+`underlay-guest` as a pacman repository. The app shares it read-only with
+the guest. At boot, `underlay-repo.service` copies it to
+`/var/lib/underlay/repo` if it has changed, and the `[underlay]` section
+of `pacman.conf` points there.
+
+Installing a newer version of the app therefore updates the guest's
+packages at the next `pacman -Syu`. The local copy keeps pacman working
+when the share is unavailable.
 
 ## Files on the Mac
 
 | Path | Contents |
 |---|---|
-| `~/Library/Application Support/Underlay/machines/ID/disk.img` | A machine's disk |
-| `~/Library/Application Support/Underlay/machines/ID/machine.json` | A machine's settings |
-| `~/Library/Application Support/Underlay/base-DISTRO.img` | The base image that new machines are cloned from |
+| `~/Library/Application Support/Underlay/machines/ID/disk.img` | The machine's disk |
+| `~/Library/Application Support/Underlay/machines/ID/machine.json` | The machine's settings |
+| `~/Library/Application Support/Underlay/base.img` | The base image that a new disk is cloned from |
 | `~/Library/Logs/Underlay/underlayd.log` | The VMM's log |
 | `~/Library/Logs/Underlay/console.log` | The guest's serial console |
 | `~/Library/Logs/Underlay/image-build.log` | The image builder's console |

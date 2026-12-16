@@ -1,198 +1,311 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Underlay — Linux on your Mac</title>
-  <meta name="description" content="Run a full Arch, Fedora, Ubuntu or Debian desktop on Apple silicon. Underlay is a free, open-source Mac app. Switch between Linux and macOS with one shortcut.">
-  <meta property="og:title" content="Underlay — Linux on your Mac">
-  <meta property="og:description" content="A full Linux desktop in a single Mac app. Free and open source for Apple silicon.">
-  <meta property="og:type" content="website">
-  <meta property="og:image" content="https://seg6.space/underlay/media/preview.jpg">
-  <meta property="og:image:alt" content="The Underlay library running Fedora Linux with KDE Plasma">
-  <meta name="twitter:card" content="summary_large_image">
-  <link rel="icon" href="media/icon.png">
-  <link rel="stylesheet" href="style.css">
-  <script defer src="site.js"></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Underlay</title>
+<meta name="description" content="Underlay is one Mac app that runs Arch Linux ARM full screen, at 120 Hz on the Mac's GPU. Drag it to Applications and open it.">
+<meta property="og:title" content="Underlay">
+<meta property="og:description" content="Linux on your Mac, as one app.">
+<meta property="og:image" content="media/poster.jpg">
+<link rel="icon" href="media/icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* Layout: rounded panels on a warm black, text in two voices (ink, then grey). */
+:root {
+  --ground: #0f0f0d; --panel: #1a1a17; --raise: #24241f; --line: #2c2c27;
+  --ink: #f3f2ec; --quiet: #8d8c84; --faint: #5c5b55; --blue: #35b4f0;
+  --hover: #303029; --top: #fff; --strike: #45443e;
+  --sans: "Geist", ui-sans-serif, -apple-system, "Helvetica Neue", sans-serif;
+  --mono: "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --r: 22px; --gap: 10px;
+  color-scheme: light dark;
+}
+* { box-sizing: border-box; }
+html { background: var(--ground); scroll-behavior: smooth; }
+body { margin: 0; padding: var(--gap); background: var(--ground); color: var(--ink); font: 400 17px/1.5 var(--sans); letter-spacing: -.011em; -webkit-font-smoothing: antialiased; }
+a { color: inherit; text-decoration: none; }
+img, video { max-width: 100%; display: block; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; border-radius: 6px; }
+.panel { background: var(--panel); border-radius: var(--r); position: relative; overflow: hidden; }
+.two { font-size: clamp(26px, 2.9vw, 40px); line-height: 1.14; letter-spacing: -.03em; font-weight: 500; margin: 0; text-wrap: balance; }
+.two span, .quiet { color: var(--quiet); }
+.mono { font: 400 12.5px/1.4 var(--mono); letter-spacing: 0; color: var(--quiet); }
+.pill { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 18px; border-radius: 99px; font-weight: 500; font-size: 15px; background: var(--raise); transition: background .2s, color .2s, transform .2s; }
+.pill:hover { background: var(--hover); }
+.pill.light { background: var(--ink); color: var(--ground); }
+.pill.light:hover { background: var(--top); transform: translateY(-1px); }
+.pill svg { width: 14px; height: 14px; }
+
+/* Opening: what it is on the left, the thing itself on the right. */
+.open { display: grid; grid-template-columns: minmax(300px, 5fr) 11fr; gap: var(--gap); min-height: min(calc(100vh - 2 * var(--gap)), 860px); }
+.say { padding: clamp(24px, 3vw, 44px); display: flex; flex-direction: column; justify-content: flex-end; gap: 26px; }
+.say .top { margin-bottom: auto; display: flex; justify-content: space-between; align-items: center; }
+.say .top nav { display: flex; gap: 18px; }
+.say .top a:hover { color: var(--ink); }
+.say img.icon { width: 76px; height: 76px; margin-left: -6px; }
+.buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+.say .runs b { font-weight: 400; color: var(--blue); display: inline-block; min-width: 13ch; transition: opacity .35s, transform .35s; }
+.say .runs b.out { opacity: 0; transform: translateY(6px); }
+.show { background: radial-gradient(120% 90% at 85% 100%, #5b3f8f 0%, transparent 55%), radial-gradient(90% 80% at 10% 0%, #2f5fd0 0%, transparent 60%), linear-gradient(160deg, #23307a, #1a1c4d 60%, #2a1f52); display: grid; place-items: center; padding: clamp(18px, 4vw, 64px); }
+.show::after { content: ""; position: absolute; inset: 0; background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)' opacity='.22'/%3E%3C/svg%3E"); mix-blend-mode: overlay; pointer-events: none; }
+.display { position: relative; z-index: 1; width: 100%; border-radius: 14px; padding: 7px; background: #0a0a0a; box-shadow: 0 0 0 1px rgba(255, 255, 255, .14), 0 40px 90px -20px rgba(5, 6, 30, .8); }
+.display video { width: 100%; aspect-ratio: 3024 / 1964; border-radius: 8px; background: #000; }
+
+.row { display: grid; gap: var(--gap); margin-top: var(--gap); }
+.row.a { grid-template-columns: 11fr 6fr; }
+.row.c { grid-template-columns: 6fr 11fr; }
+.pad { padding: clamp(26px, 4.2vw, 64px); }
+
+/* One app. */
+.app p.lede { max-width: 34ch; }
+.app ol { list-style: none; counter-reset: s; padding: 0; margin: clamp(30px, 5vw, 70px) 0 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 28px; }
+.app li { counter-increment: s; color: var(--quiet); font-size: 15.5px; max-width: 30ch; }
+.app li::before { content: counter(s); display: block; font: 12.5px var(--mono); color: var(--faint); margin-bottom: 12px; padding-top: 14px; border-top: 1px solid var(--line); }
+.app li b { display: block; color: var(--ink); font-weight: 500; }
+.never { display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; min-height: 340px; }
+.never s { display: block; color: var(--faint); font: 15px var(--mono); text-decoration-color: var(--strike); }
+.never p { margin: 18px 0 0; }
+.shot { display: grid; place-items: center; padding: clamp(20px, 4vw, 56px); background: #151513; }
+.shot img { width: min(100%, 620px); filter: drop-shadow(0 30px 50px rgba(0, 0, 0, .6)); }
+
+/* The numbers that are true of it. */
+.facts { display: grid; grid-template-columns: repeat(2, 1fr); gap: 34px 28px; margin-top: clamp(30px, 5vw, 64px); }
+.facts div { font-size: 15.5px; color: var(--quiet); max-width: 30ch; }
+.facts b { display: block; font: 500 clamp(22px, 2.2vw, 30px)/1.1 var(--sans); letter-spacing: -.03em; color: var(--ink); margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+.facts b i { font: 400 .42em var(--mono); color: var(--quiet); margin-left: 5px; letter-spacing: 0; }
+
+/* Together: a list, not a wall of cards. */
+.list { margin: clamp(28px, 4vw, 56px) 0 0; padding: 0; list-style: none; columns: 2; column-gap: 56px; }
+.list li { break-inside: avoid; display: grid; grid-template-columns: 132px 1fr; gap: 16px; padding: 15px 0; border-top: 1px solid var(--line); font-size: 15.5px; color: var(--quiet); }
+.list code { font: 12.5px/1.9 var(--mono); color: var(--ink); }
+.inside { display: grid; grid-template-columns: 5fr 6fr; gap: clamp(20px, 4vw, 70px); align-items: center; }
+.inside svg { width: 100%; max-width: 520px; height: auto; justify-self: center; overflow: visible; }
+.inside svg g { transition: transform .45s cubic-bezier(.2, .7, .2, 1), opacity .3s; }
+.parts { list-style: none; margin: clamp(24px, 3vw, 44px) 0 0; padding: 0; }
+.parts li { display: grid; grid-template-columns: 190px 1fr; gap: 4px 18px; padding: 15px 0; border-top: 1px solid var(--line); font-size: 15.5px; color: var(--quiet); cursor: default; transition: color .2s; }
+.parts b { font-weight: 500; color: var(--ink); }
+.parts b::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 2px; background: var(--c); transform: rotate(45deg); margin: 0 12px 1px 2px; }
+.parts .mono { padding-left: 25px; }
+.parts .mono { grid-column: 1; }
+.parts li > span:last-child { grid-column: 2; grid-row: 1 / span 2; max-width: 44ch; }
+.inside:has(.parts li:nth-child(1):hover) svg g:not(.l1) { opacity: .35; }
+.inside:has(.parts li:nth-child(1):hover) .l1 { transform: translateY(-14px); }
+.inside:has(.parts li:nth-child(2):hover) svg g:not(.l2) { opacity: .35; }
+.inside:has(.parts li:nth-child(2):hover) .l2 { transform: translateY(-14px); }
+.inside:has(.parts li:nth-child(3):hover) svg g:not(.l3) { opacity: .35; }
+.inside:has(.parts li:nth-child(3):hover) .l3 { transform: translateY(-14px); }
+.inside:has(.parts li:nth-child(4):hover) svg g:not(.l4) { opacity: .35; }
+.inside:has(.parts li:nth-child(4):hover) .l4 { transform: translateY(-14px); }
+.inside:has(.parts li:nth-child(5):hover) svg g:not(.l5) { opacity: .35; }
+.inside:has(.parts li:nth-child(5):hover) .l5 { transform: translateY(-14px); }
+
+.head { display: flex; justify-content: space-between; align-items: flex-end; gap: 30px; flex-wrap: wrap; }
+.head .two { max-width: 28ch; }
+.nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 34px; margin: clamp(30px, 4.5vw, 64px) 0 0; }
+.nums div { border-top: 1px solid var(--line); padding: 22px 0 30px; }
+.nums dt { font: 500 clamp(40px, 5vw, 72px)/1 var(--sans); letter-spacing: -.05em; font-variant-numeric: tabular-nums; }
+.nums dt i { font: 400 .26em var(--mono); color: var(--quiet); margin-left: 6px; letter-spacing: 0; }
+.nums dd { margin: 14px 0 0; font-size: 15.5px; color: var(--quiet); max-width: 32ch; }
+.nums dd b { font-weight: 500; color: var(--ink); }
+.nums dd a, .why a { color: var(--blue); }
+.nums code { font: 13px var(--mono); }
+.row.three { grid-template-columns: repeat(3, 1fr); }
+.why { display: flex; flex-direction: column; gap: 14px; min-height: 320px; }
+.why h3 { font: 500 clamp(22px, 2vw, 28px)/1.15 var(--sans); letter-spacing: -.03em; margin: auto 0 0; max-width: 16ch; }
+.why p { margin: 0; font-size: 15.5px; color: var(--quiet); }
+.why a:hover, .nums dd a:hover { color: var(--ink); }
+
+.get { display: grid; grid-template-columns: 1fr auto; gap: 30px; align-items: end; }
+.get .first { grid-column: 1 / -1; margin: 0; line-height: 1.7; }
+.get .first code { color: var(--ink); font: inherit; user-select: all; }
+
+footer { display: flex; align-items: center; gap: 22px; padding: 22px clamp(14px, 3vw, 34px) 14px; }
+footer .word { font: 600 18px var(--sans); letter-spacing: -.03em; color: var(--ink); display: flex; gap: 9px; align-items: center; }
+footer .word img { width: 22px; height: 22px; }
+footer hr { flex: 1; border: 0; border-top: 1px solid var(--line); min-width: 20px; }
+footer a:hover { color: var(--ink); }
+
+@media (max-width: 920px) {
+  .open, .row.a, .row.c, .get { grid-template-columns: 1fr; }
+  .open { min-height: 0; }
+  .say { min-height: 440px; }
+  .app ol, .facts { grid-template-columns: 1fr; }
+  .list { columns: 1; }
+  .nums, .row.three { grid-template-columns: 1fr; }
+  .inside { grid-template-columns: 1fr; }
+  footer { flex-wrap: wrap; }
+  footer hr { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } html { scroll-behavior: auto; } }
+@media (prefers-color-scheme: light) {
+  :root {
+    --ground: #f1f0ea; --panel: #fbfaf6; --raise: #e9e7df; --line: #dddbd2;
+    --ink: #15150f; --quiet: #66655e; --faint: #a09f96; --blue: #0b7fc0;
+    --hover: #dcdad0; --top: #000; --strike: #c4c2b8;
+  }
+  /* The layer drawing and the screenshot are made for a dark ground. */
+  .inside, .shot {
+    --panel: #1a1a17; --raise: #24241f; --line: #2c2c27;
+    --ink: #f3f2ec; --quiet: #8d8c84; --faint: #5c5b55; --blue: #35b4f0;
+    background: #1a1a17; color: var(--ink);
+  }
+}
+</style>
 </head>
-<body id="home">
-<header class="hero">
-  <div class="intro panel">
-    <nav aria-label="Main">
-      <span>0.3.0</span>
-      <a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a>
-      <a href="https://github.com/seg6/underlay">GitHub ↗</a>
-    </nav>
-    <img class="logo" src="media/icon.png" width="80" height="80" alt="">
-    <h1>Underlay. <span>Linux on your Mac, <br>in one app.</span></h1>
-    <div class="actions">
-      <a class="pill" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg">
-        <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v13m-5.5-5.5L9 15l5.5-5.5"/></svg>
-        Download
-      </a>
-      <a class="pill demo" href="media/demo.mp4">
-        <svg viewBox="0 0 12 14" fill="currentColor" aria-hidden="true"><path d="M1 1L11 7 1 13Z"/></svg>
-        Demo
-      </a>
+<body>
+
+<header class="open">
+  <div class="panel say">
+    <div class="top mono">
+      <span>v0.1</span>
+      <nav><a href="https://github.com/seg6/underlay">Source</a><a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a></nav>
     </div>
-    <div class="distros">
-      <img src="media/arch.svg" alt="Arch Linux" title="Arch Linux">
-      <img src="media/fedora.svg" alt="Fedora" title="Fedora">
-      <img src="media/ubuntu.svg" alt="Ubuntu" title="Ubuntu">
-      <img src="media/debian.svg" alt="Debian" title="Debian">
+    <img class="icon" src="media/icon.png" alt="">
+    <h1 class="two">Underlay. <span>Linux on your Mac, as one app.</span></h1>
+    <div class="buttons">
+      <a class="pill light" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg"><svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 1.5v8M3.5 6.5 7 10l3.5-3.5M2 12.5h10"/></svg>Download</a>
+      <a class="pill" href="#how">How it works</a>
     </div>
+    <div class="mono runs">Runs <b id="runs">Arch Linux</b><br>Apple silicon, macOS 26<br>Free, GPL-3.0</div>
   </div>
-  <div class="preview panel grain" role="group" aria-label="Desktop preview">
-    <button class="screen" aria-label="Switch to Linux" disabled>
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="media/library-light.webp">
-        <img src="media/library.webp" width="2080" height="1360" fetchpriority="high" alt="Underlay on macOS">
-      </picture>
-      <img class="desktop" src="media/fedora.webp" alt="Fedora running KDE Plasma">
-    </button>
-    <button class="switch" title="Click or press H to switch the preview" hidden>
-      <kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>H</kbd>
-      <span>Switch to Linux</span>
-    </button>
+  <div class="panel show">
+    <div class="display">
+      <video src="media/demo.mp4" poster="media/poster.jpg" autoplay muted loop playsinline controls preload="metadata"></video>
+    </div>
   </div>
 </header>
-<main id="tour">
-  <section class="row setup">
-    <div class="panel copy">
-      <h2>Choose your Linux desktop. <span>Underlay downloads the system and installs it for you.</span></h2>
-      <div>
-        <p>Start with GNOME, KDE Plasma or a console on any of the four distributions. Arch also offers Hyprland.</p>
-        <p>Set up a Linux account and choose whether to encrypt the disk. You can follow the installation in the live console.</p>
-        <a class="link" href="https://github.com/seg6/underlay#installation">Installation guide ↗</a>
+
+<main>
+  <section class="row a">
+    <div class="panel pad app">
+      <p class="two lede">Underlay is an app that runs Linux on your Mac. <span>Drag it to Applications and open it. The first time, it downloads Arch Linux ARM and installs it for you. After that, Linux starts in under a second.</span></p>
+      <ol>
+        <li><b>Open it</b>Pick a username, a desktop and the Mac folders you want in Linux.</li>
+        <li><b>Wait a few minutes</b>It downloads Arch Linux ARM from its own servers and installs it. This happens once.</li>
+        <li><b>Use Linux</b>You land in your desktop. ⌃⌥⌘H takes you back to macOS, and Linux keeps running.</li>
+      </ol>
+    </div>
+    <div class="panel pad never">
+      <s>brew install qemu</s>
+      <s>-device virtio-gpu-gl-pci</s>
+      <s>an ISO, a partitioner, a bootloader</s>
+      <s>a guest-tools installer</s>
+      <s>a config file</s>
+      <p class="quiet">What setting up a Linux VM on a Mac usually involves. Underlay does all of it for you.</p>
+    </div>
+  </section>
+
+  <section class="row c">
+    <div class="panel shot"><img src="media/first-run.png" alt="Underlay's first-run window" loading="lazy"></div>
+    <div class="panel pad">
+      <p class="two">Linux takes over the whole Mac. <span>It gets the full screen, every key and the trackpad, and it draws with the Mac's GPU. It feels like the laptop booted into Linux.</span></p>
+      <div class="facts">
+        <div><b>Full screen</b>Linux runs at the display's native resolution and covers all of it.</div>
+        <div><b>Every key</b>⌘Tab, ⌘Space and the media keys go to Linux, so your own shortcuts work.</div>
+        <div><b>The trackpad</b>Linux reads your fingers directly, so scrolling, taps and gestures behave the way your desktop is set up.</div>
+        <div><b>GPU acceleration</b>Vulkan 1.4 and OpenGL 4.6 run on the Mac's GPU. Desktops, browsers and games all use it.</div>
       </div>
     </div>
-    <div class="shot panel detail">
-      <a href="media/welcome.webp">
-        <picture>
-          <source media="(prefers-color-scheme: light)" srcset="media/welcome-light.webp">
-          <img src="media/welcome.webp" loading="lazy" width="2080" height="1360" alt="Choose Arch Linux, Fedora, Ubuntu, Debian or import an ARM64 disk">
-        </picture>
-      </a>
-    </div>
   </section>
 
-  <section class="row switching">
-    <div class="panel copy">
-      <h2>Switch back to macOS. <span>Linux keeps running right where you left it.</span></h2>
-      <div>
-        <p>Linux gets the keyboard and trackpad, including Command–Tab. Hold Control, Option and Command to see Underlay’s shortcuts.</p>
-        <dl class="keys">
-          <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>H</kbd></dt><dd>Switch systems</dd></div>
-          <div><dt><kbd>⌃</kbd><kbd>⌥</kbd><kbd>⌘</kbd><kbd>W</kbd></dt><dd>Toggle full screen</dd></div>
-        </dl>
+  <section class="row">
+    <div class="panel pad">
+      <div class="head">
+        <p class="two">How fast it is. <span>All of these were measured on an M4 Pro MacBook Pro.</span></p>
+        <a class="pill" href="https://github.com/seg6/underlay/blob/main/docs/benchmarking.md">How it is measured</a>
       </div>
-    </div>
-    <div class="shot panel detail">
-      <a href="media/practice-held.webp">
-        <picture>
-          <source media="(prefers-color-scheme: light)" srcset="media/practice-held-light.webp">
-          <img src="media/practice-held.webp" loading="lazy" width="2080" height="1360" alt="Underlay’s shortcut practice with Control, Option and Command held down">
-        </picture>
-      </a>
-    </div>
-  </section>
-
-  <section class="row library">
-    <div class="panel copy">
-      <h2>One library. <span>Keep several machines and run one at a time.</span></h2>
-      <nav class="tabs" aria-label="Explore the library">
-        <a href="media/library.webp" data-alt="Underlay’s library with a live preview of Fedora">Overview</a>
-        <a href="media/sharing.webp" aria-current="true" data-alt="A shared Projects folder and the per-machine camera switch">Sharing</a>
-        <a href="media/resources.webp" data-alt="Processor, memory, disk and virtualization settings for Fedora">Resources</a>
-        <a href="media/displays.webp" data-alt="The built-in Retina display assigned to Linux">Displays</a>
-        <a href="media/snapshots.webp" data-alt="A disk snapshot saved before a Fedora system update">Snapshots</a>
-      </nav>
-      <div class="descriptions" aria-live="polite">
-        <p hidden>Start a machine and click its preview to open Linux. Return to the library to see what’s running.</p>
-        <p>Share a Mac folder while Linux runs. Choose read-only or read and write access. Camera sharing is off until you enable it for that machine.</p>
-        <p hidden>Set the processor count, adjust memory or grow the disk. On supported Macs, enable nested virtualization to use KVM inside Linux.</p>
-        <p hidden>Use Linux in a window or give it a whole display. With two screens, you can leave one for macOS.</p>
-        <p hidden>Save a copy of the disk before an upgrade. Shut down the machine to save or restore a snapshot. Shared Mac folders stay outside the snapshot.</p>
-      </div>
-    </div>
-    <div class="shot panel gallery grain">
-      <a href="media/sharing.webp">
-        <picture>
-          <source media="(prefers-color-scheme: light)" srcset="media/sharing-light.webp">
-          <img src="media/sharing.webp" width="2080" height="1360" loading="lazy" alt="A shared Projects folder and the per-machine camera switch">
-        </picture>
-      </a>
+      <dl class="nums">
+        <div><dt>0.75<i>s</i></dt><dd><b>Cold boot.</b> From opening the app to the Linux login screen.</dd></div>
+        <div><dt>120<i>fps</i></dt><dd><b>Full refresh rate.</b> Animations run at the display's 120 Hz with no skipped frames.</dd></div>
+        <div><dt>&lt;1<i>ms</i></dt><dd><b>Added input lag.</b> A trackpad touch reaches Linux in under a millisecond.</dd></div>
+        <div><dt>2<i>%</i></dt><dd><b>Idle CPU.</b> An open Linux desktop doing nothing uses 2% of one core.</dd></div>
+        <div><dt>78<i>×</i></dt><dd><b>Faster shared folders.</b> <code>git status</code> on a project in a Mac folder takes 1 ms from Linux. It used to take 78.</dd></div>
+        <div><dt>34</dt><dd><b>Patches.</b> Fixes and speed-ups to the Linux kernel, the GPU driver and the VM library. They are <a href="https://github.com/seg6/underlay/blob/main/docs/patches.md">all written up</a>.</dd></div>
+      </dl>
     </div>
   </section>
 
-  <section class="row integration">
-    <div class="panel copy">
-      <h2>Work across both systems. <span>Start a server in Linux and open it in your Mac browser.</span></h2>
-      <a class="link watch" href="media/demo.mp4#t=56.5" data-start="56.5">▶︎ &nbsp;Watch it in the demo</a>
+  <section class="row three">
+    <div class="panel pad why">
+      <span class="mono">01 Smooth motion</span>
+      <h3>Linux draws in step with the Mac's display.</h3>
+      <p>Most VMs draw on their own clock, so frames show up late or get dropped. Underlay ties Linux to the Mac's display refresh, and each frame is shown once, when it's due.</p>
+      <a class="mono" href="https://github.com/seg6/underlay/blob/main/docs/design.md#frame-pacing-is-driven-by-the-macs-display">How frames are paced →</a>
     </div>
-    <dl class="panel commands">
-      <div><dt>Shared folders</dt><dd>Find your Mac folders under <code>/mnt/mac</code> in Linux.</dd></div>
-      <div><dt>Terminal</dt><dd>Run <code>underlay make</code> on your Mac to build a project in Linux.</dd></div>
-      <div><dt>Mac apps</dt><dd>Use <code>mac-open</code> in Linux to open a file or link on the Mac.</dd></div>
-      <div><dt>Clipboard</dt><dd>Copy on either side and paste on the other.</dd></div>
-      <div><dt>Touch ID</dt><dd>Unlock Linux or approve <code>sudo</code> with your fingerprint.</dd></div>
-    </dl>
+    <div class="panel pad why">
+      <span class="mono">02 Low overhead</span>
+      <h3>Only what changed gets redrawn.</h3>
+      <p>If the only thing moving is a blinking cursor, only those pixels are updated. A still screen costs the GPU close to nothing.</p>
+      <a class="mono" href="https://github.com/seg6/underlay/blob/main/docs/design.md#frames-reach-the-app-as-iosurfaces">How frames reach the screen →</a>
+    </div>
+    <div class="panel pad why">
+      <span class="mono">03 No hiccups</span>
+      <h3>Shaders are compiled before you need them.</h3>
+      <p>A GPU stalls the first time it sees a new effect. Underlay remembers every one it has seen and prepares them at startup, so apps you've used before don't stutter.</p>
+      <a class="mono" href="https://github.com/seg6/underlay/blob/main/docs/patches.md#shader-compilation">The GPU driver changes →</a>
+    </div>
   </section>
 
-  <section class="row inside">
-    <div class="panel copy">
-      <h2>Inside Underlay. <span>Linux uses your Mac’s GPU and follows the display’s refresh rate, including 120 Hz on supported Macs.</span></h2>
-      <ul class="parts">
-        <li><b>Desktop</b><span>GNOME, Plasma, Hyprland or your own setup.</span></li>
-        <li><b>Linux</b><span>One kernel boots all four distributions. Install packages with pacman, dnf or apt.</span></li>
-        <li><b>underlayd</b><span>Runs the virtual machine and its devices using libkrun and virtio.</span></li>
-        <li><b>Underlay</b><span>Displays Linux on your Mac and passes through keyboard and trackpad input.</span></li>
-        <li><b>macOS</b><span>Provides the Metal drivers behind Vulkan and OpenGL in Linux.</span></li>
+  <section class="row" id="how">
+    <div class="panel pad">
+      <p class="two">macOS is still right there. <span>Linux has the screen, but your Mac folders, clipboard and apps are a shortcut or a command away.</span></p>
+      <ul class="list">
+        <li><code>/mnt/mac</code><span>Your Mac folders inside Linux, fast enough for builds and git.</span></li>
+        <li><code>localhost</code><span>A web server in Linux opens in a browser on the Mac.</span></li>
+        <li><code>Clipboard</code><span>Copy in one system and paste in the other, each with its own keys.</span></li>
+        <li><code>underlay make</code><span>Run a Linux command from the Mac's Terminal.</span></li>
+        <li><code>mac-open</code><span>Open links, files and Mac apps from the Linux shell.</span></li>
+        <li><code>sudo</code><span>Touch ID works for sudo.</span></li>
+        <li><code>Encryption</code><span>The Linux disk can be encrypted and unlocked with Touch ID.</span></li>
+        <li><code>Media keys</code><span>Play, pause and skip control Spotify and Music on the Mac.</span></li>
+        <li><code>pacman</code><span>It's stock Arch Linux ARM. Install and update packages the usual way.</span></li>
+        <li><code>⌃⌥⌘H</code><span>Jump back to macOS. Linux keeps running.</span></li>
       </ul>
-      <a class="link" href="https://github.com/seg6/underlay/blob/main/docs/architecture.md">Read the architecture notes ↗</a>
-    </div>
-    <div class="panel stack grain">
-      <svg viewBox="0 0 520 487" aria-hidden="true"><g class="l5"><polygon fill="#161330" points="50,359 260,464 260,477 50,372"/><polygon fill="#201b41" points="470,359 260,464 260,477 470,372"/><polygon fill="#2c3265" stroke="#898984" stroke-linejoin="round" points="260,254 470,359 260,464 50,359"/></g><g class="l4"><polygon fill="#3e2f75" points="50,299 260,404 260,417 50,312"/><polygon fill="#523e9a" points="470,299 260,404 260,417 470,312"/><polygon fill="#5557ba" stroke="#a391e4" stroke-linejoin="round" points="260,194 470,299 260,404 50,299"/></g><g class="l3"><polygon fill="#4856aa" points="50,239 260,344 260,357 50,252"/><polygon fill="#6876cb" points="470,239 260,344 260,357 470,252"/><polygon fill="#909be9" stroke="#bcbff8" stroke-linejoin="round" points="260,134 470,239 260,344 50,239"/></g><g class="l2"><polygon fill="#d77878" points="50,179 260,284 260,297 50,192"/><polygon fill="#ee8b7b" points="470,179 260,284 260,297 470,192"/><polygon fill="#ffb49a" stroke="#ffdfc3" stroke-linejoin="round" points="260,74 470,179 260,284 50,179"/></g><g class="l1"><polygon fill="#878683" points="50,119 260,224 260,237 50,132"/><polygon fill="#b1b0ac" points="470,119 260,224 260,237 470,132"/><polygon fill="#f6f5ef" stroke="#f9f8f4" stroke-linejoin="round" points="260,14 470,119 260,224 50,119"/></g></svg>
     </div>
   </section>
 
-  <section class="panel finish">
-    <img src="media/icon.png" width="70" height="70" alt="">
-    <div>
-      <h2>Download Underlay. <span>Free and open source.</span></h2>
-      <p>For Macs with Apple silicon running macOS 26 or later.</p>
+  <section class="row">
+    <div class="panel pad inside">
+      <svg viewBox="0 0 520 487" aria-hidden="true"><g class="l5"><polygon fill="#282824" points="50,359 260,464 260,477 50,372"/><polygon fill="#353530" points="470,359 260,464 260,477 470,372"/><polygon fill="#4a4a43" stroke="#898984" stroke-linejoin="round" points="260,254 470,359 260,464 50,359"/></g><g class="l4"><polygon fill="#3e2f75" points="50,299 260,404 260,417 50,312"/><polygon fill="#523e9a" points="470,299 260,404 260,417 470,312"/><polygon fill="#7257d6" stroke="#a391e4" stroke-linejoin="round" points="260,194 470,299 260,404 50,299"/></g><g class="l3"><polygon fill="#20427f" points="50,239 260,344 260,357 50,252"/><polygon fill="#2a56a6" points="470,239 260,344 260,357 470,252"/><polygon fill="#3b78e7" stroke="#7fa7ef" stroke-linejoin="round" points="260,134 470,239 260,344 50,239"/></g><g class="l2"><polygon fill="#356c87" points="50,179 260,284 260,297 50,192"/><polygon fill="#468eb1" points="470,179 260,284 260,297 470,192"/><polygon fill="#62c6f6" stroke="#98d9f9" stroke-linejoin="round" points="260,74 470,179 260,284 50,179"/></g><g class="l1"><polygon fill="#878683" points="50,119 260,224 260,237 50,132"/><polygon fill="#b1b0ac" points="470,119 260,224 260,237 470,132"/><polygon fill="#f6f5ef" stroke="#f9f8f4" stroke-linejoin="round" points="260,14 470,119 260,224 50,119"/></g></svg>
+      <div>
+        <p class="two">What's inside. <span>Everything involved, from your desktop down to macOS.</span></p>
+        <ul class="parts">
+          <li style="--c:#f6f5ef"><b>Your desktop</b><span class="mono">yours</span><span>Hyprland, Plasma, GNOME or whatever you set up.</span></li>
+          <li style="--c:#62c6f6"><b>Your Linux</b><span class="mono">unmodified packages</span><span>Arch Linux ARM, from its own servers.</span></li>
+          <li style="--c:#3b78e7"><b>underlayd</b><span class="mono">Rust, libkrun, virtio</span><span>The virtual machine: GPU, disk, network, sound and input.</span></li>
+          <li style="--c:#7257d6"><b>The app</b><span class="mono">Swift, Metal</span><span>Puts Linux on the display and sends it your keys and touches.</span></li>
+          <li style="--c:#4a4a43"><b>macOS</b><span class="mono">drivers, GPU, power</span><span>Runs underneath and manages the hardware.</span></li>
+        </ul>
+      </div>
     </div>
-    <a class="pill" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg">
-      <svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2v13m-5.5-5.5L9 15l5.5-5.5"/></svg>
-      Download for Mac
-    </a>
+  </section>
+
+  <section class="row">
+    <div class="panel pad get">
+      <div>
+        <p class="two">Underlay is free and open source. <span>It's GPL-3.0, and the code and docs are on GitHub.</span></p>
+      </div>
+      <div class="buttons">
+        <a class="pill light" href="https://github.com/seg6/underlay/releases/latest/download/Underlay.dmg">Download Underlay</a>
+        <a class="pill" href="https://github.com/seg6/underlay">Source</a>
+      </div>
+      <p class="mono first">macOS blocks the first launch. To allow it, run this in Terminal:<br><code>xattr -dr com.apple.quarantine /Applications/Underlay.app</code></p>
+    </div>
   </section>
 </main>
 
-<footer>
-  <a href="#home">Underlay 0.3.0 ↑</a>
+<footer class="mono">
+  <span class="word"><img src="media/icon.png" alt="">Underlay</span>
+  <hr>
   <a href="https://github.com/seg6/underlay/releases">Releases</a>
   <a href="https://github.com/seg6/underlay/tree/main/docs">Docs</a>
   <a href="https://github.com/seg6/underlay">GitHub</a>
   <a href="https://ko-fi.com/seg6_">Ko-fi</a>
-  <a href="media/credits.txt">Credits</a>
-  <a href="https://github.com/seg6/underlay/blob/main/LICENSE">GPL-3.0</a>
+  <span>GPL-3.0</span>
 </footer>
 
-<dialog id="film" aria-label="Underlay demo">
-  <button type="button" class="close" aria-label="Close">×</button>
-  <video src="media/demo.mp4" playsinline controls preload="none" aria-label="Setting up Underlay on macOS, using Fedora and Arch, and returning to the Mac"></video>
-  <nav aria-label="Video chapters">
-    <button data-time="0">Mac setup</button>
-    <button data-time="13">Fedora</button>
-    <button data-time="32.2">Arch</button>
-    <button data-time="49.5">Touch ID</button>
-    <button data-time="56.5">Back to Mac</button>
-  </nav>
-</dialog>
-<dialog id="viewer" aria-label="Underlay screenshot">
-  <button type="button" class="close" aria-label="Close">×</button>
-  <img alt="">
-</dialog>
 </body>
 </html>
