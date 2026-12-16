@@ -14,6 +14,7 @@ struct ScreenMode: Equatable {
     var hz: Int
     var widthMM: Int
     var heightMM: Int
+    var topInset: CGFloat = 0
 
     /// A scaled macOS desktop can have a backing store much larger than
     /// the actual panel. Keep its aspect ratio, rotation, refresh and EDID.
@@ -105,25 +106,15 @@ enum Screens {
         return "display-\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
     }
 
-    static func mode(_ screen: NSScreen) -> ScreenMode {
+    static func mode(_ screen: NSScreen, hideNotch: Bool) -> ScreenMode {
         let scale = screen.backingScaleFactor
-        let display = id(screen)
-        let mm = CGDisplayScreenSize(display)
-        let mode = ScreenMode(width: Int(screen.frame.width * scale), height: Int(screen.frame.height * scale),
-                              hz: screen.maximumFramesPerSecond > 0 ? screen.maximumFramesPerSecond : 60,
-                              widthMM: Int(mm.width.rounded()), heightMM: Int(mm.height.rounded()))
-        guard CGDisplayIsBuiltin(display) == 0 else { return mode }
-        // Some panels expose their native timing only among duplicate
-        // low-resolution modes. Do not guess from the monitor's size.
-        let options = [kCGDisplayShowDuplicateLowResolutionModes as String: true] as CFDictionary
-        guard let modes = CGDisplayCopyAllDisplayModes(display, options) as? [CGDisplayMode] else { return mode }
-        let timings = modes.map {
-            PanelTiming(pixels: CGSize(width: $0.pixelWidth, height: $0.pixelHeight),
-                        points: CGSize(width: $0.width, height: $0.height),
-                        native: $0.ioFlags & UInt32(kDisplayModeNativeFlag) != 0)
-        }
-        guard let panel = PanelTiming.panel(in: timings, desktop: screen.frame.size) else { return mode }
-        return mode.capped(to: panel)
+        let mm = CGDisplayScreenSize(id(screen))
+        let top = hideNotch && CGDisplayIsBuiltin(id(screen)) != 0 ? screen.safeAreaInsets.top : 0
+        let height = screen.frame.height - top
+        return ScreenMode(width: Int(screen.frame.width * scale), height: Int(height * scale),
+                          hz: max(screen.maximumFramesPerSecond, 60),
+                          widthMM: Int(mm.width.rounded()), heightMM: Int((mm.height * height / screen.frame.height).rounded()),
+                          topInset: top)
     }
 
     /// The camera housing at the top of a MacBook's panel, in the scanout's

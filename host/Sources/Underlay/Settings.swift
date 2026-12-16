@@ -13,12 +13,8 @@ struct MachineSettings: Equatable {
     var cpus = Bundled.cpus
     var memoryMiB = Bundled.memoryMiB
     var diskBytes = Bundled.diskBytes
-    var nested = Machines.current.startNested
-    var bridgeInterface = Machines.current.bridgeInterface
-    var shares = Machines.current.shares
-    var forwardPorts = Config.forwardPorts
-    var openOnMac = Config.openOnMac
-    var appIDs = MacApps.ids
+    var shares = Config.shares
+    var hideNotch = Config.hideNotch
 }
 
 final class SettingsModel: ObservableObject {
@@ -69,6 +65,7 @@ final class SettingsModel: ObservableObject {
     /// The displays connected now; whose each is, is kept by Screens.
     @Published var displays = Screens.connected()
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
+    @Published var hideNotch = Config.hideNotch { didSet { Config.hideNotch = hideNotch } }
     var onDisplays: () -> Void = {}
 
     func give(_ display: String, to owner: Owner) {
@@ -133,8 +130,7 @@ final class SettingsModel: ObservableObject {
 
     var machine: MachineSettings {
         MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30,
-                        nested: nested, bridgeInterface: bridgeInterface, shares: shares, forwardPorts: Config.forwardPorts,
-                        openOnMac: Config.openOnMac, appIDs: MacApps.ids)
+                        shares: shares, hideNotch: hideNotch)
     }
 
     var pendingSections: [String] {
@@ -778,7 +774,7 @@ private struct DisplaysTab: View {
                         .alignmentGuide(.firstTextBaseline) { $0[.top] + 13 }
                 }
                 if choice { ForEach(model.displays) { d in
-                    let m = Screens.mode(d.screen)
+                    let m = Screens.mode(d.screen, hideNotch: model.booted?.hideNotch ?? model.hideNotch)
                     Row(d.name, note: "\(m.width) × \(m.height)") {
                         Picker("", selection: owner(d)) {
                             Text("Linux").tag(Owner.linux)
@@ -800,7 +796,12 @@ private struct DisplaysTab: View {
                 if choice {
                     Row("Shortcut", note: "Gives the pointer's display to the other system.") { Chord(key: "D") }
                 }
+                Row("Notch") {
+                    Check(title: "Hide the notch", isOn: $model.hideNotch,
+                          note: "Keeps the Linux desktop below the camera notch on a MacBook. Applies the next time Linux starts.")
+                }
             }
+            RestartNote(model: model)
         }
     }
 }
