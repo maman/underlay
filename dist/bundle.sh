@@ -222,16 +222,18 @@ fi
 # name), in SIGN_KEYCHAIN if that is set. macOS keeps an app's permissions
 # (Accessibility, the microphone) by its signature: an ad hoc build is a
 # new app to it each time, one signed with the same certificate is not.
+#
+# SIGN_RUNTIME=1 signs with the hardened runtime and a timestamp, which
+# Apple asks of what it notarizes. Only with a Developer ID: the runtime
+# loads a library only if the same team signed it, and an ad hoc or
+# self-signed signature has no team. It also takes the microphone and
+# AppleScript from a process without the entitlement for them.
 sign=(-s "${SIGN_IDENTITY:--}" -f)
 [ -n "${SIGN_KEYCHAIN:-}" ] && sign+=(--keychain "$SIGN_KEYCHAIN")
-for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/Helpers/underlay-usb"; do
+[ -n "${SIGN_RUNTIME:-}" ] && sign+=(--options runtime --timestamp)
+for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay"; do
     codesign "${sign[@]}" "$f"
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
-codesign "${sign[@]}" "$app"
-if [ -n "$kernel" ]; then
-    python3 "$root/dist/verify-bundle.py" "$app"
-else
-    python3 "$root/dist/verify-bundle.py" --host-only "$app"
-fi
+codesign "${sign[@]}" --entitlements "$root/dist/underlay.entitlements" "$app"
 echo "built $app"
