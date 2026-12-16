@@ -9,7 +9,7 @@ _srcname=linux-7.3
 _kernelname=${pkgbase#linux}
 _desc="Underlay guest (Arch Linux ARM linux-aarch64 with virtio changes)"
 pkgver=7.3.8
-pkgrel=14
+pkgrel=18
 _loopbackver=0.15.4
 arch=('aarch64')
 url="http://www.kernel.org/"
@@ -50,7 +50,7 @@ sha256sums=('87363c24f10e06321eb362765521094e94471f6bff8bce2d6b3e40f39f004953'
             '2369cb599c97a01dfe96d29e58004bec1aa1d2fa6b27ab5114157cc1d2c9b55d'
             'd78725036cb226e559b8af33951f77be164a85c396f0d9cd9a20edf4fe745340'
             'ab18532b33f0d93b1b2ee2a9eaa97406eb06b3bf9c226a015808489f329d3897'
-            '282ec20d769446f7e6889f983b48c311986b622e7e85789e34b69f29a3f08988'
+            'ee3d81131e7d92d4433b65f0848dcf488823374a882d6de93ab9d9cfc688f6b8'
             '73fdca55e375b3f44831b010242a0c28dd389d8085c06abb4b5d75b2ed4c2372')
 
 prepare() {
@@ -84,10 +84,14 @@ prepare() {
   cat "${srcdir}/config" > ./.config
   scripts/kconfig/merge_config.sh -m .config "${srcdir}/underlay.config"
   make olddefconfig
-  # Fail the build if a requested option did not stick.
+  # Fail the build if a requested option did not stick, or if one that was
+  # turned off came back because another option selects it.
   while IFS= read -r line; do
-    [[ $line == CONFIG_* ]] || continue
-    grep -qx -- "$line" .config || { echo "not applied: $line"; return 1; }
+    if [[ $line == CONFIG_* ]]; then
+      grep -qx -- "$line" .config || { echo "not applied: $line"; return 1; }
+    elif [[ $line =~ ^#\ (CONFIG_[A-Za-z0-9_]+)\ is\ not\ set$ ]]; then
+      ! grep -qE -- "^${BASH_REMATCH[1]}=[ym]$" .config || { echo "not disabled: ${BASH_REMATCH[1]}"; return 1; }
+    fi
   done < "${srcdir}/underlay.config"
 }
 
