@@ -747,8 +747,9 @@ final class App: NSObject, NSApplicationDelegate {
               vm?.isRunning == true, LockScreen.current == nil else { return }
         NSLog("Underlay: the pointer comes over to Linux")
         // The guest's cursor to where the Mac's came in, by the absolute
-        // pointer; the touchpad carries on from there.
-        w.view.input.move(to: point, in: w.view.tiles.rect(in: w.view.bounds))
+        // pointer; the touchpad carries on from there. Plasma wants the
+        // fraction of the whole desktop rather than of this window.
+        w.view.input.move(to: point, in: w.view.tiles.rect(in: w.view.bounds), layout: Bridge.pointerLayout)
         w.makeKey()
         NSApp.activate(ignoringOtherApps: true)
     }

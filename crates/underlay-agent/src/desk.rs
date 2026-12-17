@@ -30,13 +30,18 @@
 //! (gnome or plasma) go up; `media` (state, title, artist, album, length
 //! and position in microseconds, the Mac application's name), `focus` (yes,
 //! no) and `screenshot` (capture mode and file or clipboard) come down;
-//! `volume` (percent, muted `yes` or `no`) goes both ways.
+//! `volume` (percent, muted `yes` or `no`) goes both ways. On Plasma the
+//! helper also reports `pointer-layout-v1`, a snapshot of the active logical
+//! output rectangles.
+
+mod pointer_layout;
 
 use crate::sessions::Login;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -51,6 +56,7 @@ const RESTART: Duration = Duration::from_secs(10);
 struct Helper {
     child: Child,
     stdin: ChildStdin,
+    wayland: Option<PathBuf>,
 }
 
 #[derive(Default)]
@@ -65,6 +71,8 @@ struct Inner {
     active_app: Vec<u8>,
     /// The desktop name frame the helper last reported.
     desktop: Vec<u8>,
+    /// The active helper's layout, replayed after `ready` on reconnect.
+    pointer_layout: Option<Bridge>,
     host: Option<File>,
 }
 
@@ -79,10 +87,23 @@ impl Inner {
     fn refresh(&mut self) {
         let login = Login::current();
         if self.login != login {
-            self.helper = None;
+            self.forget_helper();
             self.started = None;
             self.login = login;
         }
+    }
+
+    fn forget_helper(&mut self) {
+        self.helper = None;
+        if self.pointer_layout.take().is_some() {
+            self.to_host(Bridge::new(pointer_layout::TOPIC, ""));
+        }
+    }
+
+    fn to_host(&mut self, b: Bridge) -> bool {
+        let mut out = Vec::new();
+        Msg::Bridge(b).encode(&mut out);
+        write_host(self, &out)
     }
 }
 
@@ -118,24 +139,23 @@ impl Desks {
 
     /// The host, while connected; `ready` asks the app for what it has.
     pub fn set_host(&self, host: Option<File>) {
-        let latest;
-        let desktop;
-        {
-            let mut inner = self.0.lock().unwrap();
-            inner.host = host;
-            latest = inner.active_app.clone();
-            desktop = inner.desktop.clone();
-            if inner.host.is_none() {
-                return;
-            }
+        let mut inner = self.0.lock().unwrap();
+        if host.is_some() {
+            inner.refresh();
         }
-        self.to_host(Bridge::new("ready", Vec::new()));
+        inner.host = host;
+        if inner.host.is_none() {
+            return;
+        }
+        inner.to_host(Bridge::new("ready", Vec::new()));
+        if let Some(layout) = inner.pointer_layout.clone() {
+            inner.to_host(layout);
+        }
+        let frames = [inner.desktop.clone(), inner.active_app.clone()];
+        drop(inner);
         self.to_host(Bridge::new("mesa", crate::mesa::version()));
-        if !desktop.is_empty() {
-            self.to_host_raw(&desktop);
-        }
-        if !latest.is_empty() {
-            self.to_host_raw(&latest);
+        for frame in frames.iter().filter(|f| !f.is_empty()) {
+            self.to_host_raw(frame);
         }
     }
 
@@ -166,7 +186,7 @@ impl Desks {
         if let Some(h) = &mut inner.helper
             && h.stdin.write_all(&out).is_err()
         {
-            inner.helper = None;
+            inner.forget_helper();
         }
     }
 
@@ -176,30 +196,32 @@ impl Desks {
     }
 
     fn to_host(&self, b: Bridge) -> bool {
-        self.forward(None, b)
+        self.0.lock().unwrap().to_host(b)
     }
 
-    fn forward(&self, helper: Option<u32>, b: Bridge) -> bool {
-        let active = helper.is_some() && b.topic == "active-app";
+    fn forward(&self, pid: u32, b: Bridge) -> bool {
+        let active = b.topic == "active-app";
         let mut out = Vec::new();
         Msg::Bridge(b.clone()).encode(&mut out);
         let mut inner = self.0.lock().unwrap();
-        if let Some(pid) = helper {
-            // The two-second scan drops the helper when the active login
-            // changes. Keep logind off the focus hot path.
-            if !active {
-                inner.refresh();
-            }
-            if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
-                return false;
-            }
-            if b.topic == "volume" {
+        // The two-second scan drops the helper when the active login
+        // changes. Keep logind off the focus hot path.
+        if !active {
+            inner.refresh();
+        }
+        if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
+            return false;
+        }
+        match b.topic.as_str() {
+            "volume" => {
                 inner.latest.insert(b.topic.clone(), b);
             }
-        }
-        if active {
-            inner.active_app.clear();
-            inner.active_app.extend_from_slice(&out);
+            pointer_layout::TOPIC => inner.pointer_layout = (!b.data.is_empty()).then_some(b),
+            "active-app" => {
+                inner.active_app.clear();
+                inner.active_app.extend_from_slice(&out);
+            }
+            _ => {}
         }
         write_host(&mut inner, &out)
     }
@@ -232,22 +254,28 @@ impl Desks {
         inner.refresh();
         let Some(login) = &inner.login else { return };
         let uid = login.uid;
-        if !std::path::Path::new(&format!("/run/user/{uid}/bus")).exists() || login.sockets().is_empty() {
-            inner.helper = None;
+        let sockets = login.sockets();
+        if !Path::new(&format!("/run/user/{uid}/bus")).exists() || sockets.is_empty() {
+            inner.forget_helper();
             inner.started = None;
             return;
         }
-        if let Some(h) = &mut inner.helper
-            && matches!(h.child.try_wait(), Ok(None))
-        {
-            return;
+        // Don't choose a compositor arbitrarily if the login has more than one.
+        let wayland = (sockets.len() == 1).then(|| sockets[0].clone());
+        if let Some(h) = &mut inner.helper {
+            if h.wayland == wayland && matches!(h.child.try_wait(), Ok(None)) {
+                return;
+            }
+            if h.wayland != wayland {
+                inner.started = None;
+            }
         }
-        inner.helper = None;
+        inner.forget_helper();
         if inner.started.is_some_and(|t| t.elapsed() < RESTART) {
             return;
         }
         inner.started = Some(Instant::now());
-        match self.spawn(uid) {
+        match self.spawn(uid, wayland) {
             Ok(mut h) => {
                 let mut out = Vec::new();
                 for b in inner.latest.values() {
@@ -262,7 +290,7 @@ impl Desks {
         }
     }
 
-    fn spawn(&self, uid: u32) -> std::io::Result<Helper> {
+    fn spawn(&self, uid: u32, wayland: Option<PathBuf>) -> std::io::Result<Helper> {
         let runtime = format!("/run/user/{uid}");
         // SAFETY: getpwuid returns a pointer into static storage or null;
         // its fields are copied before any other call could reuse it.
@@ -289,8 +317,8 @@ impl Desks {
         if let Some(home) = home {
             command.env("HOME", home);
         }
-        if let Some(wayland) = wayland_display(&runtime) {
-            command.env("WAYLAND_DISPLAY", wayland);
+        if let Some(socket) = &wayland {
+            command.env("WAYLAND_DISPLAY", socket);
         }
         let mut child = command
             .uid(uid)
@@ -325,9 +353,12 @@ impl Desks {
                             buf.drain(..len);
                             // Only what a session may say to the Mac.
                             if let Msg::Bridge(b) = m
-                                && matches!(b.topic.as_str(), "notice" | "media-cmd" | "volume")
+                                && matches!(
+                                    b.topic.as_str(),
+                                    "notice" | "media-cmd" | "volume" | pointer_layout::TOPIC
+                                )
                             {
-                                me.forward(Some(pid), b);
+                                me.forward(pid, b);
                             }
                         }
                         Err(Error::Short) => break,
@@ -339,19 +370,8 @@ impl Desks {
                 }
             }
         });
-        Ok(Helper { child, stdin })
+        Ok(Helper { child, stdin, wayland })
     }
-}
-
-fn wayland_display(runtime: &str) -> Option<String> {
-    let mut names: Vec<String> = std::fs::read_dir(runtime)
-        .ok()?
-        .flatten()
-        .filter_map(|e| e.file_name().into_string().ok())
-        .filter(|n| n.starts_with("wayland-") && !n.ends_with(".lock"))
-        .collect();
-    names.sort();
-    names.into_iter().next()
 }
 
 // The helper, as the session's user.
@@ -791,6 +811,9 @@ fn player() -> zbus::Result<()> {
 }
 
 pub fn main() -> ! {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        std::thread::spawn(pointer_layout::watch);
+    }
     std::thread::spawn(|| {
         if let Err(e) = notices() {
             eprintln!("desk: notices: {e}");
