@@ -10,6 +10,7 @@
 ## Maintain the fork's ancestry
 
 - Keep `main` an exact mirror of `seg6/underlay`'s `main`, with no fork changes. Use `amahardi-main` as the permanent integration branch in `maman/underlay`.
+- Follow upstream's `Cargo.toml` version, adding only the fork's `-patched.<number>` postfix. Raise `<number>` for each fork release, and reset it to `1` when the upstream version changes; update `Cargo.lock` to match.
 - Keep `camera`, `zink-webgl2`, `flatpak-gl-underlay` and `notch-toggle` independently based on upstream. Start new features from `upstream/main`; merge upstream directly into integration and each maintained feature branch, then merge each feature normally into integration.
 - Never merge or fast-forward integration into a feature branch, or copy the integration tree onto one. Resolve feature interactions on integration; document a genuine feature dependency instead of importing all fork features.
 - Preserve published ancestry with normal merges. Routine syncs must not squash, rebase or force-push. Follow `CONTRIBUTING.md` for review, ancestry checks and publishing all maintained refs; leave unrelated branches alone.
