@@ -242,9 +242,9 @@ private enum Palette {
     static let rim = dynamic(0xFFFFFF, 0xFFFFFF, alpha: 0.95, darkAlpha: 0.28)
     /// Over the field's glass, white enough on the light door to read as a field.
     static let fieldWash = dynamic(0xFFFFFF, 0x323336, alpha: 0.72, darkAlpha: 0.35)
-    /// Under the lens, a breath of the lit blue.
+    /// Under the lens, a little shade toward its foot.
     static let lensTop = dynamic(0xFFFFFF, 0x2A2D33, alpha: 0.6, darkAlpha: 0.7)
-    static let lensBottom = dynamic(0xD6ECFA, 0x12273A, alpha: 0.6, darkAlpha: 0.7)
+    static let lensBottom = dynamic(0xE2E4E8, 0x17181B, alpha: 0.6, darkAlpha: 0.7)
 }
 
 struct LockView: View {
@@ -300,8 +300,7 @@ struct LockView: View {
         .onAppear { focused = form && model.phase == .asking }
     }
 
-    /// One door: its panel and its edge at the seam, where a little of
-    /// Linux's light comes through.
+    /// One door: its panel and its edge at the seam.
     private func door(left: Bool, seam: CGFloat, size: CGSize) -> some View {
         ZStack(alignment: .topLeading) {
             LinearGradient(colors: left ? [Palette.leftTop, Palette.leftBottom] : [Palette.rightTop, Palette.rightBottom],
@@ -309,7 +308,6 @@ struct LockView: View {
             Rectangle()
                 .fill(left ? Palette.edge : Palette.edgeLight)
                 .frame(width: 1, height: size.height)
-                .shadow(color: Brand.sky.opacity(0.35), radius: 5)
                 .offset(x: left ? seam - 1 : seam)
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
@@ -371,7 +369,7 @@ private struct LockForm: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .foregroundStyle(Brand.accent)
+                    .foregroundStyle(.secondary)
                     .glassEffect(.regular.interactive(), in: Circle())
                     .help(plain ? "Hide the passphrase" : "Show the passphrase")
                     .transition(.opacity)
@@ -409,14 +407,14 @@ private struct LockForm: View {
         .glassEffect(.regular.interactive(), in: Capsule())
         .overlay(
             Capsule()
-                .stroke(Brand.accent.opacity(0.4), lineWidth: 4)
+                .stroke(Color.primary.opacity(0.18), lineWidth: 4)
                 .padding(-3)
                 .opacity(focused.wrappedValue && asking ? 1 : 0)
                 .animation(.easeOut(duration: 0.15), value: focused.wrappedValue && asking)
         )
     }
 
-    /// Touch ID's button, lit, and in its place what came of the key.
+    /// Touch ID's button, and in its place what came of the key.
     @ViewBuilder private var trailing: some View {
         switch model.phase {
         case .opened:
@@ -445,11 +443,8 @@ private struct LockForm: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .foregroundStyle(.white)
-                // The colour under the glass, as the input's: a tint alone
-                // comes out grey.
-                .background(Circle().fill(LinearGradient(colors: [Brand.sky, Brand.blue],
-                                                         startPoint: .top, endPoint: .bottom).opacity(0.9)))
+                .foregroundStyle(.primary)
+                .background(Circle().fill(Palette.fieldWash))
                 .glassEffect(.regular.interactive(), in: Circle())
                 .help("Unlock using Touch ID")
             }
@@ -478,9 +473,9 @@ private struct Shake: GeometryEffect {
 }
 
 /// The lock, set into the door: a well, a puck of glass in it with
-/// Linux's lit ring, and Tux under a lens (the two sheets outside the
+/// a ring, and Tux under a lens (the two sheets outside the
 /// bundle). Taking a key, the puck presses into the well and rises again,
-/// slowly, its ring lighting as it comes up.
+/// slowly, its ring coming back as it comes up.
 private struct LockBadge: View {
     static let size: CGFloat = 196
     /// How long the puck takes to go in.
@@ -502,10 +497,8 @@ private struct LockBadge: View {
                     .overlay(Circle().strokeBorder(LinearGradient(colors: [Palette.rim, .clear, Palette.rim.opacity(0.4)],
                                                                   startPoint: .top, endPoint: .bottom), lineWidth: 1))
                 Circle()
-                    .strokeBorder(Brand.sky, lineWidth: 2)
+                    .strokeBorder(Palette.edge, lineWidth: 2)
                     .frame(width: s * 0.66, height: s * 0.66)
-                    .shadow(color: Brand.sky.opacity(0.8), radius: 3)
-                    .shadow(color: Brand.sky.opacity(0.4), radius: 9)
                     .opacity(sunk ? 0.35 : 1)
                 Circle()
                     .fill(LinearGradient(colors: [Palette.lensTop, Palette.lensBottom], startPoint: .top, endPoint: .bottom))

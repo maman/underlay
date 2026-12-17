@@ -1,4 +1,5 @@
-// How Underlay looks: ink, and one lit blue. The app icon
+// How Underlay looks: ink, and one lit blue that only the mark carries; the
+// interface itself has no accent colour. The app icon
 // (dist/icon/icon.swift) is Tux with a white Apple in front of him;
 // outside the bundle, where there is no icon, the mark is a pale sheet
 // with a lit one under it.
@@ -11,16 +12,6 @@ enum Brand {
     static let sky = Color(red: 0.208, green: 0.706, blue: 0.941)
     static let blue = Color(red: 0.090, green: 0.576, blue: 0.820)
     static let paper = Color(red: 0.914, green: 0.933, blue: 0.961)
-
-    /// The lit colour where it has to carry text or a control: the light
-    /// blue on dark, a deeper one on light, where that would not read.
-    static let accent = Color(nsColor: NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-            ? NSColor(red: 0.208, green: 0.706, blue: 0.941, alpha: 1)
-            : NSColor(red: 0.059, green: 0.478, blue: 0.722, alpha: 1)
-    })
-
-    static let lit = LinearGradient(colors: [sky, blue], startPoint: .leading, endPoint: .trailing)
 
     /// Tux, in his colours, when there is a bundle: drawn into pixels once.
     /// His SVG, filters and all, takes CoreSVG most of a second to draw, and

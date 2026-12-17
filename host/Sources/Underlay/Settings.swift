@@ -689,11 +689,11 @@ private struct DisplaysTab: View {
                     }
                     .padding(.horizontal, 4)
                     .frame(width: max(f.width * k - 4, 1), height: max(f.height * k - 4, 1))
-                    .foregroundStyle(linux ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(linux ? Color.primary : Color.secondary)
                     .background(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .fill(linux ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.06)))
+                        .fill(linux ? Color.primary.opacity(0.16) : Color.primary.opacity(0.06)))
                     .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(linux ? Color.accentColor : Color.primary.opacity(0.3), lineWidth: 1.5))
+                        .strokeBorder(linux ? Color.primary : Color.primary.opacity(0.3), lineWidth: 1.5))
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -903,6 +903,8 @@ final class SettingsWindow: NSObject, NSWindowDelegate, NSToolbarDelegate {
             }
         }
         .toggleStyle(.checkbox)
+        // Graphite, as with no accent colour.
+        .tint(.gray)
     }
 
     /// Empties the window, resizes it to the pane, then shows the pane and

@@ -3,7 +3,9 @@
 // guest's first-boot service, so nothing is typed on a console), walks
 // through the two permissions the app can use, asks what of the Mac's to
 // share, names the keys that stay with the app, and then makes the disk
-// where its progress can be seen. Shown when there is no disk yet;
+// where its progress can be seen. Shown when there is no disk yet, after
+// the opening (Intro.swift), as a pane of glass over its stars that comes
+// up around the opening's mark;
 // `--onboarding` shows it in a development run.
 import AppKit
 import AVFoundation
@@ -99,6 +101,8 @@ final class OnboardingModel: ObservableObject {
 
     var onStart: () -> Void = {}
     var onReturn: () -> Void = {}
+    /// Where the Welcome page draws the mark, in the window's content.
+    var markFrame = CGRect.zero
 
     /// Why the account will not do; "" when it is only unfinished.
     var accountProblem: String? {
@@ -157,6 +161,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
     typealias Prepare = (DiskCreation?, @escaping (Double, String) -> Void) throws -> Void
 
     private let window: NSWindow
+    private let host: NSHostingController<OnboardingView>
     private let prepare: Prepare?
     private let done: (FirstAccount) -> Void
     private let model = OnboardingModel()
@@ -166,6 +171,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
         self.done = done
         window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 500),
                           styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
+        host = NSHostingController(rootView: OnboardingView(model: model, window: window))
         super.init()
         window.title = "Underlay"
         window.titleVisibility = .hidden
@@ -173,10 +179,21 @@ final class Onboarding: NSObject, NSWindowDelegate {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
         window.delegate = self
-        // The window keeps its size; the view fills it, title bar included.
-        let host = NSHostingController(rootView: OnboardingView(model: model, window: window))
+        // The window is a pane of glass, dark as the night it is shown
+        // against; it keeps its size, and the view fills it, title bar
+        // included.
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.appearance = NSAppearance(named: .darkAqua)
         host.sizingOptions = []
-        window.contentViewController = host
+        let glass = NSGlassEffectView()
+        glass.cornerRadius = 26
+        glass.contentView = host.view
+        window.contentView = glass
+        // An empty toolbar: the buttons sit as far in from the corner as
+        // the glass's rounding needs, as on the system's own windows.
+        window.toolbar = NSToolbar()
+        window.toolbarStyle = .unified
         window.setContentSize(NSSize(width: 620, height: 500))
         model.onStart = { [weak self] in self?.setUp() }
         model.onReturn = { [weak self] in
@@ -204,10 +221,30 @@ final class Onboarding: NSObject, NSWindowDelegate {
         setUp()
     }
 
-    func start() {
+    /// In place but not yet seen, so that its mark has a place on the
+    /// screen (Intro.swift flies the opening's mark there).
+    func place() {
+        guard !window.isVisible else { return }
         window.center()
+        window.alphaValue = 0
+        window.orderFront(nil)
+        host.view.layoutSubtreeIfNeeded()
+    }
+
+    /// The Welcome page's mark, on the screen.
+    var markOnScreen: NSRect? {
+        guard model.markFrame.width > 0 else { return nil }
+        return window.convertToScreen(host.view.convert(model.markFrame, to: nil))
+    }
+
+    func start() {
+        place()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        NSAnimationContext.runAnimationGroup { c in
+            c.duration = 0.6
+            window.animator().alphaValue = 1
+        }
     }
 
     /// Closing the window rather than starting quits: there is nothing to
@@ -267,8 +304,9 @@ final class Onboarding: NSObject, NSWindowDelegate {
 // MARK: The window
 //
 // One quiet column: a title, a line under it, what the page asks, and one
-// button that matters. The system's own controls and colours; the accent
-// only where something is on or done.
+// button that matters. Groups and buttons are Liquid Glass, and nothing is
+// in an accent colour: switches are graphite grey, and what is on or done
+// shows in the text's own colours.
 
 private struct OnboardingView: View {
     @ObservedObject var model: OnboardingModel
@@ -280,7 +318,7 @@ private struct OnboardingView: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 0) {
                 switch model.page {
-                case 0: Welcome()
+                case 0: Welcome(model: model)
                 case 1: Account(model: model)
                 case 2: DesktopPage(model: model)
                 case 3: PermissionsPage(model: model)
@@ -300,31 +338,31 @@ private struct OnboardingView: View {
                                 .frame(width: 6, height: 6)
                         }
                     }
-                    HStack {
-                        if model.page > 0 {
-                            Button("Back") { model.page -= 1 }.buttonStyle(.plain).foregroundStyle(.secondary)
-                        }
-                        Spacer()
-                        Button(model.page == OnboardingModel.setup - 1
-                               ? (model.encrypt ? "Set Passphrase…" : "Start Linux")
-                               : "Continue") {
-                            if model.page == OnboardingModel.setup - 1 && model.encrypt {
-                                choosingPassphrase = true
-                            } else {
-                                model.next()
+                    GlassEffectContainer {
+                        HStack {
+                            if model.page > 0 {
+                                Button("Back") { model.page -= 1 }.buttonStyle(.glass).controlSize(.large)
                             }
+                            Spacer()
+                            Button(model.page == OnboardingModel.setup - 1
+                                   ? (model.encrypt ? "Set Passphrase…" : "Start Linux")
+                                   : "Continue") {
+                                if model.page == OnboardingModel.setup - 1 && model.encrypt {
+                                    choosingPassphrase = true
+                                } else {
+                                    model.next()
+                                }
+                            }
+                            .buttonStyle(.glass).controlSize(.large).fontWeight(.semibold)
+                            .keyboardShortcut(.defaultAction)
+                            .disabled(!model.canContinue)
                         }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
-                        .keyboardShortcut(.defaultAction)
-                        .disabled(!model.canContinue)
                     }
                 }
                 .padding(.horizontal, 28).padding(.bottom, 24)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.background)
-        .tint(Brand.accent)
         .ignoresSafeArea()
         .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model) }
         .onReceive(tick) { _ in model.refresh() }
@@ -350,15 +388,15 @@ private struct Heading: View {
     }
 }
 
-/// Rows that belong together, with hairlines between them and nothing
-/// around them.
+/// Rows that belong together, with hairlines between them, on one pane of
+/// glass.
 private struct Rows<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.04)))
+            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -367,9 +405,12 @@ private struct Hairline: View {
 }
 
 private struct Welcome: View {
+    let model: OnboardingModel
+
     var body: some View {
         VStack(spacing: 0) {
             Mark(size: 112)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { model.markFrame = $0 }
             Text("Underlay").font(.system(size: 28, weight: .semibold)).padding(.top, 18)
             Text("Fedora on your Mac, full screen,\nas if it were installed on it.")
                 .font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(3)
@@ -412,7 +453,7 @@ private struct Account: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch).controlSize(.small).padding(.top, 10)
+        .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.top, 10)
         Toggle(isOn: $model.encrypt) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Encrypt Linux's disk").font(.system(size: 13))
@@ -423,7 +464,7 @@ private struct Account: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .toggleStyle(.switch).controlSize(.small).padding(.top, 10)
+        .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.top, 10)
         .onAppear { focus = model.name.isEmpty ? 0 : 1 }
     }
 }
@@ -449,7 +490,7 @@ private struct EncryptionSheet: View {
             SecureField("Confirm disk passphrase", text: $confirmation)
             if DiskLock.touchAvailable {
                 Toggle("Save a key in Keychain for Touch ID", isOn: $remember)
-                    .toggleStyle(.switch).controlSize(.small)
+                    .toggleStyle(.switch).tint(.gray).controlSize(.small)
             }
             Text("Changing your Linux password won’t change the disk passphrase.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -458,7 +499,7 @@ private struct EncryptionSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Back") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Back") { dismiss() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
                 Button("Create Encrypted Machine") {
                     do {
                         let keys = try DiskCreation(passphrase: passphrase, remember: remember)
@@ -471,6 +512,7 @@ private struct EncryptionSheet: View {
                         failure = "Couldn’t generate a disk key. Try again."
                     }
                 }
+                .buttonStyle(.glass).fontWeight(.semibold)
                 .keyboardShortcut(.defaultAction).disabled(problem != nil)
             }
         }
@@ -495,7 +537,7 @@ private struct DesktopPage: View {
                         }
                         Spacer(minLength: 0)
                         Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Brand.accent).opacity(model.desktop == d ? 1 : 0)
+                            .opacity(model.desktop == d ? 1 : 0)
                     }
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .contentShape(Rectangle())
@@ -524,9 +566,9 @@ private struct PermissionsPage: View {
             }
             Spacer(minLength: 8)
             if allowed {
-                Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(Brand.accent)
+                Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(.secondary)
             } else {
-                Button(button, action: action).controlSize(.small)
+                Button(button, action: action).buttonStyle(.glass).controlSize(.small)
             }
         }
         .padding(14)
@@ -583,7 +625,7 @@ private struct Sharing: View {
             Toggle(isOn: $model.shareHome) {
                 Text("Home folder").font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
             }
-            .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
+            .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
             ForEach(model.shared, id: \.path) { s in
                 Hairline()
                 HStack {
@@ -595,11 +637,10 @@ private struct Sharing: View {
             }
             Hairline()
             HStack {
-                Button("Add a folder…") { choose() }.buttonStyle(.plain).foregroundStyle(Brand.accent)
-                    .font(.system(size: 13))
+                Button("Add a folder…") { choose() }.buttonStyle(.glass).controlSize(.small)
                 Spacer()
                 if !model.shared.isEmpty {
-                    Toggle("Read only", isOn: $model.readOnly).toggleStyle(.checkbox).controlSize(.small)
+                    Toggle("Read only", isOn: $model.readOnly).toggleStyle(.checkbox).tint(.gray).controlSize(.small)
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
@@ -612,7 +653,7 @@ private struct Sharing: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .toggleStyle(.switch).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
+            .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
         }
         .padding(.top, 12)
     }
@@ -649,12 +690,12 @@ private struct Keys: View {
         Rows {
             HStack {
                 Text("Back to macOS, and to Linux again").font(.system(size: 13))
-                if model.pressedBack { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+                if model.pressedBack { Image(systemName: "checkmark.circle.fill").foregroundStyle(.secondary) }
                 Spacer()
                 Chord(key: "H")
             }
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(model.pressedBack ? Color.clear : Brand.accent.opacity(0.12))
+            .background(model.pressedBack ? Color.clear : Color.primary.opacity(0.07))
             Hairline()
             row(",", "Settings")
             Hairline()
@@ -694,8 +735,9 @@ private struct SetUp: View {
                 Text("Linux could not be set up: \(failure)").font(.system(size: 13)).foregroundStyle(.red)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
                 HStack(spacing: 10) {
-                    Button("Quit") { NSApp.terminate(nil) }.controlSize(.large)
-                    Button("Try Again") { model.retry?() }.controlSize(.large).keyboardShortcut(.defaultAction)
+                    Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.glass).controlSize(.large)
+                    Button("Try Again") { model.retry?() }.buttonStyle(.glass).controlSize(.large).fontWeight(.semibold)
+                        .keyboardShortcut(.defaultAction)
                 }.padding(.top, 18)
             } else {
                 ProgressView(value: model.progress).progressViewStyle(.linear).frame(width: 260).padding(.top, 22)

@@ -175,12 +175,20 @@ final class App: NSObject, NSApplicationDelegate {
             self?.firstAccount = account
             // The machine's name in the app is the guest's host name.
             if self?.options.bundled == true { self?.firstAccount?.host = Machines.current.hostName }
+            self?.intro?.close()
+            self?.intro = nil
             self?.onboarding = nil
             self?.launch()
         }
-        onboarding?.start()
+        onboarding?.place()
+        intro = Intro(target: { [weak self] in self?.onboarding?.markOnScreen }) { [weak self] in
+            self?.onboarding?.start()
+        }
+        intro?.play()
     }
 
+    /// The first run's opening, and its stars behind the window after.
+    var intro: Intro?
     /// The first run's window, while it shows, and the account it asked
     /// for, given to every boot of this run; the guest makes it once.
     var onboarding: Onboarding?
