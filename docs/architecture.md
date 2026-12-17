@@ -29,7 +29,7 @@ Underlay consists of three parts.
 |---|---|---|
 | The app | Swift | Owns the windows, captures input, reads the Mac's hardware state and presents the settings and first-run interface. |
 | `underlayd` | Rust | The virtual machine monitor. It links libkrun, exposes each host resource as a virtio device and relays messages between the app and the guest. |
-| The guest | Linux | Stock Arch Linux with a patched kernel, a settings package and `underlay-agent`, a small daemon that handles what no virtio device covers. |
+| The guest | Linux | Fedora 45 from its official aarch64 cloud image, with the app's patched kernel, a guest kit and `underlay-agent`, a small daemon that handles what no virtio device covers. |
 
 ```mermaid
 flowchart LR
@@ -38,7 +38,7 @@ flowchart LR
         vmm["underlayd<br/>libkrun, virglrenderer, KosmicKrisp"]
         net["gvproxy<br/>user-mode networking"]
     end
-    subgraph Guest["Arch Linux guest"]
+    subgraph Guest["Fedora 45 guest"]
         kernel["linux-underlay<br/>virtio drivers"]
         agent["underlay-agent"]
         desktop["Wayland desktop"]
@@ -72,10 +72,13 @@ top-level directory.
 | `crates/underlay-cli` | The `underlay` command for the Mac's terminal |
 | `crates/underlay-bench` | The measurement harness |
 | `host/` | The Swift app |
-| `guest/kernel` | The `linux-underlay` package: Arch Linux ARM's kernel recipe with Underlay's configuration and patches |
-| `guest/underlay-agent` | The package for the agent, its systemd service and its initcpio hook |
-| `guest/underlay-guest` | The package that holds the guest's configuration |
-| `guest/image` | The image builder, which installs Arch Linux onto a disk from inside a VM |
+| `guest/kernel` | The `linux-underlay` Fedora RPM spec: base configuration and patches with Underlay's changes and the camera module, booted directly by the app |
+| `guest/underlay-agent` | The Fedora RPM spec and sources for the agent, webcam receiver and systemd services |
+| `guest/underlay-guest` | The Fedora noarch RPM spec and sources for guest configuration and desktop setup |
+| `guest/mesa` | The Fedora `underlay-graphics` RPM spec: custom Mesa, Venus drirc and KWin pointer integration |
+| `guest/image` | The image builder: imports Fedora's cloud image and the encrypted-disk copy from inside a VM using a dracut initramfs |
+| `guest/kit` | The guest kit shared with every direct-boot machine: matching modules, agent, guest files and custom graphics RPM |
+| `guest/unlock` | The unlock-only dracut initramfs and its verification for encrypted machines |
 | `patches/` | The patch series for libkrun, virglrenderer and Mesa, described in [patches.md](patches.md) |
 | `vendor/build.sh` | Fetches those projects at pinned commits, applies the patches and builds them into `target/vendor/` |
 | `dist/` | Entitlements, code signing, and the scripts that build the image, the app bundle, the disk image and a release |
@@ -83,42 +86,47 @@ top-level directory.
 
 ## The guest
 
-The guest's disk holds a stock Arch Linux installation from Arch Linux
-Ports' aarch64 repository. Four packages are added to it:
+The guest's disk is Fedora 45's official aarch64 cloud image, with its
+kernel packages removed and Underlay's kernel booted directly from the
+Mac's app bundle. Fedora manages its own user packages with `dnf`. The
+guest kit adds the matching pieces:
 
-| Package | Contents |
+| Piece | Contents |
 |---|---|
-| `linux-underlay` | The kernel, replacing the stock one, and the `v4l2loopback` module for the camera |
-| `mesa` | The guest OpenGL stack with [patched Zink](patches.md#guest-mesa-zink). Arch supplies the Venus Vulkan driver separately. |
-| `underlay-agent` | The agent, its service and the initcpio hook that unlocks an encrypted disk |
-| `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service and boot-time tuning |
+| `linux-underlay` | The app's kernel and modules, including the `v4l2loopback` camera module |
+| `underlay-graphics` | A Fedora-built Mesa with [patched Zink](patches.md#guest-mesa-zink), installed over Fedora's Mesa packages, with the KWin pointer shim |
+| `underlay-agent` | The agent, its services and the webcam receiver |
+| `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service, boot-time tuning and the Flatpak/Snap Mesa overlays |
 
 ### Boot
 
-An Arch guest boots through libkrun's embedded EDK2 firmware and systemd-boot
-from its own EFI system partition, as a physical machine would. The
-kernel belongs to the guest and is updated by pacman.
+Every machine boots directly with the app's kernel:
 
-The kernel boots without an initramfs. virtio-blk and ext4 are built in,
-so the kernel mounts the root filesystem itself. A second boot entry that
-uses the initramfs is kept for recovery and can be selected once with
-`bootctl set-oneshot arch-initramfs.conf`.
+```
+underlayd --kernel Image --cmdline "console=hvc0 root=… rw quiet …" \
+          --share-ro underlay-kit=Resources/kit
+```
 
-Two units are adjusted to keep systemd from delaying the first second of
-boot. The ESP is mounted at `/boot` by `underlay-esp.service` instead of
-a mount unit, and `var-lib-machines.mount` is masked. The comments in
-`guest/underlay-guest` explain both.
+`import-image.sh` records the root partition, file system, subvolume and
+security module arguments in `machine.conf`; the app stores them in
+`machine.json` and passes them on every start. There is no EFI firmware,
+ESP or bootloader. A disk without direct-boot metadata is not started.
 
-For kernel development, `underlayd --kernel Image --cmdline ...` boots a
-kernel directly, without firmware or an initramfs.
+The kernel's virtual devices, filesystems and compression support are
+built in, so a plain machine needs no initramfs. The read-only
+`underlay-kit` virtio-fs share carries the matching modules, agent,
+configuration and custom Mesa overlay. `underlay-kit.service` runs before
+udev loads modules, verifies the kit manifest and installs any changes.
+An encrypted machine also boots a small unlock-only initramfs
+(`unlock.img`) to open its LUKS2 root before switching to the system.
 
 ### Disk
 
-The disk is a sparse file with a GPT partition table: an EFI system
-partition and a root partition of the discoverable arm64 type. It takes
-only the space in use. When the file is enlarged on the Mac,
-`systemd-repart` extends the root partition and `systemd-growfs` extends
-the filesystem at the next boot.
+The cloud image keeps its GPT partition layout and btrfs subvolumes. It
+takes only the space in use. When the file is enlarged on the Mac, the
+kit grows the last partition if necessary and extends the root filesystem
+at the next boot. An encrypted machine uses a whole-disk LUKS2 volume with
+an ext4 root filesystem; the kit grows it with `resize2fs`.
 
 ## Display
 
@@ -545,29 +553,31 @@ session bus in KWin and GNOME.
 
 ## Disk encryption
 
-An encrypted machine uses LUKS2 on its root partition, opened in the
-initramfs with mkinitcpio's `encrypt` hook as on any Arch installation.
-Underlay adds a hook, `underlay-unlock`, that runs first and requests the
-key from the host over vsock.
+Encryption is chosen when a machine is created and never converts an
+existing disk. The app supplies a clean Fedora base to a second, offline
+builder VM over a read-only share. `guest/image/encrypt.sh` rejects a
+nonblank target, formats a new LUKS2 volume on the whole disk, verifies
+both key slots and copies the base into an ext4 filesystem. The copy
+preserves capabilities and labels and flattens Fedora's separate
+subvolumes into directories. Underlay retains the security module
+arguments and replaces the cloud-image root arguments with the encrypted
+mapping. Imported disks skip this step.
 
 The volume has two key slots:
 
 | Slot | Stored | Used when |
 |---|---|---|
-| A random key | In the Mac's login keychain | Released to the guest after a Touch ID check |
-| A passphrase | Nowhere | Requested by the app when the keychain or Touch ID is unavailable, and by the console when no host responds |
+| A random 64-byte key | In the Mac's login keychain when Touch ID is chosen | Given to the first boot once; later released only after a LocalAuthentication check |
+| A recovery passphrase | Nowhere | Requested by the app when the keychain or Touch ID is unavailable, and usable with plain `cryptsetup` anywhere |
 
-Either slot opens the disk with plain `cryptsetup` on any Linux system.
-
-Encryption is applied in place. The Encrypt button in the settings takes
-a passphrase and has the agent prepare the boot configuration. On the
-next start, the hook shrinks the filesystem by 32 MiB to make room for
-the header and runs `cryptsetup reencrypt --encrypt`, which resumes if it
-is interrupted. If the process cannot begin, the guest boots unencrypted
-as before.
-
-Because every block is written once, the disk file on the Mac grows to
-its full size until the guest's next `fstrim`.
+The app sends the fresh key and passphrase to `underlayd` over a pipe;
+`underlayd --create-volume` and the agent's `disk-create` pass them to
+`cryptsetup` through anonymous memory files. On later boots,
+`underlayd --unlock-volume` lets `unlock.img` request the credential over
+vsock. The initramfs checks the LUKS UUID, opens `/dev/mapper/root`, and
+powers the machine off if the request is cancelled, unavailable or
+rejected five times. See [security.md](security.md#disk-encryption) for
+the key-handling boundary.
 
 ## The virtual machine and the first run
 
@@ -586,6 +596,7 @@ machine's state. Quit and ⌃⌥⌘Q shut Linux down and exit Underlay.
 | `cpus` | All of the Mac's cores but two |
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
+| `encryptedVolume` | LUKS UUID, present only for an encrypted disk. |
 
 These values are read when the guest starts. The Machine tab indicates
 when a change requires a restart.
@@ -608,22 +619,25 @@ the `reclaimMemory` default is set to false.
 
 ### Building the disk
 
-The app bundle contains an image builder: a kernel and an initramfs that
-run `guest/image/build-image.sh` in a temporary VM. On the first run, the
-builder:
+The app bundle contains an image builder: the app's kernel, the builder
+initramfs and the guest kit. It runs `guest/image/build-image.sh` in a
+temporary VM. On the first run, the builder:
 
-1. partitions an empty disk
-2. downloads the current Arch Linux Ports aarch64 bootstrap tarball and
-   verifies its signature against the key in `guest/image/archports.asc`
-3. installs `linux-underlay` and the bundled packages
-4. installs systemd-boot
+1. downloads Fedora 45's aarch64 cloud image and its checksum file
+2. verifies the checksum file's signature against the Fedora key in
+   `guest/image/keys/fedora.asc`, then the image against the checksum
+3. writes the qcow2 image to the sparse disk with `qemu-img`
+4. disables cloud-init, removes Fedora's kernel packages, installs the
+   Fedora Mesa dependencies and installs the guest kit, including the
+   Fedora-built custom Mesa and pointer overlay
+5. configures the network and console, labels files for SELinux and writes
+   `machine.conf` with the root arguments
 
-The result is kept as `base.img` so a later install is a clone of it and
-needs no network. A base image older than a month is rebuilt on the next
-first run.
-
-A bundle can instead carry a finished image, compressed with LZFSE, in
-which case the first run needs no network.
+The result is kept as `base-fedora.img` (with its `.conf`) so a later
+install is a clone of it and needs no network. A base image older than a
+month is rebuilt on the next first run. An encrypted machine runs the
+builder once more against the clean base with `guest/image/encrypt.sh`; a
+new machine's disk is never a packed image inside the bundle.
 
 ### First-run window
 
@@ -634,41 +648,50 @@ On first run, the app shows a window that collects:
 - the Accessibility and microphone permissions
 - the folders and clipboard directions to share
 
-The account details are sent to the agent, and the `firstboot` service
-creates the account before the first login prompt. A guest that receives
-no account asks for one on the console.
+The window also offers disk encryption for a new machine. Choosing it
+asks for a separate recovery passphrase and optionally saves a random key
+for Touch ID; the encrypted disk is created from the cached Fedora base
+before the machine starts. The account details are sent to the agent, and
+the `firstboot` service creates the account before the first login prompt.
+A guest that receives no account asks for one on the console.
 
 ### Desktop setup
 
 `firstboot` runs `/usr/lib/underlay/setup-desktop` with the chosen
-desktop. It installs the following from Arch's repositories:
+desktop. On Fedora it installs the following with `dnf`:
 
 | Choice | Installed |
 |---|---|
-| Every choice | PipeWire with WirePlumber, NetworkManager, rtkit, fonts and Chromium |
-| KDE Plasma | Plasma and its companions, started from the login shell on the first console |
-| Hyprland | Hyprland with a complete starting configuration, started the same way |
+| Every choice | NetworkManager, rtkit, fonts, multimedia and Firefox |
+| KDE Plasma | KDE Plasma and its companions, started from the login shell on the first console |
 | GNOME | GNOME with GDM, because GNOME Shell requires a session that logind classifies as graphical |
 | None | Nothing further |
 
-A starting configuration is written to the account's home directory only
-where the desktop's defaults do not suit the machine. Existing files are
-never overwritten, and package updates do not touch them.
-
-Plasma and GNOME start with their idle timers disabled, because time
-spent in macOS would otherwise count as idle time in the guest.
+Fedora's Mesa packages stay installed for their dependencies, while the
+`mesa-*` dnf exclusion keeps desktop installation from replacing the
+custom Mesa files from the kit. A starting configuration is written to
+the account's home directory only where the desktop's defaults do not
+suit the machine. Existing files are never overwritten, and package
+updates do not touch them. Plasma and GNOME start with their idle timers
+disabled, because time spent in macOS would otherwise count as idle time
+in the guest.
 
 ## Guest package updates
 
-The app bundle carries `linux-underlay`, `mesa`, `underlay-agent` and
-`underlay-guest` as a pacman repository. The app shares it read-only with
-the guest. At boot, `underlay-repo.service` copies it to
-`/var/lib/underlay/repo` if it has changed, and the `[underlay]` section
-of `pacman.conf` points there.
+The app bundle carries the guest kit (`Resources/kit`): `linux-underlay`
+modules, `underlay-agent`, `underlay-guest`, and the `underlay-graphics`
+RPM's custom Mesa, Venus drirc and KWin pointer files. The app shares it read-only
+with the guest as the `underlay-kit` virtio-fs share. At boot,
+`underlay-kit.service` runs `/usr/lib/underlay/kit-sync` before modules
+and udev; it verifies the kit manifest and installs changed modules and
+root files under `/etc/underlay/kit-version`. The app's own kernel is
+always paired with the kit's modules.
 
 Installing a newer version of the app therefore updates the guest's
-packages at the next `pacman -Syu`. The local copy keeps pacman working
-when the share is unavailable.
+Underlay pieces at the next boot. Fedora's own packages, including Mesa,
+remain managed by `dnf`; the `mesa-*` exclusion preserves the custom
+files. See [security.md](security.md#what-the-host-gives-the-guest) for
+the trust boundary.
 
 ## Files on the Mac
 
@@ -676,7 +699,8 @@ when the share is unavailable.
 |---|---|
 | `~/Library/Application Support/Underlay/machines/ID/disk.img` | The machine's disk |
 | `~/Library/Application Support/Underlay/machines/ID/machine.json` | The machine's settings |
-| `~/Library/Application Support/Underlay/base.img` | The base image that a new disk is cloned from |
+| `~/Library/Application Support/Underlay/base-fedora.img` | The Fedora base image that a new disk is cloned from |
+| `~/Library/Application Support/Underlay/kernel/Image` | The bundle's kernel, unpacked for direct boot |
 | `~/Library/Logs/Underlay/underlayd.log` | The VMM's log |
 | `~/Library/Logs/Underlay/console.log` | The guest's serial console |
 | `~/Library/Logs/Underlay/image-build.log` | The image builder's console |

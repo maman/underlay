@@ -1,65 +1,124 @@
 #!/bin/bash
-# Build tiny Arch packages and exercise updates without a VM or privileges.
+# Build tiny Fedora RPMs and exercise updates without a VM or privileges.
+# Needs rpmbuild, bsdtar and Python 3.
 set -euo pipefail
 guest=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
-mkdir pkgs
+mkdir -p pkgs rpmtop/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS,SRPMS}
+
 package() {
-    local name=$1 recipe=$guest/$2/PKGBUILD arch=$3 ver
-    ver=$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")
-    printf 'pkgname = %s\npkgver = %s\narch = %s\n' "$name" "$ver" "$arch" > .PKGINFO
+    local name=$1 specpath=$2 arch=$3
     shift 3
-    bsdtar -czf "pkgs/$name-$ver-$arch.pkg.tar.gz" .PKGINFO "$@"
+    local spec=$guest/$specpath ver rel stage=$tmp/stage
+    ver=$(sed -n 's/^Version: //p' "$spec" | head -1)
+    rel=$(sed -n 's/^Release: \([0-9][0-9]*\).*/\1/p' "$spec" | head -1)
+    rm -rf "$stage"
+    mkdir -p "$stage"
+    local path
+    for path in "$@"; do
+        mkdir -p "$stage/$(dirname "$path")"
+        cp -a "$path" "$stage/$(dirname "$path")/"
+    done
+    local specfile=$tmp/rpmtop/SPECS/$name.spec
+    cat > "$specfile" <<EOF
+Name: $name
+Version: $ver
+Release: $rel
+Summary: test
+License: MIT
+%global debug_package %{nil}
+%global __os_install_post %{nil}
+AutoReqProv: no
+EOF
+    [[ $arch == noarch ]] && echo 'BuildArch: noarch' >> "$specfile"
+    cat >> "$specfile" <<EOF
+%description
+test
+%install
+cp -a "$stage"/. %{buildroot}/
+%files
+EOF
+    local top
+    for top in usr etc boot; do
+        [ -e "$stage/$top" ] && echo "/$top" >> "$specfile"
+    done
+    local target=()
+    [[ $arch == noarch ]] || target+=(--target "$arch")
+    if ! rpmbuild --define "_topdir $tmp/rpmtop" --define "_dbpath $tmp/rpmdb" \
+        "${target[@]}" -bb "$specfile" >"$tmp/rpmbuild.log" 2>&1; then
+        cat "$tmp/rpmbuild.log" >&2
+        exit 1
+    fi
+    cp "$tmp/rpmtop/RPMS/$arch/$name-$ver-$rel.$arch.rpm" pkgs/
 }
-recipe=$guest/kernel/PKGBUILD
-release=$(sed -n 's/^pkgver=//p' "$recipe")-$(sed -n 's/^pkgrel=//p' "$recipe")-underlay-ARCH
-mkdir -p etc usr/lib/underlay usr/lib/systemd/system
+
+kernel_spec=$guest/kernel/linux-underlay.spec
+kernel_version=$(sed -n 's/^Version: //p' "$kernel_spec" | head -1)
+kernel_release=$(sed -n 's/^Release: \([0-9][0-9]*\).*/\1/p' "$kernel_spec" | head -1)
+release=$kernel_version-$kernel_release-underlay
+
+mkdir -p etc usr/lib/underlay usr/lib/systemd/system \
+    usr/lib/underlay/pointer \
+    usr/share/underlay/sandbox/var/lib/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/1.4/lib
 touch usr/lib/underlay/agent
-package underlay-agent underlay-agent aarch64 usr
-package underlay-guest underlay-guest any usr etc
+echo sandbox > usr/share/underlay/sandbox/var/lib/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/1.4/lib/libEGL_mesa.so.0
+echo custom > usr/lib/underlay/pointer/pointer.so
+touch usr/share/underlay/custom-mesa
+package underlay-agent underlay-agent/underlay-agent.spec aarch64 usr
+package underlay-guest underlay-guest/underlay-guest.spec noarch usr etc
+package underlay-graphics mesa/underlay-graphics.spec aarch64 usr
+
 modules=usr/lib/modules/$release
-mkdir -p boot "$modules/kernel"
+mkdir -p boot "$modules/kernel" "$modules/updates/underlay"
 echo driver > "$modules/kernel/driver.ko"
+echo camera > "$modules/updates/underlay/v4l2loopback.ko"
 echo image > boot/Image
 build() { "$guest/kit/build.sh" pkgs kit "$1"; }
 repack() {
-    echo "$1" > "usr/lib/modules/$release/test.ko"
-    package linux-underlay kernel aarch64 usr/lib/modules boot
+    echo "$1" > "$modules/test.ko"
+    package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
     build boot/Image
 }
 repack one
-kernel=(pkgs/linux-underlay-*.gz)
+kernel=(pkgs/linux-underlay-*.rpm)
+for path in usr/share/underlay/sandbox/var/lib/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/1.4/lib/libEGL_mesa.so.0 \
+            usr/share/underlay/custom-mesa usr/lib/underlay/pointer/pointer.so \
+            usr/lib/underlay/setup-sandbox usr/lib/systemd/system/underlay-sandbox.service; do
+    bsdtar -tf kit/root.tar.gz | grep -Fqx "$path" || { echo "kit is missing $path"; exit 1; }
+done
+[[ $(bsdtar -xOf kit/root.tar.gz usr/share/underlay/sandbox/var/lib/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/1.4/lib/libEGL_mesa.so.0) == sandbox ]]
 # Build the conflicting names inside the archive so this also exercises
 # case-insensitive hosts. Both file contents must affect the kit version.
 case_pair() {
-    echo "$1" > "$modules/kernel/upper.ko"
+    echo "$1" > "$modules/kernel/xt_DSCP.ko"
     echo lower > "$modules/kernel/xt_dscp.ko"
-    bsdtar -czf "${kernel[0]}" -s ',upper\.ko$,xt_DSCP.ko,' .PKGINFO usr/lib/modules boot
+    package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
     build boot/Image
-    [[ $(bsdtar -xOf kit/modules.tar.gz "$modules/kernel/xt_DSCP.ko") == "$1" ]]
-    [[ $(bsdtar -xOf kit/modules.tar.gz "$modules/kernel/xt_dscp.ko") == lower ]]
+    [[ $(bsdtar -xOf kit/modules.tar.gz "usr/lib/modules/$release/kernel/xt_DSCP.ko") == "$1" ]]
+    [[ $(bsdtar -xOf kit/modules.tar.gz "usr/lib/modules/$release/kernel/xt_dscp.ko") == lower ]]
 }
 case_pair upper
 cp kit/version previous
 case_pair changed
 if cmp -s previous kit/version; then echo "ignored a mixed-case module update"; exit 1; fi
-bsdtar -czf "${kernel[0]}" -s ',upper\.ko$,xt_dscp.ko,' .PKGINFO usr/lib/modules boot
-if build boot/Image; then echo "accepted duplicate module"; exit 1; fi
-bsdtar -czf "${kernel[0]}" -s ',underlay-ARCH,wrong-ARCH,' .PKGINFO usr/lib/modules boot
+rm "$modules/kernel/xt_DSCP.ko" "$modules/kernel/xt_dscp.ko"
+# A kernel package naming a second module release is rejected.
+mkdir -p "usr/lib/modules/wrong-underlay/kernel"
+echo wrong > "usr/lib/modules/wrong-underlay/kernel/x.ko"
+package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
 if build boot/Image; then echo "accepted mismatched module release"; exit 1; fi
-rm "$modules/kernel/upper.ko" "$modules/kernel/xt_dscp.ko"
+rm -rf "usr/lib/modules/wrong-underlay"
 repack one
 if build /dev/null; then echo "accepted mismatched image"; exit 1; fi
-cp pkgs/underlay-agent-*.gz pkgs/underlay-agent-0-old.pkg.tar.gz
+cp pkgs/underlay-agent-*.aarch64.rpm pkgs/underlay-agent-0.1.0-0.aarch64.rpm
 if build boot/Image; then echo "accepted two agents"; exit 1; fi
-rm pkgs/underlay-agent-0-old.pkg.tar.gz
+rm pkgs/underlay-agent-0.1.0-0.aarch64.rpm
 
 # Redirect absolute paths, stub the Linux tools and record extraction.
 sed -e 's|/sys/fs/|./sys/fs/|g' -e 's|/run/|./run/|g' -e 's|/etc/|./etc/|g' -e 's|/usr/|./disk/usr/|g' kit/install > install
 cat > mocks <<'MOCK'
-sha256sum() { shasum -a 256 "$@"; }
 tar() {
     echo "$2" >> operations
     if [[ $2 == */root.tar.gz && -f fail ]]; then return 1; fi
@@ -108,6 +167,7 @@ boot_guest
 [[ $(wc -l < operations) -eq 2 ]]
 grep -q underlay-firstboot.service units
 grep -q underlay-kit.service units
+grep -q underlay-sandbox.service units
 if grep -Eq 'underlay-(repo|esp).service' units; then echo "enabled obsolete units"; exit 1; fi
 # Simulate a missing marker with a matching kit and modules.dep. If
 # depmod fails after writing its index, both markers must remain invalid.
@@ -167,11 +227,7 @@ tail -1 policy-operations | grep -q '^-i '
 grep -qx 'start --no-block underlay-webcam.socket' units
 cmp etc/underlay/underlay.cil "$policy"
 cmp etc/underlay/kit-version kit/version
-# Include the optional, separately built camera module on an existing release.
-mkdir -p "usr/lib/modules/$release/updates/underlay"
-touch "usr/lib/modules/$release/updates/underlay/v4l2loopback.ko"
-package underlay-camera underlay-camera aarch64 "usr/lib/modules/$release/updates"
-rm -r "usr/lib/modules/$release/updates"
+# A failed extraction must leave the previous kit marked for retry.
 repack two
 touch fail
 if boot_guest; then echo "ignored failed extraction"; exit 1; fi
@@ -197,9 +253,24 @@ cp modules-backup kit/modules.tar.gz
 echo corrupt >> kit/root.tar.gz
 if boot_guest; then echo "accepted corrupt kit"; exit 1; fi
 [[ $(cat "disk/usr/lib/modules/$release/test.ko") == two ]]
-rm pkgs/underlay-camera-*.gz
+# The camera module is part of the kernel package and must be present.
+rm "$modules/updates/underlay/v4l2loopback.ko"
+package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
+if build boot/Image; then echo "accepted missing camera module"; exit 1; fi
+echo camera > "$modules/updates/underlay/v4l2loopback.ko"
 repack one
 boot_guest
-[[ ! -e "disk/usr/lib/modules/$release/updates/underlay/v4l2loopback.ko" ]]
 [[ $(cat "disk/usr/lib/modules/$release/test.ko") == one ]]
+# A changed custom graphics package changes the kit version and replaces the
+# files installed in the guest on the next kit install.
+cp kit/version previous-graphics
+echo updated > usr/lib/underlay/pointer/pointer.so
+package underlay-graphics mesa/underlay-graphics.spec aarch64 usr
+build boot/Image
+if cmp -s previous-graphics kit/version; then
+    echo "ignored a graphics package update"
+    exit 1
+fi
+boot_guest
+[[ $(cat disk/usr/lib/underlay/pointer/pointer.so) == updated ]]
 echo "kit tests passed"

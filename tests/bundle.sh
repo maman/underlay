@@ -22,7 +22,7 @@ echo damage >> "$copy/Contents/Helpers/underlay-usb"
 if python3 "$verify" "$copy"; then echo "accepted a corrupted helper"; exit 1; fi
 
 # Keep the release and path unchanged, and recompute the kit manifest.
-# Only comparing module content with the boot image can catch this.
+# Only comparing module content with the boot images can catch this.
 mkdir "$tmp/modules"
 bsdtar -xzf "$kit/modules.tar.gz" -C "$tmp/modules"
 module=usr/lib/modules/$(cat "$kit/release")/kernel/drivers/block/loop.ko

@@ -13,14 +13,10 @@ scrolling. Save your work before logging out to apply a configuration change.
 
 ## Enable for one user
 
-The guest package build includes this package in the app's repository. In an
-existing guest, install it after updating to an app build that supplies it:
-
-```sh
-sudo pacman -Syu underlay-pointer
-```
-
-Run these as the desktop user, without sudo:
+The Fedora guest build compiles the shim against Fedora's libinput and
+installs it through the guest kit (`guest/build.sh fedora`). Update
+Underlay to a build carrying the kit, then run these as the desktop user,
+without sudo:
 
 ```sh
 underlay-pointer enable
@@ -108,9 +104,11 @@ applying the curve.
 
 ## Build and check
 
-On Arch Linux (aarch64), run `makepkg -s` in `guest/underlay-pointer`, or
-use the normal `guest/build.sh packages` build. Installation is inactive by
-default. The build generates `curve.h` with `calibrate.py`; its check compares
+Run `guest/build.sh fedora` in the Fedora 45 arm64 build container to build
+the shim with the custom Mesa overlay as the `underlay-graphics` RPM; the
+normal `guest/build.sh packages` step then packs it into the kit.
+Installation is inactive by default. The
+build generates `curve.h` with `calibrate.py`; its check compares
 the formula against 63 independent Swift reference samples and the table
 against 132 physical-motion windows. The command regression check requires
 the package and Plasma installed:
@@ -153,7 +151,7 @@ The 43 held-out windows have 3.17% median and 6.86% 90th-percentile error.
 These figures compare a model with Mac output; they do not establish Linux
 replay accuracy or subjective feel.
 
-On linux-amp-app, the aarch64 package built with `makepkg` was replayed through
+On linux-amp-app, the aarch64 package build was replayed through
 uinput and stock libinput 1.32. The synthetic device was exclusively grabbed
 so it could not affect the active desktop. Ten single-finger episodes produced
 1,595 libinput motion events per mode. Against the same 132 Mac windows:

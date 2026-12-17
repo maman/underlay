@@ -12,7 +12,7 @@ the harness described in [benchmarking.md](benchmarking.md).
 
 **Platform**
 
-1. [The guest is stock Arch Linux, booted by EFI](#the-guest-is-stock-arch-linux-booted-by-efi)
+1. [The guest is Fedora, booted directly](#the-guest-is-fedora-booted-directly)
 2. [The platform exposes standard Linux interfaces only](#the-platform-exposes-standard-linux-interfaces-only)
 3. [The VMM is built on libkrun 1.19](#the-vmm-is-built-on-libkrun-119)
 4. [A guest agent handles what no device covers](#a-guest-agent-handles-what-no-device-covers)
@@ -46,35 +46,49 @@ the harness described in [benchmarking.md](benchmarking.md).
 
 ---
 
-## The guest is stock Arch Linux, booted by EFI
+## The guest is Fedora, booted directly
 
 **Context.** The guest could be a purpose-built image with a kernel
 loaded by the VMM, or an ordinary distribution that manages itself.
 
-**Decision.** A machine's disk is Arch Linux Ports' aarch64 bootstrap
-tarball, signature checked, with Underlay's kernel and packages added.
-Arch Linux Ports is a community-run, unofficial aarch64 port that builds
-from upstream Arch's own PKGBUILDs; its packages require ARMv8.2 or
-newer, which every Apple silicon Mac meets. The guest boots through
-libkrun's embedded EDK2 firmware and systemd-boot from its own EFI
-system partition.
+**Decision.** A machine's disk is Fedora 45's official aarch64 cloud
+image, written as it is and checked against Fedora's signed checksum
+file. The app boots its own patched `linux-underlay` kernel directly,
+passing the root partition, file system, subvolume and security module
+arguments recorded by the builder. There is no firmware, ESP or
+bootloader. A read-only `underlay-kit` share supplies the matching kernel
+modules, the guest agent, Underlay's configuration and a Fedora-built
+custom Mesa/pointer overlay; `underlay-kit.service` installs changes
+before modules and udev start. Fedora keeps managing its own packages
+with `dnf`; the custom Mesa files are protected by a `mesa-*` exclusion.
 
 **Consequences.**
 
-- The kernel belongs to the guest. pacman updates it and mkinitcpio
-  rebuilds its initramfs. Nothing on the Mac has to match it.
-- The firmware adds about 0.3 seconds. A login prompt is on screen about
-  0.75 seconds after launch.
-- Because Arch is a rolling release, an image only needs to boot. The
-  first `pacman -Syu` brings it up to date.
-- The image is built inside a VM, since macOS cannot write ext4.
-- The bundle normally carries only the image builder. The first run then
-  needs a network connection and a few minutes, in exchange for a bundle
-  a quarter of the size and an installation that is current.
+- The kernel and its modules ship with the app, so the guest's kernel
+  updates when Underlay updates. The guest needs no initramfs for a plain
+  boot; encrypted machines use a separate unlock-only initramfs.
+- Direct boot removes firmware's boot delay and avoids carrying EDK2 or
+  an EFI patch series. It also means a disk from an older Arch EFI
+  installation has no direct-boot metadata and is not started.
+- Fedora's cloud image keeps its btrfs subvolumes and GPT layout. Underlay
+  removes Fedora's kernel packages so dnf does not rebuild initramfs images
+  that are never booted.
+- A Fedora cloud image is signed and versioned, but its desktop packages
+  are still installed on first boot. The image is built inside a VM, since
+  macOS cannot write btrfs or ext4.
+- The bundle normally carries only the image builder, kit and unlock
+  initramfs. The first run needs a network connection and a few minutes,
+  in exchange for a small bundle and an installation that is current.
+- Encryption is a new-machine option that copies the clean base into a
+  whole-disk LUKS2 volume in an offline builder VM; an existing machine is
+  not converted in place.
 
-**Alternatives.** Direct kernel boot is faster by the firmware's 0.3
-seconds but ties the guest's kernel to the app. It remains available for
-kernel development.
+**Alternatives.** Booting Fedora through libkrun's embedded EDK2 and
+systemd-boot would keep the guest's own kernel, but needs the EL2 firmware
+workaround for nested virtualization and mismatches the app's custom
+kernel. Arch Linux's aarch64 Ports bootstrap was considered but replaced
+by Fedora's signed cloud image so the fork follows upstream's direct-boot
+cloud-image pattern.
 
 ## The platform exposes standard Linux interfaces only
 
@@ -109,11 +123,12 @@ EDK2, and a display path that is only reachable through vhost-user, which
 is Linux-only.
 
 **Decision.** Underlay builds on the `stable-1.19.x` branch with a patch
-series, described in [patches.md](patches.md). That branch has the
-display, input, sound and EFI support the project needs, although each
-required work: the display backend copied every frame through the CPU and
-had no fence, `SET_SCANOUT_BLOB` was not handled, and sound had only a
-PipeWire backend.
+series, described in [patches.md](patches.md). It is built without EFI:
+the guest kernel is loaded directly. That branch has the display, input
+and sound support the project needs, although each required work: the
+display backend copied every frame through the CPU and had no fence,
+`SET_SCANOUT_BLOB` was not handled, and sound had only a PipeWire
+backend.
 
 **Reconsider when** 2.0 is released, or when its display API gains a
 handle type that a macOS backend can present without a copy.
@@ -146,14 +161,16 @@ pressed for shutdown, and integration features are unavailable.
 
 ## The desktop is installed at first run
 
-**Context.** A plain Arch console is the correct base image but a poor
-first experience. Sound needs a server, and a desktop's network settings
-need NetworkManager.
+**Context.** A plain Fedora cloud console is the correct base image but a
+poor first experience. Sound needs a server, and a desktop's network
+settings need NetworkManager.
 
 **Decision.** The image contains no desktop. The first run asks which
-desktop to install (GNOME, KDE Plasma or none, and Hyprland on Arch),
-and the guest installs it from Arch's repositories on its first boot,
-together with a sound server, NetworkManager, fonts and a browser.
+desktop to install (KDE Plasma, GNOME or none), and the guest installs it
+from Fedora's repositories with `dnf` on its first boot, together with a
+sound server, NetworkManager, fonts and a browser. The custom Fedora Mesa
+and pointer overlay stays in place because the image's dnf configuration
+excludes `mesa-*`.
 
 **Alternatives.** Including one desktop in the image would make the
 choice for everyone and would age with the image. Including three would
@@ -164,13 +181,12 @@ triple its size.
 - What is installed is current. The cost is a download of one to two
   gigabytes and a few minutes, once.
 - Each desktop receives a starting configuration only where its defaults
-  do not suit the machine. Hyprland receives a complete one, because it
-  ships without a bar, a launcher or usable key bindings. Plasma and
-  GNOME receive trackpad settings. The files are written once, never over
-  an existing file, and are not touched by updates.
-- Plasma and Hyprland start from the login shell on the first console,
-  without a display manager. GNOME uses GDM, because GNOME Shell requires
-  a session that logind classifies as graphical.
+  do not suit the machine. Plasma and GNOME receive trackpad settings. The
+  files are written once, never over an existing file, and are not touched
+  by updates.
+- Plasma starts from the login shell on the first console, without a
+  display manager. GNOME uses GDM, because GNOME Shell requires a session
+  that logind classifies as graphical.
 - `setup-desktop` is a convenience. Removing it changes nothing else in
   the platform.
 

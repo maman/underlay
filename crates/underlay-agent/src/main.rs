@@ -22,6 +22,8 @@ mod camera;
 #[cfg(target_os = "linux")]
 mod clipboard;
 #[cfg(target_os = "linux")]
+mod create;
+#[cfg(target_os = "linux")]
 mod desk;
 #[cfg(target_os = "linux")]
 mod exec;
@@ -85,14 +87,12 @@ fn main() {
         // From the initramfs: the Mac's key for an encrypted disk.
         Some("unlock") => unlock::main(&args[2..]),
         Some("share-change") => println!("{}", shares::change(&args[2..])),
-        // What the app's "Encrypt" does, by hand.
-        Some("disk-prepare") => match unlock::prepare(args.get(2).map(String::as_str).unwrap_or("")) {
-            Ok(()) => println!("the next start encrypts the disk"),
-            Err(e) => {
-                eprintln!("underlay-agent: {e}");
+        Some("disk-create") => {
+            if let Err(e) = create::create(&args[2..]) {
+                eprintln!("underlay-agent: {e:#}");
                 std::process::exit(1);
             }
-        },
+        }
         // One session's scrolling direction, as that session's user.
         Some("scroll") => scroll::main(),
         // One session's Plasma panels, after the outputs changed.

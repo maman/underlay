@@ -1,0 +1,15 @@
+# The Flatpak and Snap Mesa overlays, from the guest kit (see setup-sandbox).
+[Unit]
+Description=Install Flatpak and Snap Mesa overlays
+Documentation=https://github.com/seg6/underlay
+ConditionPathExists=/usr/share/underlay/sandbox/var/lib
+After=local-fs.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/underlay/setup-sandbox
+
+[Install]
+WantedBy=multi-user.target

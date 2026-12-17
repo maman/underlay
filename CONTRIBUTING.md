@@ -70,8 +70,9 @@ an uncommitted merge, use `git merge --abort`.
 Port our changes onto upstream's current interfaces. Do not use a blanket
 `ours` strategy or `-Xours`: either can discard upstream behavior we need.
 
-- Prefer our camera bridge and nested virtualization/EFI implementation where
-  features overlap, while adapting their callers to upstream changes.
+- Prefer our camera bridge and nested virtualization implementation where
+  features overlap, while adapting their callers to upstream changes. The fork
+  boots Fedora directly from the app's kernel and has no EFI boot path.
 - Compare overlapping fixes before retaining both. A fix already supplied by
   upstream may need no fork-specific code anymore.
 - Preserve upstream input recovery, gamepads, USB forwarding and live shares.
@@ -89,7 +90,7 @@ Run the Linux checks:
 (
     set -e
     cargo test --locked -p underlay-proto -p underlay-agent
-    for test in kernel firstboot arch-desktop plasma-stop plasma-session mount-shares; do
+    for test in kernel firstboot apt-desktop plasma-stop plasma-session mount-shares; do
         bash "guest/tests/$test.sh"
     done
     python3 guest/tests/plasma-scale.py

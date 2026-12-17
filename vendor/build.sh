@@ -4,13 +4,13 @@
 # KosmicKrisp Vulkan driver, and gvproxy, the guest's network until
 # underlayd has its own. Everything lands in target/vendor/:
 #   src/<name>   the patched checkouts
-#   prefix/      lib/libkrun-efi.dylib, lib/libvirglrenderer.dylib,
+#   prefix/      lib/libkrun.dylib, lib/libvirglrenderer.dylib,
 #                lib/libvulkan_kosmickrisp.dylib and its ICD manifest,
 #                bin/gvproxy
 #
-# Usage: vendor/build.sh [edk2|libkrun|virglrenderer|mesa|gvproxy ...]
+# Usage: vendor/build.sh [libkrun|virglrenderer|mesa|gvproxy ...]
 # Needs Homebrew: meson ninja pkgconf llvm lld libepoxy vulkan-loader
-# vulkan-headers glslang rust go acpica; Python 3 with venv.
+# vulkan-headers glslang rust go; Python 3 with venv.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -30,8 +30,6 @@ sdk=$(ls -d /Library/Developer/CommandLineTools/SDKs/MacOSX26*.sdk 2>/dev/null |
 
 LIBKRUN_URL=https://github.com/containers/libkrun.git
 LIBKRUN_REV=9624b4126b6280cb95b883eed0a621f428281989 # stable-1.19.x, v1.19.8
-EDK2_URL=https://github.com/slp/edk2.git
-EDK2_REV=13e8adac8a83141b51375c799996946082e1eb43 # libkrun's firmware source
 VIRGL_URL=https://gitlab.freedesktop.org/virgl/virglrenderer.git
 VIRGL_REV=b3a13ac753747f7d9d36190ca7ada3c1d44fb28b # main
 MESA_URL=https://gitlab.freedesktop.org/mesa/mesa.git
@@ -97,51 +95,21 @@ build_virglrenderer() {
     meson install -C "$dir/build" --quiet
 }
 
-build_edk2() {
-    checkout edk2 "$EDK2_URL" "$EDK2_REV" apply
-    local dir=$SRC/edk2
-    git -C "$dir" submodule update --init --depth 1 \
-        BaseTools/Source/C/BrotliCompress/brotli \
-        MdeModulePkg/Library/BrotliCustomDecompressLib/brotli \
-        MdePkg/Library/BaseFdtLib/libfdt \
-        MdePkg/Library/MipiSysTLib/mipisyst \
-        CryptoPkg/Library/OpensslLib/openssl
-    (
-        cd "$dir"
-        export WORKSPACE=$dir
-        export CLANGDWARF_BIN=$BREW/opt/llvm/bin/
-        export PATH=$BREW/opt/llvm/bin:$BREW/opt/lld/bin:$PATH
-        make -C BaseTools -j "$(sysctl -n hw.ncpu)"
-        # EDK2's environment script reads unset optional variables.
-        set +u
-        source edksetup.sh
-        set -u
-        build -a AARCH64 -t CLANGDWARF -b RELEASE -p ArmVirtPkg/ArmVirtKrun.dsc \
-            -n "$(sysctl -n hw.ncpu)"
-    )
-    mkdir -p "$PREFIX/share/underlay"
-    install -m 644 "$dir/Build/ArmVirtKrun-AARCH64/RELEASE_CLANGDWARF/FV/KRUN_EFI.fd" \
-        "$PREFIX/share/underlay/KRUN_EFI.fd"
-}
-
 build_libkrun() {
-    build_edk2
     checkout libkrun "$LIBKRUN_URL" "$LIBKRUN_REV" am
     local dir=$SRC/libkrun
-    # The guest boots its own kernel and init from its disk, so libkrun's
-    # init blob, and the Linux sysroot it is cross-built against, are left
-    # out (the default feature).
+    # Underlay supplies the kernel and root disk for every boot.
+    # Neither the EFI firmware nor libkrun's init blob is needed.
     (
         cd "$dir"
         export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig
         export LIBRARY_PATH=$PREFIX/lib:$BREW/lib
         export RUSTFLAGS="-C link-arg=-Wl,-headerpad_max_install_names"
-        export KRUN_EDK2_BINARY_PATH=$PREFIX/share/underlay/KRUN_EFI.fd
-        cargo build -q --release -p libkrun --no-default-features --features efi,gpu,input,snd
+        cargo build -q --release -p libkrun --no-default-features --features blk,net,gpu,input,snd
     )
     mkdir -p "$PREFIX/lib" "$PREFIX/include"
-    install -m 644 "$dir/target/release/libkrun.dylib" "$PREFIX/lib/libkrun-efi.dylib"
-    install_name_tool -id "@rpath/libkrun-efi.dylib" "$PREFIX/lib/libkrun-efi.dylib"
+    install -m 644 "$dir/target/release/libkrun.dylib" "$PREFIX/lib/libkrun.dylib"
+    install_name_tool -id "@rpath/libkrun.dylib" "$PREFIX/lib/libkrun.dylib"
     install -m 644 "$dir/include/libkrun.h" "$dir/include/libkrun_display.h" \
         "$dir/include/libkrun_input.h" "$PREFIX/include/"
 }
@@ -182,7 +150,7 @@ targets=("$@")
 [ ${#targets[@]} -gt 0 ] || targets=(virglrenderer libkrun mesa gvproxy)
 for t in "${targets[@]}"; do
     case $t in
-        edk2 | virglrenderer | libkrun | mesa | gvproxy) "build_$t" ;;
+        virglrenderer | libkrun | mesa | gvproxy) "build_$t" ;;
         *) echo "unknown target: $t" >&2; exit 2 ;;
     esac
 done

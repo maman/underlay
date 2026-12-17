@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - run: bash guest/tests/kernel.sh
       - run: bash guest/tests/firstboot.sh
-      - run: bash guest/tests/arch-desktop.sh
+      - run: bash guest/tests/apt-desktop.sh
       - run: bash guest/tests/plasma-stop.sh
       - run: bash guest/tests/plasma-session.sh
       - run: bash guest/tests/mount-shares.sh
@@ -37,13 +37,12 @@ jobs:
         if: steps.kept.outputs.cache-hit != 'true'
         run: |
           mkdir -p target/guest
-          sudo guest/build.sh container
-          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out archports /src/guest/build.sh kernel
+          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out fedora:45 /src/guest/build.sh kernel
           sudo chown -R "$(id -u)" target/guest
       - uses: actions/upload-artifact@v7
         with:
           name: kernel
-          path: target/guest/kernel/linux-underlay-[0-9]*.pkg.tar.*
+          path: target/guest/kernel/linux-underlay-*.aarch64.rpm
           retention-days: 7
 
   guest:
@@ -68,16 +67,22 @@ jobs:
             target/guest/pkgs
             target/guest/Image
             target/guest/builder.img
+            target/guest/unlock.img
           key: guest-${{ hashFiles('target/guest/kernel/**', 'guest/**', 'crates/underlay-agent/**', 'crates/underlay-proto/**') }}
       - name: Build the packages and the image builder
         if: steps.kept.outputs.cache-hit != 'true'
         run: |
-          sudo guest/build.sh container
           sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out ubuntu:24.04 /src/guest/build.sh sandbox
-          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out archports /src/guest/build.sh packages
+          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out fedora:45 /src/guest/build.sh fedora
+          sudo docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out fedora:45 /src/guest/build.sh packages
           sudo chown -R "$(id -u)" target/guest
       - name: Check the cached guest uses this kernel
-        run: cmp target/guest/kernel/linux-underlay-[0-9]*.pkg.tar.* target/guest/pkgs/linux-underlay-[0-9]*.pkg.tar.*
+        run: cmp target/guest/kernel/linux-underlay-[0-9]*.aarch64.rpm target/guest/pkgs/linux-underlay-[0-9]*.aarch64.rpm
+      - name: Test the guest kit
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm libarchive-tools
+          bash guest/tests/kit.sh
       - uses: actions/upload-artifact@v7
         with:
           name: guest
@@ -85,6 +90,7 @@ jobs:
             target/guest/pkgs
             target/guest/Image
             target/guest/builder.img
+            target/guest/unlock.img
           retention-days: 7
 
   mac:
@@ -129,7 +135,7 @@ jobs:
         run: |
           mkdir -p target/shaders
           zstd -dc dist/shaders.tar.zst | tar -x -C target/shaders --strip-components 1
-          dist/bundle.sh -k target/guest/Image -b target/guest/builder.img -p target/guest/pkgs -s target/shaders
+          dist/bundle.sh -k target/guest/Image -b target/guest/builder.img -u target/guest/unlock.img -p target/guest/pkgs -s target/shaders
           dist/dmg.sh
           shasum -a 256 target/Underlay.dmg
       - name: Nothing in it needs this machine or a newer macOS

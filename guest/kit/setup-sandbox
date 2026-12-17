@@ -1,0 +1,23 @@
+#!/bin/sh
+# Copy the Flatpak and Snap Mesa overlays from the guest kit's immutable
+# copy into /var/lib, once for each kit version. /var may be a separate
+# subvolume mounted after the early kit install (underlay-kit.service).
+set -eu
+source=/usr/share/underlay/sandbox/var/lib
+version=$(cat /etc/underlay/kit-version 2>/dev/null || true)
+state=/etc/underlay/sandbox-version
+[ -d "$source" ] && [ -n "$version" ] || exit 0
+[ "$version" = "$(cat "$state" 2>/dev/null || true)" ] && exit 0
+for name in flatpak snapd; do
+    [ -d "$source/$name" ] || continue
+    mkdir -p "/var/lib/$name"
+    cp -a "$source/$name/." "/var/lib/$name/"
+done
+if command -v restorecon >/dev/null 2>&1; then
+    for name in flatpak snapd; do
+        [ -d "$source/$name" ] || continue
+        restorecon -RF "/var/lib/$name" 2>/dev/null || true
+    done
+fi
+printf '%s\n' "$version" > "$state.tmp"
+mv -f "$state.tmp" "$state"

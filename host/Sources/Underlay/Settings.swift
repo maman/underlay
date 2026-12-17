@@ -327,7 +327,15 @@ private struct MachineTab: View {
                 }
             }
             Separator()
-            Section { EncryptionRow(model: model) }
+            Section {
+                if let volume = Machines.current.encryptedVolume {
+                    DiskAccess(volume: volume)
+                } else {
+                    Row("Encryption", note: "The disk is not encrypted. Choose encryption when creating a machine.") {
+                        Text("Off")
+                    }
+                }
+            }
             Separator()
             Section {
                 Row("Login") { Check(title: "Open Underlay when I log in", isOn: $model.startAtLogin) }
@@ -337,85 +345,36 @@ private struct MachineTab: View {
     }
 }
 
-/// The disk's encryption: what it is, and the way to it.
-private struct EncryptionRow: View {
-    @ObservedObject var model: SettingsModel
-    @ObservedObject var lock = DiskLock.shared
-    @State private var asking = false
-    @State private var first = ""
-    @State private var second = ""
-
-    private var room: Int64 { DiskLock.roomNeeded(diskBytes: Int64(model.diskGB) << 30, usedBytes: Int64(model.diskUsed)) }
+/// The encrypted disk's key in this Mac's keychain.
+private struct DiskAccess: View {
+    let volume: String
+    @State private var saved = false
+    @State private var confirming = false
 
     var body: some View {
-        Group {
-            switch lock.state {
-            case .unknown:
-                Row("Encryption", note: "Linux says what its disk is once it has started.") {
-                    Text("Not known yet").foregroundStyle(.secondary)
-                }
-            case .plain:
-                Row("Encryption", note: room > DiskLock.roomFree
-                    ? "Encrypting writes the whole disk once: the Mac needs \(Config.gigabytes(UInt64(room))) free for it, and gets back what Linux does not use."
-                    : "Encrypted, the disk opens with Touch ID on this Mac, or with a passphrase anywhere.") {
-                    HStack {
-                        Text("Off")
-                        Button("Encrypt…") { asking = true }.disabled(room > DiskLock.roomFree)
-                    }
-                }
-            case .preparing:
-                Row("Encryption") {
-                    HStack { ProgressView().controlSize(.small); Text("Getting Linux ready to encrypt…") }
-                }
-            case .pending:
-                Row("Encryption", note: "The disk is encrypted at the next start: about a minute for each 50 GB of disk. Linux starts when it is done.") {
-                    Button("Restart Linux") { model.onRestart() }
-                }
-            case .encrypting(let percent):
-                Row("Encryption", note: "Linux starts when it is done. Switched off part way, it goes on at the next start.") {
-                    HStack {
-                        ProgressView(value: Double(percent), total: 100).frame(width: 220)
-                        Text("\(percent)%").monospacedDigit()
-                    }
-                }
-            case .encrypted:
-                Row("Encryption", note: lock.hasKey
-                    ? "This Mac's keychain opens the disk after Touch ID. Without that, and on any other computer, the passphrase does."
-                    : "This Mac has no key for the disk: the passphrase is asked for at each start.") {
-                    HStack {
-                        Text("On")
-                        if lock.hasKey { Button("Forget This Mac's Key") { lock.forgetKey() } }
-                    }
-                }
-            case .failed(let why):
-                Row("Encryption", note: "The disk could not be encrypted. \(why)") {
-                    HStack {
-                        Text("Off")
-                        Button("Encrypt…") { asking = true }
-                    }
+        Row("Encryption", note: saved
+            ? "This Mac's keychain opens the disk after Touch ID. Without that, and on any other computer, the passphrase does."
+            : "This Mac has no key for the disk: the passphrase is asked for at each start.") {
+            HStack {
+                Text("On")
+                if saved {
+                    Button("Forget This Mac's Key…") { confirming = true }
+                        .confirmationDialog("Forget the key for this disk?", isPresented: $confirming) {
+                            Button("Forget Key", role: .destructive) {
+                                do {
+                                    try DiskLock.forget(volume)
+                                    saved = false
+                                } catch {
+                                    NSLog("Underlay: couldn’t remove the saved disk key: %@", error.localizedDescription)
+                                }
+                            }
+                        } message: {
+                            Text("The disk passphrase will be required at startup.")
+                        }
                 }
             }
         }
-        .sheet(isPresented: $asking) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("A passphrase for Linux's disk").font(.headline)
-                Text("It opens the disk when Touch ID or this Mac is not there to. Nothing can recover it: without it and without this Mac's key, what is on the disk is gone.")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                SecureField("Passphrase", text: $first)
-                SecureField("Again", text: $second)
-                HStack {
-                    Spacer()
-                    Button("Cancel") { asking = false; first = ""; second = "" }.keyboardShortcut(.cancelAction)
-                    Button("Encrypt") {
-                        lock.encrypt(passphrase: first)
-                        asking = false; first = ""; second = ""
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(first.count < 8 || first != second)
-                }
-            }
-            .padding(20).frame(width: 380)
-        }
+        .onAppear { saved = DiskLock.hasKey(volume) }
     }
 }
 

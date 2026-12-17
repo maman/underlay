@@ -1,7 +1,0 @@
-post_install() {
-    systemctl enable underlay-agent.service >/dev/null 2>&1 || true
-}
-
-post_upgrade() {
-    post_install
-}

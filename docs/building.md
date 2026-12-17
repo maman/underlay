@@ -1,8 +1,9 @@
 # Building
 
 This document covers building Underlay from source: the host components
-on a Mac, the guest packages on Arch Linux (aarch64), and the app bundle
-that combines them.
+on a Mac, the guest RPMs and initramfs in Fedora 45 (aarch64) with the
+sandbox Mesa pieces in Ubuntu 24.04 (aarch64), and the app bundle that
+combines them.
 
 ## Contents
 
@@ -30,8 +31,10 @@ On the Mac:
 
 For the guest kernel and packages:
 
-- A machine running Arch Linux (aarch64) with `base-devel`. An existing
-  Underlay guest works.
+- A Linux arm64 machine with Docker and the ability to run arm64 containers.
+  The kernel, agent, guest files and custom Fedora Mesa/pointer RPM build in
+  Fedora 45 (aarch64) containers, and the sandbox Mesa pieces in Ubuntu
+  24.04 arm64. `guest/build.sh` documents the containers and commands.
 
 ## Host components
 
@@ -44,14 +47,9 @@ vendor/build.sh           # libkrun, virglrenderer and KosmicKrisp into target/v
 vendor/build.sh libkrun   # rebuild one of them after changing its patches
 ```
 
-The libkrun build also builds its EFI firmware from the pinned EDK2 source,
-with `patches/edk2` applied. Krun's EFI uses the physical timer because HVF's
-virtual timer stalls firmware running at EL2 with nested virtualization
-([Apple FB21649319](https://lists.nongnu.org/archive/html/qemu-devel/2026-04/msg05889.html)).
-The build embeds `target/vendor/prefix/share/underlay/KRUN_EFI.fd` through
-`KRUN_EDK2_BINARY_PATH`, rather than libkrun's bundled firmware. To rebuild
-only the firmware, run `vendor/build.sh edk2`; rebuild libkrun afterward to
-embed it in the library.
+libkrun is built without EFI firmware: the app boots its own kernel
+directly. There is no EDK2 source, `KRUN_EFI.fd` artifact or EL2 firmware
+patch to build.
 
 Then build `underlayd` and the app:
 
@@ -73,7 +71,7 @@ including Swift whole-module optimization.
 
 ```sh
 host/.build/release/Underlay --underlayd target/release/underlayd [--windowed] -- \
-    --disk disk.img --net gvproxy.sock
+    --kernel Image --disk disk.img --net gvproxy.sock
 ```
 
 Arguments after `--` are passed to `underlayd`. The app adds a
@@ -87,11 +85,15 @@ service.
 | `--onboarding` | Shows the first-run window as a new installation does |
 | `--ui-snapshots DIR` | Writes images of the first-run pages, settings tabs and shortcut overlay without starting a guest |
 | `--build-image DISK` | Builds a machine's disk from the terminal, as the first run does |
-| `--pack-image` | Compresses a disk image with LZFSE for inclusion in a bundle |
+| `--pack-image` | Compresses a kernel image with LZFSE for inclusion in a bundle |
 
 | `underlayd` option | Effect |
 |---|---|
-| `--kernel Image [--initrd FILE]` | Boots a kernel directly instead of through the firmware |
+| `--kernel Image` | Boots the guest kernel directly; required for every machine |
+| `--initrd FILE` | Adds an initramfs, such as the builder or encrypted-disk unlock image |
+| `--share-ro underlay-kit=DIR` | Shares the matching guest kit read-only |
+| `--unlock-volume UUID` | Lets the app answer early-boot key requests for this LUKS volume |
+| `--create-volume UUID` | Reads a fresh key and passphrase on stdin for the isolated encrypted-disk installer |
 | `--pace guest` | Uses the guest's own vblank timer instead of host pacing |
 | `--share-owner UID:GID` | Sets the owner that shared files have in the guest |
 | `--disk-key-file FILE`, `--disk-pass-file FILE` | Answers disk unlock requests without the app |
@@ -102,62 +104,78 @@ each build.
 
 ## Guest packages
 
-Build the guest packages with `makepkg` on Arch Linux (aarch64). Underlay
-uses Arch Linux Ports' community-run, unofficial aarch64 repository, built
-from upstream Arch's own PKGBUILDs; its packages require ARMv8.2 or newer,
-which every Apple silicon Mac meets. Build the sandbox drivers in Ubuntu
-24.04 first so they link against the libraries available in core24. Run
-each command from the repository root:
+The guest is Fedora 45, built from Fedora's signed aarch64 cloud image.
+The kernel, agent, guest files and custom Mesa/KWin pointer overlay are
+built directly as Fedora aarch64 RPMs in Fedora 45; only the Flatpak/Snap
+sandbox Mesa userspace is built in Ubuntu 24.04 so it matches core24. Run
+these commands from the repository root on an arm64 Linux host with Docker:
 
 ```sh
-(cd guest/kernel && makepkg -s)          # linux-underlay
-(cd guest/mesa && makepkg -s)            # mesa with patched Zink
-(cd guest/underlay-agent && makepkg -s)  # underlay-agent, built from the workspace
-docker run --rm -v "$PWD":/src:ro -v "$PWD/guest/underlay-guest":/out \
-    ubuntu:24.04 /src/guest/build.sh sandbox
-(cd guest/underlay-guest && makepkg --nodeps)
+docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out fedora:45 \
+    /src/guest/build.sh kernel
+docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out ubuntu:24.04 \
+    /src/guest/build.sh sandbox
+docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out fedora:45 \
+    /src/guest/build.sh fedora
+docker run --rm -v "$PWD":/src:ro -v "$PWD/target/guest":/out fedora:45 \
+    /src/guest/build.sh packages
 ```
 
-The kernel build also produces the `Image` file that the image builder
-boots.
+`kernel` writes `linux-underlay-*.aarch64.rpm` and
+`linux-underlay-headers-*.aarch64.rpm` to `target/guest/kernel/`.
+`sandbox` writes `sandbox.tar` with the Flatpak/Snap Mesa userspace.
+`fedora` writes `underlay-graphics-*.aarch64.rpm` containing the Fedora-built
+Mesa with patched Zink, the Venus drirc and the KWin pointer shim. `packages`
+builds `underlay-agent` and `underlay-guest` RPMs, then writes
+`target/guest/pkgs/` (all four release RPMs), `Image`, `builder.img` and
+`unlock.img`. The kernel RPM is installed before both dracut initramfs
+images are made, so their modules match the kit. The headers RPM is for
+building out-of-tree modules against the guest kernel and is not part of
+the guest kit.
+
+Custom package changes reach existing guests through the app bundle's guest
+kit, not `dnf`: bump the affected spec's `Release` (and `releasenum` in the
+kernel/graphics specs), rebuild the changed RPM (`guest/build.sh fedora` for
+`underlay-graphics`, `kernel` for the kernel, `packages` for the agent and
+guest files) and the app bundle, and the early-boot `underlay-kit.service`
+replaces the installed files on the next boot. `underlay-graphics` is an
+overlay on Fedora's Mesa packages and is not recorded in the guest's RPM
+database. Changing the cloud-image builder (`guest/image/import-image.sh`)
+instead requires removing or refreshing the cached `base-fedora.img`.
 
 The package build also includes the disabled-by-default
-[KWin pointer integration](pointer.md). To build it separately,
-run `(cd guest/underlay-pointer && makepkg -s)`.
+[KWin pointer integration](pointer.md).
 
 ## Disk images
 
-macOS cannot write ext4 or chroot into a Linux tree, so images are built
-inside a VM. The builder is a small initramfs made on Arch Linux
-(aarch64):
+macOS cannot write btrfs or ext4 or chroot into a Linux tree, so images
+are built inside a VM. The builder is a small dracut initramfs made during
+the guest package build from the same kernel RPM; `guest/image/encrypt.sh`
+builds encrypted copies, and `guest/unlock/build.sh` builds the unlock-only
+dracut initramfs.
 
-```sh
-# On Arch Linux (aarch64), with linux-underlay, dosfstools and gnupg installed:
-guest/image/make-builder.sh builder.img
-```
-
-With the kernel's `Image`, `builder.img` and a directory that contains
-the built packages, an image can be built on the Mac:
+With `Image`, `builder.img`, `unlock.img` and a directory that contains
+the built RPMs, an image can be built on the Mac:
 
 ```sh
 dist/build-image.sh -k Image -i builder.img -p pkgs/ -o disk.img [-c image.conf]
 ```
 
-`image.conf` sets the host name, an account, additional packages or a
-root SSH key. The available settings are listed at the top of
-`guest/image/build-image.sh`. An image built with an SSH key has sshd
-enabled. Images built by the app do not.
+`image.conf` sets `ROOT_SSH_KEY` for a development image; Fedora is the
+only supported distribution. An image built with an SSH key has sshd
+enabled. Images built by the app do not. The builder writes the Fedora
+cloud image to the disk, installs the guest kit and writes `disk.img.conf`
+with the direct-boot root arguments.
 
-`builder.img` needs rebuilding only for a new kernel or a change to its
-initcpio hooks. The build script itself is taken from the checkout on
-each run.
+`builder.img` and `unlock.img` need rebuilding only for a new kernel or a
+change to their dracut modules. The build scripts themselves are taken
+from the checkout on each run.
 
 ## App bundle
 
 ```sh
-dist/bundle.sh -k Image -b builder.img -p pkgs   # target/Underlay.app, about 160 MB
-dist/bundle.sh -i disk.img -p pkgs               # with a finished image inside, about 630 MB
-dist/dmg.sh                                      # target/Underlay.dmg
+dist/bundle.sh -k Image -b builder.img -u unlock.img -p pkgs
+dist/dmg.sh
 ```
 
 The bundle contains:
@@ -167,23 +185,25 @@ The bundle contains:
 - the vendored libraries and every non-system library they load, with
   install names rewritten to `@rpath`
 - the Vulkan driver manifest
-- the guest packages as a pacman repository, generated by `dist/repo.py`
-- either the image builder (`-k` and `-b`) or a compressed disk image
-  (`-i`)
+- the Fedora image builder: packed kernel, builder and unlock initramfs,
+  importer scripts and Fedora's signing key
+- the guest kit built by `guest/kit/build.sh` from the release RPMs
+- no packed disk image and no package repository
 
 `-s DIR` adds a starter shader log, which lets a new installation warm
-Metal's shader cache before the desktop starts.
+Metal's shader cache before the desktop starts. `dist/bundle.sh` verifies
+the built app with `dist/verify-bundle.py` and checks both initramfs images
+against the kit modules with `guest/unlock/verify.py`.
 
 ## Releases
 
 Releases are built by `.github/workflows/build.yml` on GitHub's runners,
 from the repository alone:
 
-1. On Linux (arm64), `guest/build.sh` builds the kernel, the guest
-   packages and the image builder in an Arch Linux (aarch64) container
-   made from Arch Linux Ports' bootstrap tarball, with the sandbox
-   drivers built separately in Ubuntu 24.04. The kernel package is cached
-   until `guest/kernel` changes.
+1. On Linux (arm64), `guest/build.sh` builds the kernel, guest RPMs and
+   dracut initramfs in Fedora 45 (aarch64), the sandbox Mesa pieces in
+   Ubuntu 24.04 (aarch64), and the custom Fedora Mesa and pointer RPM in
+   Fedora 45. The kernel RPM is cached until `guest/kernel` changes.
 2. On macOS 26, the oldest release the app runs on, the workflow builds
    the libraries, `underlayd` and the app, bundles them with the Linux
    parts and makes `Underlay.dmg`. It then checks that every library in
@@ -264,19 +284,19 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 ```
 
-On an EL2-capable Mac, check EFI boot against a powered-off Underlay disk:
+On a Mac, check the encrypted-disk path against a disposable copy of a
+cached Fedora base:
 
 ```sh
-dist/test-efi.sh target/release/underlayd /path/to/disk.img \
-  target/vendor/prefix/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json
+python3 guest/tests/encrypted-image.py base-fedora.img Image \
+  builder.img unlock.img kit
 ```
 
-The test boots APFS clones with and without `--nested`. Each must reach the
-Linux disk-unlock request or guest-agent connection within 30 seconds. It
-rejects a fallback to non-nested mode, supplies no disk keys, and stops each
-VM before removing its clone. Logs remain under `target/efi-test.*`.
-This checks the EFI-to-Linux handoff; a full boot and a KVM guest still need
-separate runtime checks.
+The test copies the base into a new LUKS2 disk in the builder VM, presents
+the disk again to ensure the builder rejects a nonblank target, then boots
+`unlock.img` with the key and with the recovery passphrase, checks that
+the root mapping and UUID are right, checks disk growth and confirms no
+credential appeared on the console.
 
 To check an upgrade, boot a disposable clone twice. The test verifies
 the kit version and running agent on each boot, checks that a file
@@ -284,7 +304,7 @@ survived the upgrade and runs the normal platform checks. Both boots
 use the same VMM. Omit `--upgrade-kernel` when the kernels match.
 
 ```sh
-python3 tests/platform.py --distro debian --kit NEW_KIT --kernel NEW_IMAGE \
+python3 tests/platform.py --distro fedora --kit NEW_KIT --kernel NEW_IMAGE \
   --upgrade-from OLD_KIT --upgrade-kernel OLD_IMAGE --suspend
 ```
 

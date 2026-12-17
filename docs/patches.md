@@ -9,13 +9,14 @@ applied to the base listed below.
 | [libkrun](#libkrun) | `stable-1.19.x` at `9624b41` (v1.19.8) | 22 | `vendor/build.sh`, with `git am` |
 | [virglrenderer](#virglrenderer) | `main` at `b3a13ac` | 2 | `vendor/build.sh`, with `git am` |
 | [Mesa](#mesa-kosmickrisp) | `mesa-26.3.1` | 24 | `vendor/build.sh`, with `git apply` |
-| [Guest Mesa](#guest-mesa-zink) | `26.3.1` | 1 native, 2 sandbox | `guest/mesa/PKGBUILD`, `guest/build.sh sandbox` |
-| [Linux](#linux-kernel) | Arch Linux ARM's `linux-aarch64` 7.3.8 | 7 | `guest/kernel/PKGBUILD` |
+| [Guest Mesa](#guest-mesa-zink) | `26.3.1` | 1 native, 2 sandbox | `guest/mesa/underlay-graphics.spec`, `guest/build.sh sandbox`, `guest/build.sh fedora` |
+| [Linux](#linux-kernel) | `linux-7.3` with the 7.3.8 stable patch and the base config | 7 + camera | `guest/kernel/linux-underlay.spec` |
 
 ## libkrun
 
-Built with `EFI=1 GPU=1 INPUT=1` against the virglrenderer build
-described below.
+Built without EFI (`--no-default-features --features blk,net,gpu,input,snd`)
+against the virglrenderer build described below. The app boots Underlay's
+kernel directly.
 
 ### Graphics and display
 
@@ -225,15 +226,23 @@ EGL_PLATFORM=surfaceless ./xfb-query
 Stock Zink 26.3.1 captures all five values but counts only the two points
 after resume. Expect `Captured five points, query reported 5` with the patch.
 
-Underlay's repository takes priority over Arch's for `mesa`. Keep the guest
-package current with Arch's Mesa and LLVM updates. Arch still
-supplies `vulkan-virtio`. Once stock Mesa passes both checks, remove the
-guest Mesa package and replace the `underlay-zink` dependency with `mesa`.
+The guest runs Fedora 45. `guest/build.sh fedora` builds Mesa 26.3.1 with
+these Zink patches in a Fedora 45 arm64 container as the `underlay-graphics`
+RPM, which the guest kit overlays after Fedora's own Mesa packages. The
+Fedora cloud image keeps its own Mesa packages for their dependencies,
+while `dnf` excludes `mesa-*` so desktop installation cannot replace the
+overlay. Keep the patch series and `guest/mesa/underlay-graphics.spec`
+current; once stock Fedora Mesa passes both checks, remove the overlay.
 
 ## Linux kernel
 
-`guest/kernel` is Arch Linux ARM's `linux-aarch64` recipe, packaged as
-`linux-underlay`, with `underlay.config` merged over its configuration.
+`guest/kernel/linux-underlay.spec` builds the pinned Linux 7.3 source with
+the 7.3.8 stable patch as the `linux-underlay` Fedora RPM, booted directly
+by the app for the Fedora guest, with `underlay.config` merged over the base
+configuration. The merged config keeps virtio-blk, btrfs (including zstd
+decompression), ext4, EFI/GPT partition parsing and the LUKS crypto modules
+available so Fedora's cloud image and encrypted disks boot without a
+guest-generated initramfs.
 
 Linux 7.2 or later is required. `VIRTIO_GPU_F_BLOB_ALIGNMENT` makes the
 guest align host-visible blobs to the 16 KiB pages that
@@ -251,8 +260,9 @@ Hypervisor.framework maps. Without it, `hv_vm_map` fails.
 Patches `0001` to `0005` in the same directory come from Arch Linux ARM's
 recipe and are not part of Underlay.
 
-Two things in the package serve the camera. The recipe builds the
-`v4l2loopback` module from its own source against the same kernel, so
+Two things in the package serve the camera. The kernel spec applies
+`0108-v4l2loopback-wait-for-a-fresh-camera-frame.patch` to the
+`v4l2loopback` source and builds the module against the same kernel, so
 the module always matches it. `underlay.config` switches on memory
 hotplug and DAX for FUSE, without which the guest cannot mount the
 camera's share with `dax`.

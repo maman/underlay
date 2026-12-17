@@ -43,7 +43,7 @@ runs:
 
     - name: Tools
       shell: bash
-      run: brew install meson ninja pkgconf llvm lld libepoxy vulkan-loader vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator libclc lua zstd go acpica
+      run: brew install meson ninja pkgconf llvm lld libepoxy vulkan-loader vulkan-headers glslang spirv-tools spirv-headers spirv-llvm-translator libclc lua zstd go
     - uses: actions/cache/restore@v6
       id: vendor
       with:

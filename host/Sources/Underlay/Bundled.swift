@@ -7,12 +7,8 @@
 //                                         (crates/underlay-cli)
 //   Contents/Frameworks/*.dylib
 //   Contents/Resources/vulkan/kosmickrisp_icd.json
-//   Contents/Resources/disk.img.lzfse     the image, packed by --pack-image,
-//                                         or, in its place,
-//   Contents/Resources/builder/           what builds one on first run
-//                                         (ImageBuild.swift)
-//   Contents/Resources/repo/              our guest packages, shared read-only
-//                                         as underlay-repo (dist/repo.py)
+//   Contents/Resources/builder/           kernel, installer and Fedora key
+//   Contents/Resources/kit/               shared guest tools and kernel modules
 //   Contents/Resources/shaders/           Metal shader sources compiled at
 //                                         start, so a new install's first
 //                                         frames find them cached
@@ -40,9 +36,29 @@ enum Bundled {
     static var gvproxy: URL { contents.appendingPathComponent("Helpers/gvproxy") }
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
     static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
-    static var packedImage: URL { contents.appendingPathComponent("Resources/disk.img.lzfse") }
-    static var repo: URL { contents.appendingPathComponent("Resources/repo") }
+    static var kit: URL { contents.appendingPathComponent("Resources/kit") }
     static var shaderSeeds: URL { contents.appendingPathComponent("Resources/shaders") }
+    static var packedKernel: URL { contents.appendingPathComponent("Resources/builder/Image.lzfse") }
+
+    /// The app's kernel, unpacked: shared by every machine.
+    static var kernel: URL { support.appendingPathComponent("kernel/Image") }
+
+    /// Unpacks the bundle's kernel beside the machines, once for each
+    /// kernel a bundle has brought.
+    static func prepareKernel() throws {
+        let fm = FileManager.default
+        let attributes = try fm.attributesOfItem(atPath: packedKernel.path)
+        let mark = "\(attributes[.size] ?? 0) \((attributes[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"
+        let stamp = kernel.appendingPathExtension("from")
+        if fm.fileExists(atPath: kernel.path), (try? String(contentsOf: stamp, encoding: .utf8)) == mark { return }
+        try fm.createDirectory(at: kernel.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let partial = kernel.appendingPathExtension("partial")
+        try? fm.removeItem(at: partial)
+        try ImagePack.unpack(packedKernel, to: partial)
+        try? fm.removeItem(at: kernel)
+        try fm.moveItem(at: partial, to: kernel)
+        try mark.write(to: stamp, atomically: true, encoding: .utf8)
+    }
 
     static var support: URL {
         // For trying a bundle beside an installed one.
@@ -85,29 +101,52 @@ enum Bundled {
         return UInt64(n > 0 ? n : 128) << 30
     }
 
-    /// Makes the disk on first run, from the bundle's image or, where the
-    /// bundle has the builder instead, from the network, and grows it to
-    /// its set size; the guest grows its root partition into it at boot.
+    /// Makes the disk on first run from the Fedora cloud image built by the
+    /// bundle's builder, keeping the root arguments in machine.json, and
+    /// grows it to its set size; the guest grows its root filesystem into it.
+    /// With `encryption`, the base is copied into a new LUKS2 volume instead.
     /// `progress` gets how far (0 to 1) and what is being done.
-    static func prepareDisk(progress: ((Double, String) -> Void)? = nil) throws {
+    static func prepareDisk(encryption: DiskCreation? = nil, progress: ((Double, String) -> Void)? = nil) throws {
         let fm = FileManager.default
+        try prepareKernel()
+        if encryption != nil || Machines.current.encryptedVolume != nil {
+            guard fm.isReadableFile(atPath: ImageBuild.unlock.path) else {
+                throw NSError(domain: "Underlay", code: 6, userInfo: [
+                    NSLocalizedDescriptionKey: "The disk unlock image is missing. Reinstall Underlay."
+                ])
+            }
+        }
         try fm.createDirectory(at: disk.deletingLastPathComponent(), withIntermediateDirectories: true)
         if !fm.fileExists(atPath: disk.path) {
+            let machine = Machines.current
             let partial = disk.appendingPathExtension("partial")
             try? fm.removeItem(at: partial)
-            if fm.fileExists(atPath: packedImage.path) {
-                NSLog("Underlay: unpacking the image to %@", disk.path)
-                try ImagePack.unpack(packedImage, to: partial) { f in
-                    progress?(f, "Unpacking the disk · \(Int(f * 100))%")
-                }
-            } else if ImageBuild.available {
-                NSLog("Underlay: building the system for %@", disk.path)
-                try ImageBuild.make(partial, progress: progress)
-            } else {
+            defer { try? fm.removeItem(at: partial) }
+            guard machine.encryptedVolume == nil || machine.encryptedVolume == encryption?.volume else {
+                throw NSError(domain: "Underlay", code: 5, userInfo: [
+                    NSLocalizedDescriptionKey: "This machine has an encrypted disk that is missing."
+                ])
+            }
+            guard ImageBuild.available else {
                 throw NSError(domain: "Underlay", code: 5,
-                              userInfo: [NSLocalizedDescriptionKey: "the app has neither a disk image nor its builder"])
+                              userInfo: [NSLocalizedDescriptionKey: "the app has no Fedora image builder"])
+            }
+            NSLog("Underlay: building the system for %@", disk.path)
+            let found = try ImageBuild.make(partial, encryption: encryption, progress: progress)
+            Machines.update { [found, encryption] in
+                $0.kernelArguments = found.arguments
+                $0.encryptedVolume = encryption?.volume
             }
             try fm.moveItem(at: partial, to: disk)
+        } else if let encryption, Machines.current.encryptedVolume != encryption.volume {
+            throw NSError(domain: "Underlay", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "This machine already has a disk; create a new machine to choose encryption."
+            ])
+        }
+        guard let arguments = Machines.current.kernelArguments, !arguments.isEmpty else {
+            throw NSError(domain: "Underlay", code: 5, userInfo: [
+                NSLocalizedDescriptionKey: "This disk has no direct boot information. Create a new machine or open this disk with the version of Underlay that made it."
+            ])
         }
         let size = (try fm.attributesOfItem(atPath: disk.path)[.size] as? NSNumber)?.uint64Value ?? 0
         if size < diskBytes {
@@ -215,8 +254,12 @@ enum Bundled {
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
         if Config.reclaimMemory { args.append("--reclaim-memory") }
         if nestedSupported { args.append("--nested") }
-        if FileManager.default.fileExists(atPath: repo.appendingPathComponent("underlay.db").path) {
-            args += ["--share-ro", "underlay-repo=\(repo.path)"]
+        let machine = Machines.current
+        args += ["--kernel", kernel.path,
+                 "--cmdline", "console=hvc0 \(machine.kernelArguments ?? "") rw quiet TERM=dumb fbcon=font:TER16x32 systemd.firstboot=off plymouth.enable=0",
+                 "--share-ro", "underlay-kit=\(kit.path)"]
+        if let volume = machine.encryptedVolume {
+            args += ["--initrd", ImageBuild.unlock.path, "--unlock-volume", volume]
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
         args += Config.shareArguments

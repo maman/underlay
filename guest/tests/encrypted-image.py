@@ -1,6 +1,6 @@
 """Smoke-test encryption with a clone of a cached Underlay base, on macOS.
 
-python3 guest/tests/encrypted-image.py base-debian.img Image builder.img unlock.img kit
+python3 guest/tests/encrypted-image.py base-fedora.img Image builder.img unlock.img kit
 Requires target/release/{underlayd,underlay}. No network or user VM needed.
 """
 import argparse

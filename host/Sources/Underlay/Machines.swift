@@ -27,6 +27,11 @@ struct Machine: Codable, Equatable, Identifiable {
     var camera: Bool?
     /// The Mesa the agent last reported, for the host's old-Mesa note.
     var mesa: String?
+    /// What the kernel's command line needs to find and start this disk
+    /// (root=, rootfstype=, rootflags=, lsm=), as the image builder found it.
+    var kernelArguments: String?
+    /// A LUKS UUID only. Neither disk credential belongs in machine.json.
+    var encryptedVolume: String?
     var created = Date()
 
     var folder: URL { Machines.root.appendingPathComponent(id) }

@@ -2,7 +2,7 @@
 // from a script. Off unless UNDERLAY_UI names a FIFO; each line written to
 // it is one act:
 //
-//   onboard NAME PASSWORD [plasma|hyprland|gnome]
+//   onboard NAME PASSWORD [plasma|gnome]
 //                           fill in the first run's window and start
 //   settings | linux | mac | suspend | restart | stop | keys
 //   notice                  local test banner while macOS is in front

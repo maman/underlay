@@ -258,20 +258,22 @@ consistent hitch on a second output.
 
 ### Verification commands
 
-Run `guest/tests/kernel.sh` for an offline check of recipe order, complete
+Run `guest/tests/kernel.sh` for an offline check of spec order, complete
 patch coverage, checksums of local inputs and the format of upstream pins.
-Pass a makepkg source cache as its first argument to verify both upstream
-archives and apply the incremental patch and every local patch in a
-temporary tree. For 7.3.8 that directory must contain `linux-7.3.tar.xz`
-and `patch-7.3.8.xz`. Allow room for the extracted source tree. The full
-AArch64 build still checks the effective kernel configuration.
+Pass a source cache as its first argument to verify the upstream archives
+and apply the incremental patch, every local patch and the camera patch in
+a temporary tree. For 7.3.8 that directory must contain `linux-7.3.tar.xz`,
+`patch-7.3.8.xz` and `v4l2loopback-0.15.4.tar.gz`. Allow room for the
+extracted source tree. The full AArch64 build still checks the effective
+kernel configuration.
 
-Run `guest/tests/kit.sh` on macOS with bsdtar and shasum. It makes small
-packages, rejects duplicate candidates and a mismatched boot image, and
-exercises updates, interrupted installs, damaged archives and rollback
-without modifying a guest. Boot a real imported guest to verify depmod,
-SELinux policy and systemd ordering. Check `systemctl status underlay-kit`
-and compare `uname -r` with the release in `/etc/underlay/kit-version`.
+Run `guest/tests/kit.sh` with `rpmbuild`, `bsdtar`, Python 3 and a SHA-256
+tool. It makes small RPMs, rejects duplicate candidates and a mismatched
+boot image, and exercises updates, interrupted installs, damaged archives
+and rollback without modifying a guest. Boot a real imported guest to
+verify depmod, SELinux policy and systemd ordering. Check `systemctl status
+underlay-kit` and compare `uname -r` with the release in
+`/etc/underlay/kit-version`.
 
 Release builds transfer `SHA256SUMS` alongside Image, builder.img and the
 packages. The kit has its own manifest checked when installing or repairing

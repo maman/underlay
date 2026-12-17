@@ -7,7 +7,7 @@ the guest.
 ## Threat model
 
 The guest belongs to the user, but it is the less trusted side. It runs
-whatever the user installs from its repositories, the AUR, Flatpak and
+whatever the user installs from Fedora's repositories, Flatpak, Snap and
 the web. The host
 must therefore remain safe if the guest is fully compromised, including
 its root account and its kernel.
@@ -44,7 +44,7 @@ instead.
 | Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, off by default |
 | Set the Mac's volume | Any process on a session bus that can change the guest's sound volume | A level from 0 to 100 percent and mute, applied to the Mac's default output, and only while Linux is in front. The Mac's volume can be raised to full. | None |
 | Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, off by default |
-| Request the disk key | Any process | See [Disk encryption](#disk-encryption) | None |
+| Request the disk key | Early-boot initramfs through underlayd's key port | See [Disk encryption](#disk-encryption) | None |
 | A camera frame | The agent, which asks while a process in the guest streams from the camera's device | Answered only while camera sharing is on for the running machine and macOS has granted Underlay the camera, and only on a connection the app opened to its own `underlayd`. The picture goes into the frame file and nowhere else. The camera stops two seconds after the last request. | The machine's `camera`, off by default |
 | The camera's state | The agent | `listening` only makes the app connect to the agent's camera port. `unavailable` carries a reason, which the app cuts to its first 120 Unicode scalars. The Sharing tab shows it as text while camera sharing is on. | The machine's `camera`, off by default |
 
@@ -89,15 +89,19 @@ host's vsock address only.
 
 ## What the host gives the guest
 
-**Packages.** The guest's packages are provided as a read-only virtio-fs
-share from the app bundle. The guest's pacman accepts them without
-signature checks (`SigLevel = Optional TrustAll`), because the guest
-already trusts its host and the bundle is signed as a whole. The guest
-cannot write to the share.
+**Guest kit.** The kernel modules, agent, configuration and custom
+Fedora Mesa/pointer overlay are provided as a read-only virtio-fs share
+(`underlay-kit`) from the app bundle. The guest's `kit-sync` verifies the
+kit manifest before installing anything, because the guest already trusts
+its host and the bundle is signed as a whole. The guest cannot write to
+the share.
 
-**The system itself.** The app downloads the Arch Linux Ports aarch64
-bootstrap tarball over HTTPS and checks it before use against its
-detached signature. The key is in `guest/image`.
+**The system itself.** The app downloads Fedora 45's official aarch64
+cloud image and its checksum file over HTTPS. It checks the checksum
+file's signature against Fedora's release key in
+`guest/image/keys/fedora.asc`, then checks the image against the signed
+checksum. The guest's own kernel packages are removed and the app's
+kernel is booted directly, so no guest-controlled initramfs runs.
 
 **Shared folders.** Only the folders selected by the user are shared.
 None are shared by default. Root in the guest can do in a writable share
@@ -151,18 +155,30 @@ appears only while Linux is in front.
 
 ## Disk encryption
 
-The key of an encrypted disk is stored in the Mac's login keychain under
-the volume's UUID and is released after a Touch ID check. The passphrase
-is not stored anywhere.
+A fresh encrypted machine gets two LUKS2 slots. A 64-byte random key is
+saved in the Mac's login keychain only if the user chooses Touch ID; the
+recovery passphrase is never stored on the Mac. The first boot uses the
+fresh key once. Later starts require either a successful
+LocalAuthentication biometric check in the app before the saved key is
+read, or the disk passphrase. Cancelling a prompt ends that boot; five
+attempts are allowed per boot, including a rejected saved key.
 
-Any guest process can ask for the key by the volume's name. This reveals
-nothing new: a guest that has the disk open already holds what the key
-protects. The request causes a Touch ID or passphrase prompt on the Mac,
-which the user can dismiss.
+Only an encrypted boot or the isolated installer gets a disk-key port.
+The Mac's `underlayd` listener checks that the Unix peer is its own VMM
+process before serving a request. The app checks the control socket
+peer against the process it launched and answers only for the current
+volume, process and attempt. The guest agent cannot forward an unlock
+request over its desktop bridge; disk bridge messages are excluded from
+tracing. The key and passphrase are sent over an anonymous pipe or
+memfd, never argv or logs. Forgetting the saved key leaves the passphrase
+slot usable.
 
-The keychain key occupies one of two LUKS key slots and can be removed
-from the keychain, leaving the passphrase as the only way to open the
-disk.
+The unlock-only initramfs trusts the app for the expected LUKS UUID,
+checks the actual volume against it, and powers off rather than falling
+through to a plain root if the key request fails or is cancelled.
+Encryption protects guest files at rest while the host remains trusted.
+VM settings, logs, shared Mac folders and the clean Fedora base remain
+outside the encrypted volume, and copies of a disk share its keys.
 
 ## Screen locking
 

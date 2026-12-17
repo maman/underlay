@@ -46,12 +46,15 @@ enum Desktop: UInt8, CaseIterable {
 
     var line: String {
         switch self {
-        case .plasma: "A full desktop: panel, windows, settings for everything."
+        case .plasma: "Fedora KDE Plasma Desktop: panel, windows, settings for everything."
         case .hyprland: "Tiling and keyboard first, with a bar, a launcher and a terminal."
-        case .gnome: "Quiet and simple, made around the trackpad."
-        case .none: "The console, as Arch installs. Add what you like with pacman."
+        case .gnome: "Fedora Workstation, with GNOME: quiet and simple, made around the trackpad."
+        case .none: "The console. Add what you like with dnf."
         }
     }
+
+    /// The desktops offered on the Fedora machine this fork builds.
+    static let offered: [Desktop] = [.plasma, .gnome, .none]
 
     init?(name: String) {
         guard let d = Desktop.allCases.first(where: { "\($0)" == name }) else { return nil }
@@ -69,6 +72,11 @@ final class OnboardingModel: ObservableObject {
     @Published var again = ""
     @Published var autologin = true
     @Published var desktop = Desktop.plasma
+    @Published var encrypt = false {
+        didSet { if !encrypt { encryption = nil } }
+    }
+    /// The disk key and passphrase chosen for this new encrypted machine.
+    var encryption: DiskCreation?
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -86,9 +94,8 @@ final class OnboardingModel: ObservableObject {
     @Published var failure: String?
     /// Sets up again after a failure.
     var retry: (() -> Void)?
-    /// Whether the system comes from the network (ImageBuild) and not from
-    /// the bundle.
-    let downloads = !FileManager.default.fileExists(atPath: Bundled.packedImage.path) && ImageBuild.available
+    /// Whether the Fedora cloud image is built on first run.
+    let downloads = ImageBuild.available
 
     var onStart: () -> Void = {}
     var onReturn: () -> Void = {}
@@ -146,8 +153,8 @@ final class OnboardingModel: ObservableObject {
 
 final class Onboarding: NSObject, NSWindowDelegate {
     /// Makes the disk, reporting how far it is (0 to 1) and what it is
-    /// doing, off the main thread.
-    typealias Prepare = (@escaping (Double, String) -> Void) throws -> Void
+    /// doing, off the main thread. `encryption` makes it a LUKS2 volume.
+    typealias Prepare = (DiskCreation?, @escaping (Double, String) -> Void) throws -> Void
 
     private let window: NSWindow
     private let prepare: Prepare?
@@ -220,6 +227,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
 
         let account = FirstAccount(name: model.name, password: model.password, autologin: model.autologin,
                                    desktop: model.desktop)
+        let encryption = model.encrypt ? model.encryption : nil
         model.password = ""
         model.again = ""
         let finish = { [self] in
@@ -235,7 +243,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
         var shown = ""
         DispatchQueue.global(qos: .userInitiated).async { [self] in
             do {
-                try prepare { fraction, status in
+                try prepare(encryption) { fraction, status in
                     // A report per megabyte; the window needs one per change.
                     let text = "\(Int(fraction * 100)) \(status)"
                     guard text != shown else { return }
@@ -245,7 +253,10 @@ final class Onboarding: NSObject, NSWindowDelegate {
                         model.status = status
                     }
                 }
-                DispatchQueue.main.async(execute: finish)
+                DispatchQueue.main.async { [self] in
+                    if let encryption { DiskLock.shared.created(encryption) }
+                    finish()
+                }
             } catch {
                 DispatchQueue.main.async { [self] in model.failure = error.localizedDescription }
             }
@@ -262,6 +273,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
 private struct OnboardingView: View {
     @ObservedObject var model: OnboardingModel
     let window: NSWindow
+    @State private var choosingPassphrase = false
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -293,10 +305,18 @@ private struct OnboardingView: View {
                             Button("Back") { model.page -= 1 }.buttonStyle(.plain).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Button(model.page == OnboardingModel.setup - 1 ? "Start Linux" : "Continue") { model.next() }
-                            .buttonStyle(.borderedProminent).controlSize(.large)
-                            .keyboardShortcut(.defaultAction)
-                            .disabled(!model.canContinue)
+                        Button(model.page == OnboardingModel.setup - 1
+                               ? (model.encrypt ? "Set Passphrase…" : "Start Linux")
+                               : "Continue") {
+                            if model.page == OnboardingModel.setup - 1 && model.encrypt {
+                                choosingPassphrase = true
+                            } else {
+                                model.next()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!model.canContinue)
                     }
                 }
                 .padding(.horizontal, 28).padding(.bottom, 24)
@@ -306,6 +326,7 @@ private struct OnboardingView: View {
         .background(.background)
         .tint(Brand.accent)
         .ignoresSafeArea()
+        .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model) }
         .onReceive(tick) { _ in model.refresh() }
     }
 }
@@ -350,7 +371,7 @@ private struct Welcome: View {
         VStack(spacing: 0) {
             Mark(size: 112)
             Text("Underlay").font(.system(size: 28, weight: .semibold)).padding(.top, 18)
-            Text("Arch Linux on your Mac, full screen,\nas if it were installed on it.")
+            Text("Fedora on your Mac, full screen,\nas if it were installed on it.")
                 .font(.system(size: 14)).foregroundStyle(.secondary).multilineTextAlignment(.center).lineSpacing(3)
                 .padding(.top, 8)
             Text("A few questions first. Nothing of your Mac's is shared unless you say so.")
@@ -392,7 +413,69 @@ private struct Account: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch).controlSize(.small).padding(.top, 10)
+        Toggle(isOn: $model.encrypt) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Encrypt Linux's disk").font(.system(size: 13))
+                Text(model.encrypt
+                     ? "You'll choose a separate disk passphrase on the next step."
+                     : "The Linux account password does not encrypt the disk.")
+                    .font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .toggleStyle(.switch).controlSize(.small).padding(.top, 10)
         .onAppear { focus = model.name.isEmpty ? 0 : 1 }
+    }
+}
+
+/// Keeps the recovery credential out of the account model.
+private struct EncryptionSheet: View {
+    @ObservedObject var model: OnboardingModel
+    @Environment(\.dismiss) private var dismiss
+    @State private var passphrase = ""
+    @State private var confirmation = ""
+    @State private var remember = false
+    @State private var failure: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let problem = DiskCreation.problem(passphrase, confirmation)
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Encrypt the Linux disk", systemImage: "lock.shield")
+                .font(.title2.bold())
+            Text("Use at least eight characters. Store the passphrase safely. Underlay can’t recover it.")
+                .fixedSize(horizontal: false, vertical: true)
+            SecureField("Disk passphrase", text: $passphrase).focused($focused)
+            SecureField("Confirm disk passphrase", text: $confirmation)
+            if DiskLock.touchAvailable {
+                Toggle("Save a key in Keychain for Touch ID", isOn: $remember)
+                    .toggleStyle(.switch).controlSize(.small)
+            }
+            Text("Changing your Linux password won’t change the disk passphrase.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let message = failure ?? problem, !message.isEmpty {
+                Text(message).foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Back") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Create Encrypted Machine") {
+                    do {
+                        let keys = try DiskCreation(passphrase: passphrase, remember: remember)
+                        passphrase = ""
+                        confirmation = ""
+                        model.encryption = keys
+                        dismiss()
+                        model.next()
+                    } catch {
+                        failure = "Couldn’t generate a disk key. Try again."
+                    }
+                }
+                .keyboardShortcut(.defaultAction).disabled(problem != nil)
+            }
+        }
+        .padding(24).frame(width: 440)
+        .onAppear { focused = true }
     }
 }
 
@@ -402,7 +485,7 @@ private struct DesktopPage: View {
     var body: some View {
         Heading("Your desktop", "Set up for you with sound, network and a browser, and a starting configuration that is yours to change.")
         Rows {
-            ForEach(Array(Desktop.allCases.enumerated()), id: \.element) { i, d in
+            ForEach(Array(Desktop.offered.enumerated()), id: \.element) { i, d in
                 if i > 0 { Hairline() }
                 Button { model.desktop = d } label: {
                     HStack(spacing: 12) {
@@ -422,7 +505,7 @@ private struct DesktopPage: View {
         }
         Text(model.desktop == .none
              ? "Nothing more is downloaded."
-             : "Downloaded from Arch's repositories when Linux first starts: a gigabyte or two, a few minutes.")
+             : "Downloaded from Fedora's repositories when Linux first starts: a gigabyte or two, a few minutes.")
             .font(.system(size: 12)).foregroundStyle(.tertiary).padding(.top, 12)
             .fixedSize(horizontal: false, vertical: true)
     }
@@ -617,7 +700,7 @@ private struct SetUp: View {
             } else {
                 ProgressView(value: model.progress).progressViewStyle(.linear).frame(width: 260).padding(.top, 22)
                 Text(model.status).font(.system(size: 12)).foregroundStyle(.secondary).monospacedDigit().padding(.top, 10)
-                Text(model.downloads ? "Arch Linux is downloaded and installed: a few minutes, once. Then the screen goes to Linux."
+                Text(model.downloads ? "Fedora's cloud image is downloaded and prepared: a few minutes, once. Then the screen goes to Linux."
                     : "About a minute, once. Then the screen goes to Linux.")
                     .font(.system(size: 11)).foregroundStyle(.tertiary).padding(.top, 4)
             }

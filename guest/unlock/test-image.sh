@@ -1,6 +1,6 @@
 #!/bin/bash
-# Make a small test-only LUKS2 root inside a disposable Arch ARM builder
-# VM. The two fixed credentials are deliberately public fixtures.
+# Make a small test-only LUKS2 root inside a disposable Fedora ARM builder
+# VM or container. The two fixed credentials are deliberately public fixtures.
 set -euo pipefail
 out=${1:?output fixture path}
 [[ ! -e $out ]] || { echo "output already exists" >&2; exit 1; }
@@ -25,10 +25,22 @@ mkdir "$tmp/root"
 mount "/dev/mapper/$mapping" "$tmp/root"
 (
     cd "$tmp/root"
-    mkdir dev proc sys run bin sbin lib usr
-    ln -s ../lib usr/lib
-    cp -L /usr/lib/initcpio/busybox bin/
-    cp -L /usr/lib/{ld-linux-aarch64.so.1,libcrypt.so.2,libc.so.6} lib/
+    mkdir -p dev proc sys run bin sbin
+    busybox=$(command -v busybox)
+    install -Dm755 "$busybox" bin/busybox
+    for lib in /lib/ld-linux-aarch64.so.1 /usr/lib64/ld-linux-aarch64.so.1 \
+               /lib64/ld-linux-aarch64.so.1 /usr/lib/ld-linux-aarch64.so.1; do
+        [[ ! -e $lib ]] || install -Dm755 "$lib" ".$lib"
+    done
+    if ldd "$busybox" > "$tmp/busybox.ldd" 2>/dev/null; then
+        while read -r line; do
+            lib=${line#*=> }
+            lib=${lib%% (*}
+            case $lib in
+                /*) install -Dm755 "$lib" ".$lib" ;;
+            esac
+        done < "$tmp/busybox.ldd"
+    fi
     ln -s busybox bin/sh
     cat > sbin/init <<'INIT'
 #!/bin/sh

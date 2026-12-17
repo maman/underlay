@@ -32,12 +32,13 @@ Check `systemctl status underlay-webcam.socket`, `uname -r` and
 needs systemd, udev and libkmod. Drivers or policies supplied by a
 distribution can affect module loading.
 
-The release carries matching kernel and header packages into the guest
-build job. Only the built module ships in the camera package. For a kernel
-upgrade, update `_kernel` and bump `pkgrel` in
-`guest/underlay-camera/PKGBUILD`. The recipe verifies the headers and
-module release. The patch for new readers applies only to the loopback
-device named Underlay Camera.
+The camera module is built into the `linux-underlay` RPM from
+v4l2loopback 0.15.4. `guest/kernel/linux-underlay.spec` applies
+`0108-v4l2loopback-wait-for-a-fresh-camera-frame.patch` to the module
+source and installs the built module under
+`/usr/lib/modules/<release>/updates/underlay/v4l2loopback.ko`; the guest
+kit carries it with the matching kernel. The patch for new readers applies
+only to the loopback device named Underlay Camera.
 
 ## Verification and provenance
 
@@ -46,7 +47,7 @@ peer identity, cancellation, deadlines and synthetic pixel packing.
 `guest/tests/kit.sh` exercises module inclusion and rollback. Neither
 requires a physical camera. Before release, test real application capture,
 the last reader closing, fast user switching, sleep, deny, revoke and
-disconnect on both Arch and an imported guest. Observe the camera
+disconnect on Fedora. Observe the camera
 indicator and confirm that a fresh reader sees no previous session frame.
 
 Adapted from [Robert Borg's PR #5](https://github.com/seg6/underlay/pull/5)
@@ -55,4 +56,5 @@ the Swift capture and socket code, guest C receiver, systemd and udev
 configuration, protocol and packaging changes, fresh-frame patch and
 tests. The module source comes from
 [v4l2loopback 0.15.4](https://github.com/v4l2loopback/v4l2loopback/tree/v0.15.4)
-under GPL-2.0-or-later. Its source URL and SHA-256 are pinned in the recipe.
+under GPL-2.0-or-later. Its source URL and SHA-256 are pinned in `guest/kernel/linux-underlay.spec`
+and `guest/kernel/sources.sha256`.

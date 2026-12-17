@@ -1,30 +1,33 @@
 #!/bin/bash
 # Assembles Underlay.app: the app, underlayd, gvproxy and the underlay
-# command as helpers, the
-# vendored libraries with every non-system library they load, the Vulkan
-# driver's manifest, the guest image packed for first run, our guest
-# packages as a pacman repository the guest updates from, and Metal shader
-# sources to compile at start. Signed ad hoc; a release signs again with
-# a Developer ID.
+# command as helpers, the vendored libraries with every non-system library
+# they load, the Vulkan driver's manifest, the Fedora image builder (kernel,
+# both initramfs images, kernel modules and tools in the guest kit) and
+# Metal shader sources to compile at start. Signed ad hoc; a release signs
+# again with a Developer ID.
 #
-#   dist/bundle.sh [-i disk.img | -k Image -b builder.img] [-p packages-dir]
+#   dist/bundle.sh [-k Image -b builder.img -u unlock.img -p packages-dir]
 #                  [-s shaders-dir] [-o target/Underlay.app]
 #
-# Run vendor/build.sh and dist/dev-build.sh first. -i packs an image into
-# the bundle, some 500 MB of it. -k and -b put the image builder there
-# instead (the kernel and guest/image/make-builder.sh's initramfs), and the
-# app builds the image on first run from the network, with the packages of
-# -p. With neither the bundle only runs with arguments. Without -p the guest
-# keeps the packages it has. -s takes a shader log (underlayd --shader-log) gathered
-# with the same Mesa; without it a new install compiles shaders as it
-# meets them.
+# Run vendor/build.sh and dist/dev-build.sh first. -k, -b, -u and -p put
+# the kernel, guest/image/make-builder.sh's initramfs, guest/unlock/build.sh's
+# unlock initramfs and the guest packages into the bundle; the app builds
+# the Fedora cloud image on first run from the network. Without them the
+# bundle only runs with arguments. -s takes a shader log (underlayd
+# --shader-log) gathered with the same Mesa; without it a new install
+# compiles shaders as it meets them.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 prefix=$root/target/vendor/prefix
-image= kernel= builder= packages= shaders= app=$root/target/Underlay.app
-while getopts i:k:b:p:s:o: o; do
-    case $o in i) image=$OPTARG ;; k) kernel=$OPTARG ;; b) builder=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
+kernel= builder= unlock= packages= shaders= app=$root/target/Underlay.app
+while getopts k:b:u:p:s:o: o; do
+    case $o in k) kernel=$OPTARG ;; b) builder=$OPTARG ;; u) unlock=$OPTARG ;; p) packages=$OPTARG ;; s) shaders=$OPTARG ;; o) app=$OPTARG ;; *) exit 2 ;; esac
 done
+
+if [ -n "$kernel$builder$unlock$packages" ]; then
+    [ -n "$kernel" ] && [ -n "$builder" ] && [ -n "$unlock" ] && [ -n "$packages" ] ||
+        { echo "-k, -b, -u and -p go together" >&2; exit 2; }
+fi
 
 rm -rf "$app"
 c=$app/Contents
@@ -74,7 +77,7 @@ with open(info, "rb") as f:
     metadata = plistlib.load(f)
 builds = {}
 for label, name in (("KosmicKrisp", "libvulkan_kosmickrisp.dylib"),
-                    ("libkrun", "libkrun-efi.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib")):
+                    ("libkrun", "libkrun.dylib"), ("virglrenderer", "libvirglrenderer.1.dylib")):
     with open(os.path.join(vendor, name), "rb") as f:
         builds[label] = hashlib.sha256(f.read()).hexdigest()[:16]
 metadata["UnderlayGraphicsBuilds"] = builds
@@ -94,7 +97,7 @@ def resolve(d, origin):
         return os.path.join(os.path.dirname(origin), d[len("@loader_path/"):])
     return d
 queue = [os.path.join(vendor, n) for n in
-         ("libkrun-efi.dylib", "libvirglrenderer.1.dylib", "libvulkan_kosmickrisp.dylib")]
+         ("libkrun.dylib", "libvirglrenderer.1.dylib", "libvulkan_kosmickrisp.dylib")]
 done = {}
 while queue:
     src = os.path.realpath(queue.pop())
@@ -194,23 +197,23 @@ cat > "$c/Resources/vulkan/kosmickrisp_icd.json" <<EOF
 }
 EOF
 
-if [ -n "$image" ]; then
-    echo "packing $image"
-    "$c/MacOS/Underlay" --pack-image "$image" "$c/Resources/disk.img.lzfse"
-fi
-
-if [ -n "$kernel$builder" ]; then
-    [ -n "$kernel" ] && [ -n "$builder" ] && [ -n "$packages" ] || { echo "-k, -b and -p go together" >&2; exit 2; }
+if [ -n "$kernel$builder$unlock$packages" ]; then
     echo "image builder from $kernel and $builder"
     mkdir -p "$c/Resources/builder"
     "$c/MacOS/Underlay" --pack-image "$kernel" "$c/Resources/builder/Image.lzfse"
     cp "$builder" "$c/Resources/builder/builder.img"
-    cp "$root/guest/image/build-image.sh" "$c/Resources/builder/build-image.sh"
-fi
-
-if [ -n "$packages" ]; then
-    echo "repository from $packages"
-    python3 "$root/dist/repo.py" "$c/Resources/repo" "$packages"/*.pkg.tar.*
+    cp "$unlock" "$c/Resources/builder/unlock.img"
+    cp "$root/guest/image/build-image.sh" "$root/guest/image/import-image.sh" "$c/Resources/builder/"
+    cp -R "$root/guest/image/keys" "$c/Resources/builder/keys"
+    echo "guest kit from $packages"
+    "$root/guest/kit/build.sh" "$packages" "$c/Resources/kit" "$kernel"
+    # The app boots the kernel of -k with the modules of -p's package: a
+    # guest whose kernel has none of its modules has no display and no agent.
+    release=$(cat "$c/Resources/kit/release")
+    grep -aq "Linux version $release " "$kernel" || {
+        echo "$kernel is not the kernel of $packages ($release)" >&2; exit 1; }
+    python3 "$root/guest/unlock/verify.py" "$c/Resources/kit" \
+        "$c/Resources/builder/builder.img" "$c/Resources/builder/unlock.img"
 fi
 
 if [ -n "$shaders" ]; then
@@ -239,4 +242,9 @@ for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay"; do
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
 codesign "${sign[@]}" --entitlements "$root/dist/underlay.entitlements" "$app"
+if [ -n "$kernel" ]; then
+    python3 "$root/dist/verify-bundle.py" "$app"
+else
+    python3 "$root/dist/verify-bundle.py" --host-only "$app"
+fi
 echo "built $app"

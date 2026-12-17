@@ -2,7 +2,7 @@
 //
 //   Underlay                       from the app bundle: everything bundled
 //   Underlay --underlayd PATH -- [underlayd arguments...]
-//   Underlay --pack-image DISK OUT    pack a disk image for the bundle
+//   Underlay --pack-image IMAGE OUT   pack the kernel for the bundle
 //   Underlay --build-image DISK       from the bundle: make a new machine's
 //                                     disk as the first run would, saying
 //                                     how far it is on standard output
@@ -163,7 +163,9 @@ final class App: NSObject, NSApplicationDelegate {
         guard options.onboarding || firstRun else { return launch() }
         NSApp.setActivationPolicy(.regular)
         installMainMenu(true, guest: false)
-        let prepare: Onboarding.Prepare? = options.bundled ? { try Bundled.prepareDisk(progress: $0) } : nil
+        let prepare: Onboarding.Prepare? = options.bundled ? { encryption, progress in
+            try Bundled.prepareDisk(encryption: encryption, progress: progress)
+        } : nil
         onboarding = Onboarding(prepare: prepare) { [weak self] account in
             // The window offered the permission; this version does not
             // ask again.
@@ -389,7 +391,6 @@ final class App: NSObject, NSApplicationDelegate {
         bootedWith = MachineSettings()
         settings?.model.booted = bootedWith
         agentUp = false
-        DiskLock.shared.show = { [weak self] in self?.showSettings(tab: 0) }
         // The pointer is macOS's while the lock shows, and Linux's after.
         LockScreen.changed = { [weak self] up in if up { self?.releasePointer() } else { self?.takeInput() } }
         // Tux for the lock, drawn now rather than as the lock comes up.
@@ -486,6 +487,8 @@ final class App: NSObject, NSApplicationDelegate {
         Gamepads.shared.end()
         control?.invalidate()
         agentUp = false
+        DiskLock.shared.begin(nil)
+        LockScreen.current?.close()
     }
 
     func startVM(_ arguments: [String]) {
@@ -536,6 +539,7 @@ final class App: NSObject, NSApplicationDelegate {
         vm = p
         Bundled.usbProcess = options.bundled ? p : nil
         connectControl(to: p.processIdentifier)
+        DiskLock.shared.begin(options.bundled && Machines.current.encryptedVolume != nil ? p : nil)
     }
 
     /// Tells the guest, through its agent, which part of each scanout the
@@ -896,6 +900,8 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     func fail(_ msg: String) -> Never {
+        DiskLock.shared.begin(nil)
+        LockScreen.current?.close()
         FileHandle.standardError.write("Underlay: \(msg)\n".data(using: .utf8)!)
         NSLog("Underlay: %@", msg)
         network?.terminate()
@@ -1011,6 +1017,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// The deadline belongs to this process. A blocked main queue or
     /// another boot must not delay it or redirect it to the next VM.
     func requestPowerOff() {
+        DiskLock.shared.begin(nil)
         guard let vm, vm.isRunning else { return }
         DispatchQueue.global().asyncAfter(deadline: .now() + 15) { [weak vm] in
             if let vm, vm.isRunning { vm.terminate() }

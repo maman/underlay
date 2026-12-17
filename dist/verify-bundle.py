@@ -35,7 +35,7 @@ def verify(app, host_only, release):
         subprocess.run([*check, library], check=True)
 
     info = plistlib.loads((contents / "Info.plist").read_bytes())
-    require(info["CFBundleIdentifier"] == "io.github.seg6.underlay", "wrong application identifier")
+    require(info["CFBundleIdentifier"] == "me.mahardi.underlay", "wrong application identifier")
     for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSAppleEventsUsageDescription"]:
         require(info.get(key, "").strip(), f"missing {key}")
     entitlements = subprocess.check_output(
@@ -47,7 +47,7 @@ def verify(app, host_only, release):
         return
 
     builder = resources / "builder"
-    for name in ["Image.lzfse", "builder.img", "unlock.img", "build-image.sh", "import-image.sh"]:
+    for name in ["Image.lzfse", "builder.img", "unlock.img", "build-image.sh", "import-image.sh", "keys/fedora.asc"]:
         path = builder / name
         require(path.is_file() and path.stat().st_size, f"missing or empty {path}")
     kit = resources / "kit"

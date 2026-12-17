@@ -17,7 +17,7 @@ preserves the machine.
 | Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
 | Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference without saving the password. |
 | Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. |
-| Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME and Arch Plasma require a working graphical greeter or an active desktop. Other manual Plasma installs, Hyprland and console installs use tty1. |
+| Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME and Plasma require a working graphical greeter or an active desktop. Other manual Plasma installs and console installs use tty1. |
 | Hand over | `LibraryModel.setupDone`, `desk.rs` | Clear the pending preference, request fresh Mesa information and show the running machine. |
 
 Disk progress and completion must match the pending writer ID. A cancel
@@ -87,13 +87,12 @@ light mode or `UNDERLAY_PREVIEW_SCREENS="small small-new small-retry"`
 to check the minimum window. The [library model](architecture.md#machines)
 keeps app preferences independent of the selected disk.
 
-For a release, exercise fresh and cached images for Arch, Debian, Fedora
-and Ubuntu with GNOME, Plasma and console, plus Arch with Hyprland. Include
-manual login, an interrupted package transaction, quitting and reopening
-during setup, and an imported disk. Check a visible panel or launcher,
-launch a real application, verify DNS and audio, then switch to macOS and
-back. Repeat on an external display. Keep the guest disk separate from
-the user's machines.
+For a release, exercise fresh and cached Fedora images with GNOME, Plasma
+and console. Include manual login, an interrupted package transaction,
+quitting and reopening during setup, and an encrypted machine. Check a
+visible panel or launcher, launch a real application, verify DNS and
+audio, then switch to macOS and back. Repeat on an external display. Keep
+the guest disk separate from the user's machines.
 
 Also verify the following on the release build.
 

@@ -157,7 +157,11 @@ case $distro in
         mirror=mirrors.fedoraproject.org
         # Fedora's own editions, as its installer would leave them, less
         # the office suite and the drivers of hardware this machine has not.
-        packages=(mesa-dri-drivers mesa-vulkan-drivers NetworkManager rtkit @fonts @multimedia @firefox)
+        # A Fedora image prepared by Underlay already carries our custom Mesa,
+        # which must not be replaced by the repository packages.
+        packages=(NetworkManager rtkit @fonts @multimedia @firefox)
+        [[ -e /usr/share/underlay/custom-mesa ]] ||
+            packages+=(mesa-libEGL mesa-libGL mesa-libgbm mesa-dri-drivers mesa-vulkan-drivers)
         case $desktop in
             gnome) packages+=(@gnome-desktop gdm) ;;
             plasma) packages+=(@kde-desktop) ;;

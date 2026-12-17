@@ -8,15 +8,14 @@
   Linux on an Apple silicon Mac, full screen, as a single Mac app.
 </p>
 
-Underlay runs Arch Linux in a virtual machine and gives it the whole
+Underlay runs Fedora Linux in a virtual machine and gives it the whole
 display, the keyboard and the trackpad. Linux renders on the Mac's GPU at
 the panel's refresh rate. macOS keeps running underneath and provides the
 drivers, the GPU and power management, and it is one keystroke away.
 
 There is nothing to install besides the app. On first launch Underlay
-asks for an account and a desktop, downloads Arch Linux for aarch64 from
-Arch Linux Ports' community-run, unofficial repository, builds the disk
-and boots it.
+asks for an account and a desktop, downloads Fedora's signed aarch64 cloud
+image, builds the disk with Underlay's direct-boot kernel and boots it.
 
 ## Features
 
@@ -92,18 +91,18 @@ underlay make -j8         # run one command; the exit status is the command's
 tar c . | underlay tar x  # pipes work in both directions
 ```
 
-The guest is an ordinary installation of Arch Linux, updated with
-`pacman` as usual. Its stock packages come from Arch Linux Ports'
-community-run, unofficial aarch64 repository, built from upstream Arch's
-own PKGBUILDs; they require ARMv8.2 or newer, which every Apple silicon
-Mac meets. The guest runs Underlay's kernel, which is a package:
-`pacman -Syu` updates it too.
+The guest is an ordinary installation of Fedora 45, updated with `dnf` as
+usual. Underlay boots its own patched kernel directly and updates that
+kernel, its modules and Underlay's guest kit with the app; the guest kit
+also carries a Fedora-built custom Mesa and pointer overlay protected from
+`dnf` replacement. Fedora manages the rest of the system and desktop
+packages.
 
 ## Building from source
 
 Building needs Xcode's command-line tools, Rust and a few Homebrew
-packages on the Mac, and an Arch Linux (aarch64) machine for the guest
-kernel and packages. [docs/building.md](docs/building.md) has the full
+packages on the Mac, and arm64 Linux containers for the guest kernel and
+packages. [docs/building.md](docs/building.md) has the full
 instructions.
 
 ```sh
@@ -138,6 +137,6 @@ licences: `patches/libkrun` is Apache-2.0, `patches/mesa`, `guest/mesa` and
 `patches/virglrenderer` are MIT, and the kernel patches in `guest/kernel`
 are GPL-2.0.
 
-Underlay is an independent project. It is not affiliated with Arch Linux,
-Arch Linux Ports or Apple. Their names are their owners' trademarks and are
-used here to say what the app installs.
+Underlay is an independent project. It is not affiliated with Fedora,
+Red Hat, Arch Linux or Apple. Their names are their owners' trademarks and
+are used here to say what the app installs.

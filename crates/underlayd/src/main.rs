@@ -34,11 +34,10 @@ enum Pace {
 #[derive(Parser)]
 #[command(version, about)]
 struct Args {
-    /// Guest kernel, a raw arm64 Image, booted directly. Without one the
-    /// guest boots through EFI from its disk.
+    /// Guest kernel, a raw arm64 Image, booted directly.
     #[arg(long)]
-    kernel: Option<PathBuf>,
-    #[arg(long, requires = "kernel")]
+    kernel: PathBuf,
+    #[arg(long)]
     initrd: Option<PathBuf>,
     /// Kernel command line, with --kernel.
     #[arg(long, default_value = "console=hvc0 root=/dev/vda rw rootwait")]
@@ -128,6 +127,13 @@ struct Args {
     /// to the front (`mac-open --app`): `apps.tsv` and an icon for each.
     #[arg(long, value_name = "DIR")]
     mac_apps: Option<PathBuf>,
+    /// Provision just this LUKS volume in the isolated installer. Read
+    /// the random key and recovery passphrase from the app's stdin pipe.
+    #[arg(long, requires = "initrd", conflicts_with_all = ["unlock_volume", "disk_key_file", "disk_pass_file"])]
+    create_volume: Option<String>,
+    /// Let the app answer early boot requests only for this LUKS volume.
+    #[arg(long, requires = "initrd", conflicts_with_all = ["disk_key_file", "disk_pass_file"])]
+    unlock_volume: Option<String>,
     /// A file holding the key of the guest's encrypted disk, for its
     /// initramfs, in place of asking the app (and so the keychain).
     #[arg(long, value_name = "FILE")]
@@ -441,9 +447,8 @@ fn main() -> Result<()> {
             log::warn!("no camera at {}: {e:#}", path.display());
         }
     }
-    {
-        let files = diskkey::Files { key: args.disk_key_file.clone(), pass: args.disk_pass_file.clone() };
-        let path = cstr(&diskkey::listen(agent, files)?)?;
+    if let Some(keys) = diskkey::Keys::from_args(&args)? {
+        let path = cstr(&diskkey::listen(agent, keys)?)?;
         unsafe {
             k(
                 "krun_add_vsock_port",
@@ -544,8 +549,8 @@ fn main() -> Result<()> {
             krun::krun_set_reset_exit_code(ctx, underlay_proto::RESET_EXIT_CODE),
         )?;
     }
-    if let Some(kernel) = &args.kernel {
-        let kernel = cstr(kernel)?;
+    {
+        let kernel = cstr(&args.kernel)?;
         let initrd = args.initrd.as_deref().map(cstr).transpose()?;
         let cmdline = CString::new(args.cmdline.clone())?;
         unsafe {
@@ -591,14 +596,13 @@ mod boot_tests {
     use super::*;
 
     #[test]
-    fn efi_and_direct_boot_both_support_nested_virtualization() {
+    fn all_machines_require_a_kernel() {
         let args = ["underlayd", "--disk", "disk.img", "--nested"];
-        let efi = Args::try_parse_from(args).unwrap();
-        assert!(efi.kernel.is_none());
-        assert!(efi.nested);
-        assert!(Args::try_parse_from(args.into_iter().chain(["--initrd", "initramfs"])).is_err());
+        assert!(Args::try_parse_from(&args[..3]).is_err());
+        let error = Args::try_parse_from(args).err().unwrap();
+        assert_eq!(error.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        assert!(error.to_string().contains("--kernel"));
         let direct = Args::try_parse_from(args.into_iter().chain(["--kernel", "Image"])).unwrap();
-        assert_eq!(direct.kernel.as_deref(), Some(Path::new("Image")));
         assert!(direct.nested);
     }
 }
