@@ -65,7 +65,10 @@ mkdir -p "$r/usr/share/underlay"
 install -m644 "$here/underlay.cil" "$r/usr/share/underlay/underlay.cil"
 
 # The kernel's modules must live in exactly the release tree its spec names.
-mapfile -t module_roots < <(
+module_roots=()
+while IFS= read -r root; do
+    module_roots+=("$root")
+done < <(
     bsdtar -tf "$kernel" |
         sed 's#^\./##' |
         sed -n 's#^usr/lib/modules/\([^/]*\)/.*#\1#p' |
