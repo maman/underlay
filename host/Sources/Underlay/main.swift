@@ -259,11 +259,11 @@ final class App: NSObject, NSApplicationDelegate {
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didResignActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
+            self?.releasePointer()
             Gamepads.shared.focusChanged()
             self?.desktopReturn.cancel()
             self?.windows.values.forEach { $0.view.input.releaseAll() }
             self?.hideEscape()
-            self?.releasePointer()
             if self?.guestVisible == true { self?.clipboard.leaving() }
         }
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
@@ -836,8 +836,18 @@ final class App: NSObject, NSApplicationDelegate {
         // else (a change of screens, the menu bar coming back) asks.
         guard !options.windowed, !options.background, !capture.on, LockScreen.current == nil,
               let screen = inputWindow?.screen else { return }
+        let pointer = NSEvent.mouseLocation
         capture.begin(park: globalPoint(parkingPlace(on: screen)))
         guard capture.on else { return }
+        // Capture may park the Mac cursor. Seed Linux from its position before that warp.
+        let layout = Bridge.pointerLayout
+        if windows.count == 1 || layout != nil,
+           let target = windows.values.first(where: { $0.frame.contains(pointer) }),
+           target.view.tiles.pointsPerPixel(in: target.view.bounds) != nil {
+            let view = target.view
+            view.input.move(to: view.convert(target.convertPoint(fromScreen: pointer), from: nil),
+                            in: view.tiles.rect(in: view.bounds), layout: layout)
+        }
         recordDesktop(.capture)
         windows.values.forEach { $0.view.overlay.show(true); $0.view.refreshCursor() }
         // A cursor set as the app comes to the front can be lost: set it
@@ -1022,6 +1032,8 @@ final class App: NSObject, NSApplicationDelegate {
     func switchDesktop() {
         let showing = windows.values.contains { $0.presentedOnCurrentDesktop }
         if guestVisible, showing, !NSApp.isHidden, NSApp.isActive || mixed {
+            // Resolve the guest's hotspot while its presentation is still intact.
+            releasePointer()
             hideEscape()
             NSApp.hide(nil)
         } else {
