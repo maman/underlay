@@ -148,11 +148,36 @@ download_fedora() {
     fi
 }
 
-for i in /sys/class/net/*; do
-    n=${i##*/}; [ "$n" = lo ] && continue
-    ip link set "$n" up
-    udhcpc -q -n -t 10 -i "$n" -s /usr/share/udhcpc/default.script >/dev/null && break
-done
+# The builder VM has no wall clock, so HTTPS certificates look not yet
+# valid. The host has just copied the share for this run; use its time.
+set_clock() {
+    clock_src= clock_now=
+    for clock_src in /share/image.conf /share/kit/version /share; do
+        [ -e "$clock_src" ] || continue
+        clock_now=$(stat -c %Y "$clock_src" 2>/dev/null) || continue
+        case $clock_now in ''|*[!0-9]*) clock_now= ;; esac
+        [ -n "$clock_now" ] && [ "$clock_now" -gt 0 ] && break
+        clock_now=
+    done
+    [ -n "$clock_now" ] || return 0
+    /usr/bin/busybox date -u -s "@$clock_now" >/dev/null 2>&1 || true
+    log "builder clock set from $clock_src"
+}
+
+# The builder initramfs can reach this hook before udev has replayed the
+# devices it booted with, leaving only loopback; load the NIC driver
+# directly, as encrypt.sh does for its modules.
+bring_up_network() {
+    modprobe virtio_net
+    for i in /sys/class/net/*; do
+        n=${i##*/}; [ "$n" = lo ] && continue
+        ip link set "$n" up
+        udhcpc -q -n -t 10 -i "$n" -s /usr/share/udhcpc/default.script >/dev/null && break
+    done
+}
+
+set_clock
+bring_up_network
 
 # Into memory: the disk is what the image is written to.
 mkdir -p /dl

@@ -171,4 +171,47 @@ attempt allcorrupt
 [ "$status" != 0 ] || fail "accepted a damaged download"
 grep -q 'The Fedora download is damaged. Try again.' failures || fail "damage message missing"
 
+# The NIC driver is loaded before DHCP looks for interfaces, and loopback
+# is still ignored.
+mkdir -p net/lo
+cat > netrun <<'MOCK'
+set -eu
+modprobe() {
+    echo "modprobe $*" >> netcalls
+    [ "$1" = virtio_net ] || return 1
+    mkdir -p net/eth0
+}
+ip() { echo "ip $*" >> netcalls; }
+udhcpc() { echo "udhcpc $*" >> netcalls; }
+MOCK
+sed -n '/^bring_up_network()/,/^}$/p' "$builder" | sed "s@/sys/class/net@net@g" >> netrun
+echo 'bring_up_network' >> netrun
+: > netcalls
+${TEST_SHELL:-sh} netrun
+[ "$(cat netcalls)" = "$(printf '%s\n' \
+    'modprobe virtio_net' \
+    'ip link set eth0 up' \
+    'udhcpc -q -n -t 10 -i eth0 -s /usr/share/udhcpc/default.script')" ] ||
+    fail "network did not load virtio_net before DHCP: $(cat netcalls)"
+
+# The builder sets the VM clock from the share the host just copied,
+# before any HTTPS request can check a certificate's dates.
+mkdir -p share/kit
+touch -d @1797634241 share/image.conf
+expected=$(stat -c %Y share/image.conf)
+cat > clockrun <<'MOCK'
+set -eu
+log() { echo "$*" >> clockcalls; }
+busybox() { echo "$*" >> clockcalls; }
+MOCK
+sed -n '/^set_clock()/,/^}$/p' "$builder" |
+    sed -e 's@/share@share@g' -e 's@/usr/bin/busybox@busybox@g' >> clockrun
+echo 'set_clock' >> clockrun
+: > clockcalls
+${TEST_SHELL:-sh} clockrun
+[ "$(cat clockcalls)" = "$(printf '%s\n' \
+    "date -u -s @$expected" \
+    'builder clock set from share/image.conf')" ] ||
+    fail "clock was not set from the share: $(cat clockcalls)"
+
 echo "Fedora download tests passed"
