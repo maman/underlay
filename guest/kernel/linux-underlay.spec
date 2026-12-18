@@ -120,7 +120,7 @@ cd %{_builddir}/linux-7.3
 make %{?_smp_mflags} prepare
 make -s kernelrelease > version
 unset LDFLAGS
-make %{?_smp_mflags} Image Image.gz modules System.map
+make %{?_smp_mflags} Image Image.gz modules
 make %{?_smp_mflags} M=%{_builddir}/v4l2loopback-%{loopbackver} modules
 
 %install
