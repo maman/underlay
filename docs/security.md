@@ -97,11 +97,13 @@ its host and the bundle is signed as a whole. The guest cannot write to
 the share.
 
 **The system itself.** The app downloads Fedora 45's official aarch64
-cloud image and its checksum file over HTTPS. It checks the checksum
-file's signature against Fedora's release key in
-`guest/image/keys/fedora.asc`, then checks the image against the signed
-checksum. The guest's own kernel packages are removed and the app's
-kernel is booted directly, so no guest-controlled initramfs runs.
+cloud image and its checksum file from Fedora's mirrors, falling back
+across them when one fails. It checks the checksum file's signature
+against Fedora's release key in `guest/image/keys/fedora.asc`, then
+checks the image against the signed checksum, so a mirror over HTTP
+cannot supply an unverified image. The guest's own kernel packages are
+removed and the app's kernel is booted directly, so no guest-controlled
+initramfs runs.
 
 **Shared folders.** Only the folders selected by the user are shared.
 None are shared by default. Root in the guest can do in a writable share

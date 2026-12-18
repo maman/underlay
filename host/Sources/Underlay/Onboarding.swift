@@ -82,8 +82,7 @@ final class OnboardingModel: ObservableObject {
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
-    /// The Accessibility list was opened from here: say what to do there,
-    /// and come forward again when it is done.
+    /// The Accessibility list was opened from here: say what to do there.
     @Published var askedKeys = false
 
     @Published var shareHome = false
@@ -100,7 +99,6 @@ final class OnboardingModel: ObservableObject {
     let downloads = ImageBuild.available
 
     var onStart: () -> Void = {}
-    var onReturn: () -> Void = {}
     /// Where the Welcome page draws the mark, in the window's content.
     var markFrame = CGRect.zero
 
@@ -148,9 +146,9 @@ final class OnboardingModel: ObservableObject {
         guard keys != keysAllowed else { return }
         keysAllowed = keys
         if keys, askedKeys {
-            // Back from System Settings with the switch on.
+            // Back from System Settings with the switch on. Leave System
+            // Settings in front until the person comes back.
             askedKeys = false
-            onReturn()
         }
     }
 }
@@ -196,10 +194,6 @@ final class Onboarding: NSObject, NSWindowDelegate {
         window.toolbarStyle = .unified
         window.setContentSize(NSSize(width: 620, height: 500))
         model.onStart = { [weak self] in self?.setUp() }
-        model.onReturn = { [weak self] in
-            NSApp.activate()
-            self?.window.makeKeyAndOrderFront(nil)
-        }
         if prepare == nil { model.status = "Starting Linux" }
     }
 

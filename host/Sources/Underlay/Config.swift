@@ -149,6 +149,14 @@ enum Permissions {
     /// reset a user's existing grants when a build signature changes.
     static func askKeys() {
         guard !keys else { return }
+        // The prompt's Open System Settings button is the system's: yield
+        // activation to System Settings so it comes forward over ours.
+        let settings = "com.apple.systempreferences"
+        if let running = NSRunningApplication.runningApplications(withBundleIdentifier: settings).first {
+            NSApp.yieldActivation(to: running)
+        } else {
+            NSApp.yieldActivation(toApplicationWithBundleIdentifier: settings)
+        }
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }

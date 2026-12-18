@@ -39,13 +39,114 @@ case $DISTRO in
     fedora)
         title="Fedora"
         file=Fedora-Cloud-Base-Generic-45-1.4.aarch64.qcow2
-        url=https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images/$file
-        sums=https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images/Fedora-Cloud-45-1.4-aarch64-CHECKSUM ;;
+        sumsfile=Fedora-Cloud-45-1.4-aarch64-CHECKSUM ;;
     *) die "This version of Underlay installs Fedora only, not $DISTRO." ;;
 esac
 
 # An armoured key as the keyring gpgv reads.
 keyring() { sed -e '1,/^$/d' -e '/^=/,$d' -e '/^-----/d' "/share/keys/$1.asc" | base64 -d > "$2"; }
+
+# Fedora's redirector chooses one mirror per request; sample the nearest
+# official mirrors and fall back across them when one fails, stalls or
+# serves a damaged image.
+fedora=https://dl.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images
+fedora_redirect=https://download.fedoraproject.org/pub/fedora/linux/releases/45/Cloud/aarch64/images
+fedora_mirrorlist='https://mirrors.fedoraproject.org/mirrorlist?repo=fedora-45&arch=aarch64'
+
+# Only a complete 256 KiB range counts, as a mirror that ignores Range or
+# is too slow is not worth waiting for.
+probe_fedora() {
+    reply=$(curl -fsSL --range 0-262143 --max-filesize 262144 --max-time 4 \
+        -o /dev/null -w '%{http_code} %{size_download}' "$1/$file" 2>/dev/null) || return 0
+    [ "$reply" = "206 262144" ] && echo "$1"
+    return 0
+}
+
+fedora_mirrors() {
+    if [ -s /dl/mirrors ]; then
+        n=0
+        while IFS= read -r base; do
+            case $base in
+                */Everything/aarch64/os/)
+                    base=${base%/Everything/aarch64/os/}/Cloud/aarch64/images
+                    case $base in "$fedora"|"$fedora_redirect") continue ;; esac
+                    probe_fedora "$base" &
+                    n=$((n + 1))
+                    [ "$n" -lt 8 ] || break ;;
+            esac
+        done < /dl/mirrors
+        wait
+    fi
+    printf '%s\n%s\n' "$fedora" "$fedora_redirect"
+}
+
+download_fedora() {
+    url=$fedora/$file
+    # The mirror list is only a hint; the direct hosts are always tried.
+    curl -fsSL --connect-timeout 4 --max-time 8 \
+        -o /dl/mirrors "$fedora_mirrorlist" 2>/dev/null || :
+    candidates=$(fedora_mirrors)
+    log "downloading $url"
+
+    keyring fedora /dl/key.gpg
+    got=0 signed=0
+    for base in $candidates; do
+        rm -f /dl/sums
+        if curl -fsSL --connect-timeout 8 --max-time 30 --speed-limit 1024 --speed-time 15 \
+            -o /dl/sums "$base/$sumsfile" 2>/dev/null; then
+            got=1
+            if gpgv --keyring /dl/key.gpg /dl/sums 2>/dev/null; then
+                signed=1
+                break
+            fi
+            log "The $title checksums from $base have a bad signature, trying another mirror."
+        fi
+    done
+    [ "$got" = 1 ] || die "Could not download the checksums for $title. Try again."
+    [ "$signed" = 1 ] ||
+        die "The checksums for $title have a bad signature, so the download was not used."
+    # Only what the signature covers.
+    sed -n '/^-----BEGIN PGP SIGNED MESSAGE-----/,/^-----BEGIN PGP SIGNATURE-----/p' /dl/sums > /dl/sums.signed
+    mv /dl/sums.signed /dl/sums
+    want=$(grep -F "$file" /dl/sums | grep -o '[0-9a-f]\{64\}' | head -1) || want=
+
+    image=/dl/$file
+    ( while sleep 1; do
+          [ -f "$image" ] && [ -f "$image.hdr" ] || continue
+          bytes=$(stat -c %s "$image" 2>/dev/null) || continue
+          total=$(grep -i '^content-length:' "$image.hdr" 2>/dev/null | tail -1 | grep -o '[0-9]*') || total=
+          log "downloaded $(( bytes >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
+      done ) &
+    watch=$!
+
+    downloaded=0 corrupt=0
+    for base in $candidates; do
+        rm -f "$image" "$image.hdr"
+        log "downloading $base/$file"
+        if curl -fsSL --connect-timeout 8 --max-time 3600 --speed-limit 65536 --speed-time 30 \
+            -D "$image.hdr" -o "$image" "$base/$file" 2>/dev/null; then
+            rm -f "$image.hdr"
+            log "verifying"
+            have=$(sha256sum "$image" | cut -d' ' -f1)
+            # "HASH  FILE", "HASH *FILE" or "SHA256 (FILE) = HASH".
+            if [ -n "$want" ] && [ "$have" = "$want" ]; then
+                downloaded=1
+                break
+            fi
+            corrupt=1
+            log "The $title download from $base is damaged, trying another mirror."
+        else
+            log "The $title download from $base failed or stalled, trying another mirror."
+        fi
+    done
+    kill "$watch" 2>/dev/null || true
+    wait "$watch" 2>/dev/null || true
+    rm -f "$image.hdr"
+    if [ "$downloaded" != 1 ]; then
+        [ "$corrupt" = 0 ] || die "The $title download is damaged. Try again."
+        die "Could not download $title. Check that the Mac is online, then try again."
+    fi
+}
 
 for i in /sys/class/net/*; do
     n=${i##*/}; [ "$n" = lo ] && continue
@@ -56,29 +157,7 @@ done
 # Into memory: the disk is what the image is written to.
 mkdir -p /dl
 mount -t tmpfs -o size=3g tmpfs /dl
-image=/dl/$file
-log "downloading $url"
-size() { grep -i '^content-length:' | tail -1 | grep -o '[0-9]*'; }
-# Only for the progress: a mirror that will not say leaves it unknown.
-total=$(curl -fsSLI --retry 3 "$url" 2>/dev/null | size) || total=
-( while sleep 1; do
-      [ -f "$image" ] || continue
-      log "downloaded $(( $(stat -c %s "$image") >> 20 )) of $(( ${total:-0} >> 20 )) MiB"
-  done ) &
-watch=$!
-curl -fsSL --retry 3 -o "$image" "$url" || { kill $watch; die "Could not download $title. Check that the Mac is online, then try again."; }
-kill $watch 2>/dev/null || true
-
-log "verifying"
-curl -fsSL --retry 3 -o /dl/sums "$sums" || die "Could not download the checksums for $title. Try again."
-keyring fedora /dl/key.gpg
-gpgv --keyring /dl/key.gpg /dl/sums 2>/dev/null || die "The checksums for $title have a bad signature, so the download was not used."
-# Only what the signature covers.
-sed -n '/^-----BEGIN PGP SIGNED MESSAGE-----/,/^-----BEGIN PGP SIGNATURE-----/p' /dl/sums > /dl/sums.signed
-mv /dl/sums.signed /dl/sums
-have=$(sha256sum "$image" | cut -d' ' -f1)
-# "HASH  FILE", "HASH *FILE" or "SHA256 (FILE) = HASH".
-grep -F "$file" /dl/sums | grep -qF "$have" || die "The $title download is damaged. Try again."
+download_fedora
 
 log "writing the disk"
 need=$(qemu-img info "$image" | sed -n 's/^virtual size:.*(\([0-9]*\) bytes)/\1/p')
