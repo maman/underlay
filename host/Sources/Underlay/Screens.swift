@@ -38,6 +38,9 @@ struct ConnectedDisplay: Identifiable {
     let owner: Owner
     /// Its scanout, while it is Linux's and one is free.
     let slot: Int?
+    /// Linux is kept below this display's notch. Chosen per display; a
+    /// display without a notch never has it.
+    let hideNotch: Bool
 }
 
 enum Screens {
@@ -92,10 +95,15 @@ enum Screens {
         return min(scale, fit)
     }
 
+    /// How deep the camera housing reaches into a screen, 0 for one without.
+    static func notchInset(_ screen: NSScreen) -> CGFloat {
+        max(0, screen.safeAreaInsets.top)
+    }
+
     static func mode(_ screen: NSScreen, hideNotch: Bool, cap: Bool) -> ScreenMode {
         let scale = scanoutScale(screen, cap: cap)
         let mm = CGDisplayScreenSize(id(screen))
-        let top = hideNotch && CGDisplayIsBuiltin(id(screen)) != 0 ? screen.safeAreaInsets.top : 0
+        let top = hideNotch ? notchInset(screen) : 0
         let height = screen.frame.height - top
         // Even sizes: some guest compositors and encoders want them.
         return ScreenMode(width: Int(screen.frame.width * scale) & ~1, height: Int(height * scale) & ~1,
@@ -109,7 +117,7 @@ enum Screens {
     /// corners, as deep as the safe area's top inset. Nil for a screen
     /// without one.
     static func notch(_ screen: NSScreen, cap: Bool) -> (x: Int, width: Int, height: Int)? {
-        let top = screen.safeAreaInsets.top
+        let top = notchInset(screen)
         guard top > 0, let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
             return nil
         }
@@ -130,16 +138,20 @@ enum Screens {
         var owner: Owner
         var slot: Int?
         var seen: Double
+        /// Nil until chosen: the display then follows Config.hideNotchDefault.
+        var hideNotch: Bool?
 
         init(_ d: [String: Any], fallback: Owner) {
             owner = (d["owner"] as? String).flatMap(Owner.init) ?? fallback
             slot = d["slot"] as? Int
             seen = d["seen"] as? Double ?? 0
+            hideNotch = d["hideNotch"] as? Bool
         }
 
         var dictionary: [String: Any] {
             var d: [String: Any] = ["owner": owner.rawValue, "seen": seen]
             if let slot { d["slot"] = slot }
+            if let hideNotch { d["hideNotch"] = hideNotch }
             return d
         }
     }
@@ -163,6 +175,16 @@ enum Screens {
         var known = load()
         var k = known[key] ?? Known([:], fallback: newOwner)
         k.owner = owner
+        known[key] = k
+        save(known)
+    }
+
+    /// Keeps Linux below the notch of one display, or leaves it the whole
+    /// panel. The choice goes with the display, whichever cable or slot.
+    static func setHideNotch(_ on: Bool, of key: String) {
+        var known = load()
+        var k = known[key] ?? Known([:], fallback: newOwner)
+        k.hideNotch = on
         known[key] = k
         save(known)
     }
@@ -216,7 +238,8 @@ enum Screens {
         if !(known.mapValues(\.dictionary) as NSDictionary).isEqual(before) { save(known) }
         return screens.map {
             ConnectedDisplay(id: $0.key, name: $0.screen.localizedName, screen: $0.screen,
-                             owner: known[$0.key]!.owner, slot: slots[$0.key])
+                             owner: known[$0.key]!.owner, slot: slots[$0.key],
+                             hideNotch: notchInset($0.screen) > 0 && (known[$0.key]!.hideNotch ?? Config.hideNotchDefault))
         }
     }
 

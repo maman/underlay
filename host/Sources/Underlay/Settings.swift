@@ -64,9 +64,8 @@ final class SettingsModel: ObservableObject {
     /// The displays connected now; whose each is, is kept by Screens.
     @Published var displays = Screens.connected()
     @Published var newDisplayOwner = Screens.newOwner { didSet { Screens.newOwner = newDisplayOwner } }
-    /// Both reshape the guest's screens at once: the Mac's windows and the
+    /// This reshapes the guest's screens at once: the Mac's windows and the
     /// guest's modes follow (App.syncScreens).
-    @Published var hideNotch = Config.hideNotch { didSet { Config.hideNotch = hideNotch; onDisplays() } }
     @Published var capScanoutToPanel = Config.capScanoutToPanel {
         didSet { Config.capScanoutToPanel = capScanoutToPanel; onDisplays() }
     }
@@ -78,10 +77,18 @@ final class SettingsModel: ObservableObject {
         onDisplays()
     }
 
+    /// The notch choice belongs to the display, for every machine.
+    func hideNotch(_ display: String, _ on: Bool) {
+        Screens.setHideNotch(on, of: display)
+        displays = Screens.connected()
+        onDisplays()
+    }
+
     /// A cable in or out while the page shows.
     func refreshDisplays() {
         let now = Screens.connected()
         if now.map(\.id) != displays.map(\.id) || now.map(\.owner) != displays.map(\.owner)
+            || now.map(\.hideNotch) != displays.map(\.hideNotch)
             || now.map(\.screen.frame) != displays.map(\.screen.frame) { displays = now }
     }
 
@@ -726,16 +733,27 @@ private struct DisplaysTab: View {
                         // The label at its top, as beside a line of text.
                         .alignmentGuide(.firstTextBaseline) { $0[.top] + 13 }
                 }
-                if choice { ForEach(model.displays) { d in
-                    let m = Screens.mode(d.screen, hideNotch: model.hideNotch, cap: model.capScanoutToPanel)
-                    Row(d.name, note: "\(m.width) × \(m.height)") {
-                        Picker("", selection: owner(d)) {
-                            Text("Linux").tag(Owner.linux)
-                            Text("macOS").tag(Owner.mac)
+                ForEach(model.displays) { d in
+                    if choice {
+                        let m = Screens.mode(d.screen, hideNotch: d.hideNotch, cap: model.capScanoutToPanel)
+                        Row(d.name, note: "\(m.width) × \(m.height)") {
+                            Picker("", selection: owner(d)) {
+                                Text("Linux").tag(Owner.linux)
+                                Text("macOS").tag(Owner.mac)
+                            }
+                            .labelsHidden().pickerStyle(.segmented).fixedSize()
                         }
-                        .labelsHidden().pickerStyle(.segmented).fixedSize()
                     }
-                } }
+                    // Under its own display's row; a lone panel has it too.
+                    if Screens.notchInset(d.screen) > 0 {
+                        let m = Screens.mode(d.screen, hideNotch: true, cap: model.capScanoutToPanel)
+                        Row(choice ? "" : d.name) {
+                            Check(title: "Hide the notch on \(d.name)",
+                                  isOn: Binding(get: { d.hideNotch }, set: { model.hideNotch(d.id, $0) }),
+                                  note: "Keeps the Linux desktop below the camera notch, at \(m.width) × \(m.height).")
+                        }
+                    }
+                }
             }
             Separator()
             Section {
@@ -748,10 +766,6 @@ private struct DisplaysTab: View {
                 }
                 if choice {
                     Row("Shortcut", note: "Gives the pointer's display to the other system.") { Chord(key: "D") }
-                }
-                Row("Notch") {
-                    Check(title: "Hide the notch", isOn: $model.hideNotch,
-                          note: "Keeps the Linux desktop below the camera notch on a MacBook.")
                 }
                 Row("Resolution") {
                     Check(title: "Limit to the panel's pixels", isOn: $model.capScanoutToPanel,

@@ -97,3 +97,22 @@ import Testing
     #expect(tiles.layer.sublayers?.first?.contents == nil)
     #expect(tiles.composite() == nil)
 }
+
+@Test func notchChoiceIsPerDisplayAndLeavesOwnersAlone() {
+    let defaults = UserDefaults.standard
+    let saved = defaults.object(forKey: "displays")
+    defer { saved.map { defaults.set($0, forKey: "displays") } ?? defaults.removeObject(forKey: "displays") }
+    defaults.removeObject(forKey: "displays")
+    Screens.setOwner(.mac, of: "A")
+    Screens.setHideNotch(false, of: "A")
+    Screens.setHideNotch(true, of: "B")
+    let store = defaults.dictionary(forKey: "displays") as? [String: [String: Any]] ?? [:]
+    #expect(store["A"]?["hideNotch"] as? Bool == false)
+    #expect(store["B"]?["hideNotch"] as? Bool == true)
+    #expect(store["A"]?["owner"] as? String == "mac")
+    Screens.setHideNotch(true, of: "A")
+    let again = defaults.dictionary(forKey: "displays") as? [String: [String: Any]] ?? [:]
+    #expect(again["A"]?["hideNotch"] as? Bool == true)
+    #expect(again["B"]?["hideNotch"] as? Bool == true)
+    #expect(again["A"]?["owner"] as? String == "mac")
+}

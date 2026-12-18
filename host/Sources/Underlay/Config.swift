@@ -84,10 +84,10 @@ enum Config {
         set { d.set(newValue, forKey: "clipboardToMac") }
     }
 
-    static var hideNotch: Bool {
-        get { flag("hideNotch", default: true) }
-        set { d.set(newValue, forKey: "hideNotch") }
-    }
+    /// What a display with a notch does until a choice is made for it
+    /// (Screens.setHideNotch). On, unless the old single switch was turned
+    /// off: that setting stays the default for displays not chosen for.
+    static var hideNotchDefault: Bool { flag("hideNotch", default: true) }
 
     /// A display in a scaled mode gives the guest no more pixels than the
     /// panel has, not macOS's backing store (twice the "looks like" size).
