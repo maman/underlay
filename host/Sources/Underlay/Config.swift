@@ -143,12 +143,48 @@ enum Config {
 
 /// The two permissions the app can use, as macOS reports them.
 enum Permissions {
-    static var keys: Bool { AXIsProcessTrusted() }
+    /// What System Settings calls the grant for system shortcuts; macOS 27
+    /// renamed it twice.
+    static var systemSettingsName: String {
+        systemSettingsName(on: ProcessInfo.processInfo.operatingSystemVersion)
+    }
+
+    static func systemSettingsName(on version: OperatingSystemVersion) -> String {
+        if (version.majorVersion, version.minorVersion) >= (27, 3) { return "System & App Protection Override" }
+        if version.majorVersion >= 27 { return "Device Control and Data Access" }
+        return "Accessibility"
+    }
+
+    /// macOS 27.3 drops the ask prompt and lets a grant cover only chosen
+    /// apps, which does not carry system shortcuts. Only full access counts.
+    static var requiresFullAccess: Bool {
+        requiresFullAccess(on: ProcessInfo.processInfo.operatingSystemVersion)
+    }
+
+    static func requiresFullAccess(on version: OperatingSystemVersion) -> Bool {
+        (version.majorVersion, version.minorVersion) >= (27, 3)
+    }
+
+    static var keys: Bool {
+        guard AXIsProcessTrusted() else { return false }
+        guard requiresFullAccess else { return true }
+        // The 27.3 check for overriding system protections, not a grant
+        // limited to chosen apps.
+        return AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionTargetBundleIdentifier": "*"] as CFDictionary)
+    }
 
     /// Only the explicit Allow action may ask for Accessibility. Never
     /// reset a user's existing grants when a build signature changes.
     static func askKeys() {
         guard !keys else { return }
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        if requiresFullAccess {
+            // macOS 27.3 shows no question, but the request lists the app
+            // under Recently Requested. The list is where full access is given.
+            _ = AXIsProcessTrustedWithOptions(options)
+            openAccessibilitySettings()
+            return
+        }
         // The prompt's Open System Settings button is the system's: yield
         // activation to System Settings so it comes forward over ours.
         let settings = "com.apple.systempreferences"
@@ -157,8 +193,33 @@ enum Permissions {
         } else {
             NSApp.yieldActivation(toApplicationWithBundleIdentifier: settings)
         }
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
+        // macOS shows its question only once; after that the call returns
+        // without a window. Give it a moment to appear, then open the list.
+        waitForAccessibilityQuestion(until: Date().addingTimeInterval(1.5))
+    }
+
+    private static func waitForAccessibilityQuestion(until deadline: Date) {
+        if keys || accessibilityQuestionVisible() { return }
+        if Date() >= deadline {
+            openAccessibilitySettings()
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            waitForAccessibilityQuestion(until: deadline)
+        }
+    }
+
+    static func openAccessibilitySettings() {
+        let pane = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+        if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
+    }
+
+    /// The system asks about Accessibility in its own alert window.
+    private static func accessibilityQuestionVisible() -> Bool {
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+            as? [[String: Any]] ?? []
+        return windows.contains { $0[kCGWindowOwnerName as String] as? String == "universalAccessAuthWarn" }
     }
 
     static func openMicrophoneSettings() {

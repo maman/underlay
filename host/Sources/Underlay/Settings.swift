@@ -794,6 +794,12 @@ private struct KeysTab: View {
         Label("Allowed", systemImage: "checkmark.circle.fill").symbolRenderingMode(.multicolor)
     }
 
+    private var shortcutsNote: String {
+        let note = "Sends ⌘Tab, ⌘Space and Mission Control's keys to Linux. macOS calls this \(Permissions.systemSettingsName)."
+        guard Permissions.requiresFullAccess, !model.keysAllowed else { return note }
+        return note + " In System Settings, click +, choose Underlay, then choose Override System Protections."
+    }
+
     var body: some View {
         Pane {
             Section {
@@ -810,7 +816,7 @@ private struct KeysTab: View {
             }
             Separator()
             Section {
-                Row("System shortcuts", note: "Sends ⌘Tab, ⌘Space and Mission Control's keys to Linux. macOS calls this Accessibility.") {
+                Row("System shortcuts", note: shortcutsNote) {
                     if model.keysAllowed { allowed } else { Button("Allow") { Permissions.askKeys() } }
                 }
             }

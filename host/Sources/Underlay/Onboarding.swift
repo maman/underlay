@@ -572,15 +572,20 @@ private struct PermissionsPage: View {
         Heading("Permissions", "macOS asks before an app may do these. Both are optional.")
         Rows {
             row("System shortcuts",
-                "⌘Tab, ⌘Space and Mission Control's keys go to Linux. macOS calls this Accessibility.",
+                "⌘Tab, ⌘Space and Mission Control's keys go to Linux. macOS calls this \(Permissions.systemSettingsName).",
                 allowed: model.keysAllowed, button: "Allow") {
                 model.askedKeys = true
                 Permissions.askKeys()
             }
             if model.askedKeys && !model.keysAllowed {
                 VStack(alignment: .leading, spacing: 5) {
-                    step(1, "In the question macOS shows, choose Open System Settings.")
-                    step(2, "Turn on the switch beside Underlay. It is off, even if it was on for an earlier copy.")
+                    if Permissions.requiresFullAccess {
+                        step(1, "In System & App Protection Override, click + and choose Underlay.")
+                        step(2, "Choose Override System Protections, not Choose Apps. Confirm the warnings and allow it.")
+                    } else {
+                        step(1, "If macOS asks, choose Open System Settings. Otherwise \(Permissions.systemSettingsName) opens by itself.")
+                        step(2, "Turn on the switch beside Underlay. It is off, even if it was on for an earlier copy.")
+                    }
                     step(3, "Come back. This page notices by itself.")
                 }
                 .padding(.horizontal, 14).padding(.bottom, 14)
