@@ -34,7 +34,7 @@ rpm_topdir() {
 
 rpm_build() {
     local top=$1 spec=$2
-    rpmbuild --define "_topdir $top" --define "_dbpath $top/rpmdb" -bb "$spec"
+    rpmbuild --define "_topdir $top" -bb "$spec"
 }
 
 spec_value() {
@@ -92,7 +92,7 @@ sandbox() {
 
     local work
     work=$(mktemp -d)
-    trap 'rm -rf "$work"' EXIT
+    trap "rm -rf '$work'" EXIT
     cd "$work"
     python3 -m venv --system-site-packages venv
     export PATH="$work/venv/bin:$PATH"
@@ -211,7 +211,7 @@ packages() {
     guest_rpm=$(echo "$work"/RPMS/noarch/underlay-guest-*.noarch.rpm)
 
     # Install just the kernel modules and agent the initramfs needs.
-    rpm -ivh --nodeps "$kernel_rpm" >/dev/null
+    rpm -ivh --nodeps --nosignature "$kernel_rpm" >/dev/null
     local release
     set -- /usr/lib/modules/*-underlay
     [[ $# == 1 && -d $1 ]] || { echo "kernel RPM did not install one module tree" >&2; exit 1; }

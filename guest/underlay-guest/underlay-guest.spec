@@ -1,6 +1,9 @@
 # Desktop defaults, first-boot tools and sandbox graphics overlays staged
 # into the guest kit as a Fedora noarch RPM.
 %global debug_package %{nil}
+# The sandbox overlays are Ubuntu arm64 libraries for Flatpak and Snap,
+# staged as data rather than run by Fedora.
+%global _binaries_in_noarch_packages_terminate_build 0
 
 Name: underlay-guest
 Version: 1
