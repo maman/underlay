@@ -52,6 +52,10 @@ def check_archive(path, archive, release, agent, builder, modules):
 
     common = {
         "init", "usr/lib/underlay/underlay-agent",
+        "usr/bin/dmsetup",
+        "usr/lib/udev/rules.d/10-dm.rules",
+        "usr/lib/udev/rules.d/13-dm-disk.rules",
+        "usr/lib/udev/rules.d/95-dm-notify.rules",
     }
     required = set(common)
     if "usr/bin/cryptsetup" not in files and "usr/sbin/cryptsetup" not in files:

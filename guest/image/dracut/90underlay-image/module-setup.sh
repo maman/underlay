@@ -26,6 +26,10 @@ install() {
     inst_multiple sfdisk cryptsetup mkfs.ext4 blkid bsdtar curl gpgv chroot ip fstrim \
         qemu-img blockdev base64 sha256sum sha512sum grep sed cut head tail stat sleep sync \
         losetup cp mount umount rmdir touch || exit 1
+    # Opening the encrypted mapping waits for libdevmapper's udev cookie;
+    # without dmsetup and its rules the notification never arrives.
+    inst_multiple dmsetup || exit 1
+    inst_rules 10-dm.rules 13-dm-disk.rules 95-dm-notify.rules || exit 1
     # The base busybox applets lack --partscan and xattr copying.
     inst "$(find_binary losetup)" /usr/bin/underlay-loop || exit 1
     inst "$(find_binary cp)" /usr/bin/underlay-copy || exit 1
