@@ -402,9 +402,18 @@ host reports the wake.
 
 ### Clock and time zone
 
-The guest's clock stops while the Mac sleeps. `underlayd` sends the Mac's
-time to the agent when it connects and after each wake. The agent also
-applies the Mac's time zone through systemd-timedated.
+The guest has no RTC. On every boot, `underlay-clock.service` runs
+`underlay-agent clock` before `sysinit.target`, after `systemd-modules-load`
+loads the vsock transport: it asks the Mac for its time on a dedicated
+vsock port, sets the guest's clock and exits without consuming the account
+or saved login carried on the agent channel. `underlayd` also sends the
+Mac's time when the agent connects and after each wake or resume, and the
+agent applies the Mac's time zone through systemd-timedated.
+
+Early timers and services therefore run at the Mac's time. Offline updates
+also check signed repository metadata in `system-update.target`, where
+`underlay-agent.service` does not start; the boot clock prevents them from
+rejecting keys or metadata dated after the image's build time.
 
 ### Shutdown
 

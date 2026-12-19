@@ -1,6 +1,7 @@
 //! `underlay-agent`: runs in the guest, as root, and does what the host asks
 //! that no device can carry (see `underlay_proto::agent`): power off,
-//! whatever holds the power key, set the clock after the Mac slept, and
+//! whatever holds the power key, set the clock at boot and after the Mac
+//! slept, and
 //! keep the guest's battery the Mac's (see `power`), and share the clipboard
 //! of every Wayland session with the Mac's (see `sessions`), and follow the
 //! Mac's time zone and scrolling direction (see `prefs`), and tell the host
@@ -86,6 +87,8 @@ fn main() {
         Some("clipboard") => clipboard::main(),
         // One session's notices and its player for what plays on the Mac.
         Some("desk") => desk::main(),
+        // Set the clock from the Mac early in every boot.
+        Some("clock") => linux::clock(),
         // Run by PAM: the Mac's Touch ID in place of typing the password.
         Some("touch") => touch::main(),
         // Run by the display-manager readiness unit: offer the saved login

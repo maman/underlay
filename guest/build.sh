@@ -192,6 +192,7 @@ packages() {
     cp /src/guest/underlay-agent/webcam.c \
         /src/guest/underlay-agent/underlay-agent.service \
         /src/guest/underlay-agent/underlay-login-key.service \
+        /src/guest/underlay-agent/underlay-clock.service \
         /src/guest/underlay-agent/underlay-webcam.socket \
         /src/guest/underlay-agent/underlay-webcam@.service \
         /src/guest/underlay-agent/org.underlay.Host.conf \

@@ -145,8 +145,11 @@ handle type that a macOS backend can present without a copy.
 
 **Decision.** `underlay-agent`, a small daemon in the guest, connects to
 the host over vsock. It powers the guest off regardless of inhibitors and
-sets the clock when it connects and after each wake. It is also where the
-rest of the host and guest integration lives.
+sets the clock when it connects and after each wake. Since the guest has
+no RTC, a one-shot `underlay-clock.service` also asks the host for the
+time on its own vsock port before `sysinit.target`, ahead of early timers
+and offline updates (which run without the agent service). The agent is
+also where the rest of the host and guest integration lives.
 
 **Alternatives.**
 

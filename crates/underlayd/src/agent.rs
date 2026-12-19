@@ -45,6 +45,27 @@ fn clock() -> Msg {
     Msg::SetTime { unix_ns }
 }
 
+/// Listens for the guest's early boot clock sync at a path of this
+/// process's own. Each connection receives one [`Msg::SetTime`] and closes.
+pub fn listen_clock() -> Result<PathBuf> {
+    let path = std::env::temp_dir().join(format!("underlay-{}-clock.sock", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let listener = UnixListener::bind(&path).with_context(|| format!("listening at {}", path.display()))?;
+    std::thread::Builder::new()
+        .name("clock".into())
+        .spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut out = Vec::new();
+                clock().encode(&mut out);
+                if let Err(e) = conn.write_all(&out) {
+                    log::warn!("clock: {e}");
+                }
+            }
+        })
+        .context("spawning the clock thread")?;
+    Ok(path)
+}
+
 fn request_power_off(mut stream: &UnixStream) -> std::io::Result<()> {
     // SetTime releases the guest's simulated systemd-suspend.service.
     // Send it first so that poweroff.target can proceed on a sleeping VM.
@@ -518,5 +539,19 @@ mod tests {
         let (host, peer) = UnixStream::pair().unwrap();
         assert!(!connection.install(&host).unwrap());
         expect_shutdown(peer);
+    }
+
+    #[test]
+    fn clock_listener_sends_the_current_time() {
+        let path = listen_clock().unwrap();
+        let mut conn = UnixStream::connect(&path).unwrap();
+        conn.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+        let mut buf = Vec::new();
+        let Msg::SetTime { unix_ns } = read_msg(&mut conn, &mut buf).unwrap().unwrap() else {
+            panic!("the clock port did not send the time");
+        };
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos() as u64;
+        assert!(now.abs_diff(unix_ns) < 5_000_000_000);
+        let _ = std::fs::remove_file(path);
     }
 }

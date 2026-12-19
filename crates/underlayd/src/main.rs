@@ -408,6 +408,14 @@ fn main() -> Result<()> {
             krun::krun_add_vsock_port(ctx, underlay_proto::agent::PORT, agent_path.as_ptr()),
         )?
     };
+    let clock = agent::listen_clock()?;
+    let clock_path = cstr(&clock)?;
+    unsafe {
+        k(
+            "krun_add_vsock_port",
+            krun::krun_add_vsock_port(ctx, underlay_proto::agent::CLOCK_PORT, clock_path.as_ptr()),
+        )?
+    };
     if let Some(api) = &args.forward {
         agent.set_forward(api.clone());
     }

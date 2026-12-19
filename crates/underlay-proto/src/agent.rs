@@ -15,6 +15,11 @@ use crate::{Account, Bridge, Clip, Error, HEADER_LEN, Login, LoginStatus, MAX_PA
 /// The vsock port the agent connects to on the host (CID 2).
 pub const PORT: u32 = 1100;
 
+/// The vsock port the guest asks for the Mac's time on before starting the
+/// agent channel. It carries one [`Msg::SetTime`] and closes, so early boot
+/// does not consume the account or saved login carried on [`PORT`].
+pub const CLOCK_PORT: u32 = 1105;
+
 /// Bumped whenever a message is added. Each side sends its own in its hello;
 /// the host answers with the lower of the two, and both then speak that
 /// version, so an older agent in an existing guest keeps working with a

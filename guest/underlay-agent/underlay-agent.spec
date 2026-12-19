@@ -4,7 +4,7 @@
 
 Name: underlay-agent
 Version: 0.1.0
-Release: 34%{?dist}
+Release: 35%{?dist}
 Summary: Underlay guest agent and camera receiver
 License: GPL-3.0-only
 URL: https://github.com/seg6/underlay
@@ -25,6 +25,7 @@ Source4: underlay-webcam@.service
 Source5: org.underlay.Host.conf
 Source6: 72-underlay-camera.rules
 Source7: underlay-login-key.service
+Source8: underlay-clock.service
 
 %description
 The guest side of Underlay: power, clock, battery, clipboard, input,
@@ -48,6 +49,7 @@ install -d %{buildroot}/usr/bin
 ln -s ../lib/underlay/underlay-agent %{buildroot}/usr/bin/mac-open
 install -Dm644 %{SOURCE2} %{buildroot}/usr/lib/systemd/system/underlay-agent.service
 install -Dm644 %{SOURCE7} %{buildroot}/usr/lib/systemd/system/underlay-login-key.service
+install -Dm644 %{SOURCE8} %{buildroot}/usr/lib/systemd/system/underlay-clock.service
 install -Dm644 %{SOURCE3} %{buildroot}/usr/lib/systemd/system/underlay-webcam.socket
 install -Dm644 %{SOURCE4} %{buildroot}/usr/lib/systemd/system/underlay-webcam@.service
 install -Dm644 %{SOURCE5} %{buildroot}/usr/share/dbus-1/system.d/org.underlay.Host.conf
@@ -59,6 +61,7 @@ install -Dm644 %{SOURCE6} %{buildroot}/usr/lib/udev/rules.d/72-underlay-camera.r
 /usr/lib/underlay/webcam
 /usr/lib/systemd/system/underlay-agent.service
 /usr/lib/systemd/system/underlay-login-key.service
+/usr/lib/systemd/system/underlay-clock.service
 /usr/lib/systemd/system/underlay-webcam.socket
 /usr/lib/systemd/system/underlay-webcam@.service
 /usr/share/dbus-1/system.d/org.underlay.Host.conf

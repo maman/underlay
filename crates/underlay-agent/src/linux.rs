@@ -4,7 +4,7 @@ use std::io::{Read, Write};
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::process::{Command, ExitStatus};
 use std::sync::mpsc::{Sender, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use underlay_proto::Error;
 use underlay_proto::agent::{self, Msg};
 
@@ -50,6 +50,50 @@ pub fn main() {
 
 fn connect() -> Result<File> {
     connect_to(agent::PORT)
+}
+
+/// `underlay-agent clock`, run by underlay-clock.service early in every
+/// boot, before sysinit.target and the offline update services, where
+/// underlay-agent.service is not started yet. Sets the clock from the
+/// host's time and exits.
+pub fn clock() -> ! {
+    let result = (|| -> Result<()> {
+        let mut conn = connect_for_clock()?;
+        if !set_time(clock_from_host(&mut conn)?) {
+            bail!("the host's clock could not be set");
+        }
+        Ok(())
+    })();
+    if let Err(e) = result {
+        eprintln!("underlay-agent clock: {e:#}");
+        std::process::exit(1);
+    }
+    std::process::exit(0)
+}
+
+/// The vsock device may still be appearing during early boot; wait a
+/// bounded time, leaving room for the unit's timeout.
+fn connect_for_clock() -> Result<File> {
+    let start = Instant::now();
+    loop {
+        match connect_to(agent::CLOCK_PORT) {
+            Ok(conn) => return Ok(conn),
+            Err(_) if start.elapsed() < Duration::from_secs(2) => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// Reads the one message the host sends on the clock port.
+fn clock_from_host(conn: &mut impl Read) -> Result<u64> {
+    let mut buf = Vec::new();
+    match read_msg(conn, &mut buf)? {
+        Some(Msg::SetTime { unix_ns }) => Ok(unix_ns),
+        Some(m) => bail!("the host sent {m:?} instead of the time"),
+        None => bail!("the host closed the connection before sending the time"),
+    }
 }
 
 /// A vsock connection to the host.
@@ -217,7 +261,7 @@ fn request_poweroff(
     Ok(status)
 }
 
-fn set_time(unix_ns: u64) {
+fn set_time(unix_ns: u64) -> bool {
     let ts = libc::timespec {
         tv_sec: (unix_ns / 1_000_000_000) as libc::time_t,
         tv_nsec: (unix_ns % 1_000_000_000) as libc::c_long,
@@ -230,16 +274,17 @@ fn set_time(unix_ns: u64) {
     };
     if r != 0 {
         eprintln!("setting the clock: {}", std::io::Error::last_os_error());
-        return;
+        return false;
     }
     let step = (ts.tv_sec - before.tv_sec) as f64 + (ts.tv_nsec - before.tv_nsec) as f64 / 1e9;
     if step.abs() >= 0.5 {
         eprintln!("set the clock from the host's, {step:+.1} s");
     }
+    true
 }
 
 /// Reads one message; `None` at the end of the stream.
-fn read_msg(conn: &mut File, buf: &mut Vec<u8>) -> Result<Option<Msg>> {
+fn read_msg(conn: &mut impl Read, buf: &mut Vec<u8>) -> Result<Option<Msg>> {
     let mut chunk = [0u8; 256];
     loop {
         match Msg::decode(buf) {
@@ -285,5 +330,37 @@ mod tests {
         assert_eq!(status.code(), Some(4));
         assert_eq!(waited, Duration::from_millis(3500));
         assert!(request_poweroff(|| Err(std::io::ErrorKind::NotFound.into()), |_| panic!()).is_err());
+    }
+
+    #[test]
+    fn clock_takes_the_hosts_time() {
+        use std::os::unix::net::UnixStream;
+        let (mut host, mut guest) = UnixStream::pair().unwrap();
+        let reply = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            Msg::SetTime {
+                unix_ns: 1_797_720_000_000_000_000,
+            }
+            .encode(&mut out);
+            host.write_all(&out).unwrap();
+        });
+        assert_eq!(clock_from_host(&mut guest).unwrap(), 1_797_720_000_000_000_000);
+        reply.join().unwrap();
+    }
+
+    #[test]
+    fn clock_fails_without_the_hosts_time() {
+        use std::os::unix::net::UnixStream;
+        let (mut host, mut guest) = UnixStream::pair().unwrap();
+        let reply = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            Msg::Hello {
+                version: agent::VERSION,
+            }
+            .encode(&mut out);
+            host.write_all(&out).unwrap();
+        });
+        assert!(clock_from_host(&mut guest).is_err());
+        reply.join().unwrap();
     }
 }

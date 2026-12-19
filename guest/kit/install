@@ -125,7 +125,7 @@ fi
 # at the next start.
 # Leave the marker invalid if the core boot services cannot be enabled.
 # The optional camera and periodic trim can be absent on older guests.
-for unit in underlay-kit.service underlay-agent.service underlay-firstboot.service underlay-shares.service underlay-sandbox.service; do
+for unit in underlay-kit.service underlay-agent.service underlay-clock.service underlay-firstboot.service underlay-shares.service underlay-sandbox.service; do
     systemctl --root=/ --quiet enable "$unit"
 done
 for unit in underlay-webcam.socket fstrim.timer; do

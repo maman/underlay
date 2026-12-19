@@ -7,7 +7,7 @@
 
 Name: underlay-guest
 Version: 1
-Release: 44%{?dist}
+Release: 45%{?dist}
 Summary: Settings and first-boot tools for Linux running under Underlay
 License: GPL-3.0-only AND MIT AND BSD-3-Clause AND SGI-B-2.0
 URL: https://github.com/seg6/underlay

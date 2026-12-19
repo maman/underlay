@@ -34,6 +34,7 @@ instead.
 | Request | Who in the guest can send it | Limits on the host | Setting |
 |---|---|---|---|
 | Protocol version | The agent | Can only lower the version the host speaks. One per connection. | None |
+| The clock | Any process | Returns the Mac's current time on the dedicated clock vsock port. | None |
 | Setup and mount replies | Root | Match the current request and interpret only known setup states or share tags. | None |
 | USB transfers | Guest kernel | The helper takes exclusive control of the selected device. See [USB handoff](peripherals.md). | Manual per device |
 | Clipboard contents | Any process that can set the Wayland selection | One copy is kept, up to 32 MiB. It reaches the pasteboard only when the user leaves the app. | `clipboard` |
