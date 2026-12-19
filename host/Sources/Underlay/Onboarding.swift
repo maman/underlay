@@ -131,6 +131,11 @@ final class OnboardingModel: ObservableObject {
     /// for someone who has not found the key that leaves it.
     @Published var pressedBack = false
 
+    /// The button, other than the default one, that has focus: Return
+    /// presses it rather than the default.
+    @Published var focusedButton: UUID?
+    var defaultAction: KeyboardShortcut? { focusedButton == nil ? .defaultAction : nil }
+
     var canContinue: Bool {
         switch page {
         case 1: accountProblem == nil
@@ -204,6 +209,9 @@ final class Onboarding: NSObject, NSWindowDelegate {
         glass.cornerRadius = 26
         glass.contentView = host.view
         window.contentView = glass
+        // Tab finds the fields only if AppKit builds the key loop: SwiftUI
+        // builds it for the windows it owns, not for this one.
+        window.autorecalculatesKeyViewLoop = true
         // An empty toolbar: the buttons sit as far in from the corner as
         // the glass's rounding needs, as on the system's own windows.
         window.toolbar = NSToolbar()
@@ -237,8 +245,19 @@ final class Onboarding: NSObject, NSWindowDelegate {
         guard !window.isVisible else { return }
         window.center()
         window.alphaValue = 0
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(activationChanged), name: name, object: nil)
+        }
+        activationChanged()
         window.orderFront(nil)
         host.view.layoutSubtreeIfNeeded()
+    }
+
+    /// Over the opening's stars while Underlay is in front, which are over
+    /// every other app's windows; an ordinary window while another app is,
+    /// so that System Settings, from the Permissions page, is seen.
+    @objc private func activationChanged() {
+        window.level = NSApp.isActive ? Intro.windowLevel : .normal
     }
 
     /// The Welcome page's mark, on the screen.
@@ -339,7 +358,25 @@ private struct OnboardingView: View {
     @ObservedObject var model: OnboardingModel
     let window: NSWindow
     @State private var choosingPassphrase = false
+    @FocusState private var continueFocused: Bool
     private let tick = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
+
+    private func back() { model.page -= 1 }
+
+    private func refocus() {
+        DispatchQueue.main.async {
+            // Continue cannot take it while it is disabled; not Back either.
+            if model.canContinue { continueFocused = true } else { window.makeFirstResponder(nil) }
+        }
+    }
+
+    private func advance() {
+        if model.page == OnboardingModel.setup - 1 && model.encrypt {
+            choosingPassphrase = true
+        } else {
+            model.next()
+        }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -368,20 +405,15 @@ private struct OnboardingView: View {
                     GlassEffectContainer {
                         HStack {
                             if model.page > 0 {
-                                Button("Back") { model.page -= 1 }.buttonStyle(.glass).controlSize(.large)
+                                Button("Back", action: back).buttonStyle(.glass).controlSize(.large).tabbable(button: true, back)
                             }
                             Spacer()
                             Button(model.page == OnboardingModel.setup - 1
                                    ? (model.encrypt ? "Set Passphrase…" : "Start Linux")
-                                   : "Continue") {
-                                if model.page == OnboardingModel.setup - 1 && model.encrypt {
-                                    choosingPassphrase = true
-                                } else {
-                                    model.next()
-                                }
-                            }
+                                   : "Continue", action: advance)
                             .buttonStyle(.glass).controlSize(.large).fontWeight(.semibold)
-                            .keyboardShortcut(.defaultAction)
+                            .keyboardShortcut(model.defaultAction)
+                            .tabbable(advance, focus: $continueFocused)
                             .disabled(!model.canContinue)
                         }
                     }
@@ -391,8 +423,61 @@ private struct OnboardingView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .ignoresSafeArea()
-        .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model) }
+        // A page's controls come and go, and focus would fall on Back, which
+        // Return now presses. It goes to Continue, but the Account page's
+        // own fields take it.
+        .onChange(of: model.page) { _, page in if page != 1 { refocus() } }
+        .onChange(of: model.canContinue) { _, _ in if model.page != 1 { refocus() } }
+        .sheet(isPresented: $choosingPassphrase) { EncryptionSheet(model: model).environmentObject(model) }
         .onReceive(tick) { _ in model.refresh() }
+        .environmentObject(model)
+    }
+}
+
+extension View {
+    /// Puts a control in the Tab order, and lets Space press it, when System
+    /// Settings has Keyboard navigation off (its default): AppKit then leaves
+    /// buttons and switches out of the order, and with them whole pages.
+    /// With it on they are in already. A `button` is also pressed by Return
+    /// while it has focus, as the page's default button is when none does.
+    fileprivate func tabbable(button: Bool = false, _ press: @escaping () -> Void,
+                              focus: FocusState<Bool>.Binding? = nil) -> some View {
+        modifier(Tabbable(button: button, press: press, focus: focus))
+    }
+}
+
+private struct Tabbable: ViewModifier {
+    @EnvironmentObject var model: OnboardingModel
+    @FocusState private var ownFocus: Bool
+    @State private var id = UUID()
+    let button: Bool
+    let press: () -> Void
+    /// Where the caller keeps the focus, to set it.
+    var focus: FocusState<Bool>.Binding?
+
+    private var focused: FocusState<Bool>.Binding { focus ?? $ownFocus }
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if NSApp.isFullKeyboardAccessEnabled {
+            tracked(content)
+        } else {
+            tracked(content.focusable().onKeyPress(.space) { press(); return .handled })
+        }
+    }
+
+    private func tracked(_ content: some View) -> some View {
+        content
+            .focused(focused)
+            .onKeyPress(.return) {
+                guard button else { return .ignored }
+                press()
+                return .handled
+            }
+            .onChange(of: focused.wrappedValue) { _, now in
+                guard button else { return }
+                if now { model.focusedButton = id } else if model.focusedButton == id { model.focusedButton = nil }
+            }
+            .onDisappear { if model.focusedButton == id { model.focusedButton = nil } }
     }
 }
 
@@ -481,6 +566,7 @@ private struct Account: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.top, 10)
+        .tabbable { model.autologin.toggle() }
         Toggle(isOn: $model.encrypt) {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Encrypt Linux's disk").font(.system(size: 13))
@@ -492,6 +578,7 @@ private struct Account: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.top, 10)
+        .tabbable { model.encrypt.toggle() }
         .onAppear { focus = model.name.isEmpty ? 0 : 1 }
         if model.canSaveLogin {
             Toggle(isOn: $model.saveLogin) {
@@ -504,6 +591,7 @@ private struct Account: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.top, 10)
+            .tabbable { model.saveLogin.toggle() }
         }
     }
 }
@@ -517,6 +605,19 @@ private struct EncryptionSheet: View {
     @State private var remember = false
     @State private var failure: String?
     @FocusState private var focused: Bool
+
+    private func create() {
+        do {
+            let keys = try DiskCreation(passphrase: passphrase, remember: remember || model.saveLogin)
+            passphrase = ""
+            confirmation = ""
+            model.encryption = keys
+            dismiss()
+            model.next()
+        } catch {
+            failure = "Couldn’t generate a disk key. Try again."
+        }
+    }
 
     var body: some View {
         let problem = DiskCreation.problem(passphrase, confirmation)
@@ -533,6 +634,7 @@ private struct EncryptionSheet: View {
                     set: { if !model.saveLogin { remember = $0 } }
                 ))
                 .toggleStyle(.switch).tint(.gray).controlSize(.small)
+                .tabbable { remember.toggle() }
                 .disabled(model.saveLogin)
                 if model.saveLogin {
                     Text("Required to release the saved Linux password after Touch ID unlocks the disk.")
@@ -546,21 +648,11 @@ private struct EncryptionSheet: View {
             }
             HStack {
                 Spacer()
-                Button("Back") { dismiss() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
-                Button("Create Encrypted Machine") {
-                    do {
-                        let keys = try DiskCreation(passphrase: passphrase, remember: remember || model.saveLogin)
-                        passphrase = ""
-                        confirmation = ""
-                        model.encryption = keys
-                        dismiss()
-                        model.next()
-                    } catch {
-                        failure = "Couldn’t generate a disk key. Try again."
-                    }
-                }
-                .buttonStyle(.glass).fontWeight(.semibold)
-                .keyboardShortcut(.defaultAction).disabled(problem != nil)
+                Button("Back", action: dismiss.callAsFunction).buttonStyle(.glass).keyboardShortcut(.cancelAction)
+                    .tabbable(button: true, dismiss.callAsFunction)
+                Button("Create Encrypted Machine", action: create)
+                    .buttonStyle(.glass).fontWeight(.semibold)
+                    .keyboardShortcut(model.defaultAction).tabbable(create).disabled(problem != nil)
             }
         }
         .padding(24).frame(width: 440)
@@ -576,7 +668,8 @@ private struct DesktopPage: View {
         Rows {
             ForEach(Array(Desktop.offered.enumerated()), id: \.element) { i, d in
                 if i > 0 { Hairline() }
-                Button { model.desktop = d } label: {
+                let choose = { model.desktop = d }
+                Button(action: choose) {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(d.title).font(.system(size: 13, weight: .medium))
@@ -590,6 +683,7 @@ private struct DesktopPage: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .tabbable(button: true, choose)
             }
         }
         Text(model.desktop == .none
@@ -615,7 +709,7 @@ private struct PermissionsPage: View {
             if allowed {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 17)).foregroundStyle(.secondary)
             } else {
-                Button(button, action: action).buttonStyle(.glass).controlSize(.small)
+                Button(button, action: action).buttonStyle(.glass).controlSize(.small).tabbable(button: true, action)
             }
         }
         .padding(14)
@@ -678,6 +772,7 @@ private struct Sharing: View {
                 Text("Home folder").font(.system(size: 13)).frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
+            .tabbable { model.shareHome.toggle() }
             ForEach(model.shared, id: \.path) { s in
                 Hairline()
                 HStack {
@@ -689,10 +784,11 @@ private struct Sharing: View {
             }
             Hairline()
             HStack {
-                Button("Add a folder…") { choose() }.buttonStyle(.glass).controlSize(.small)
+                Button("Add a folder…", action: choose).buttonStyle(.glass).controlSize(.small).tabbable(button: true, choose)
                 Spacer()
                 if !model.shared.isEmpty {
                     Toggle("Read only", isOn: $model.readOnly).toggleStyle(.checkbox).tint(.gray).controlSize(.small)
+                        .tabbable { model.readOnly.toggle() }
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 11)
@@ -706,6 +802,7 @@ private struct Sharing: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.horizontal, 14).padding(.vertical, 11)
+            .tabbable { model.clipboard.toggle() }
         }
         .padding(.top, 12)
     }
@@ -787,9 +884,10 @@ private struct SetUp: View {
                 Text("Linux could not be set up: \(failure)").font(.system(size: 13)).foregroundStyle(.red)
                     .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true).padding(.top, 10)
                 HStack(spacing: 10) {
-                    Button("Quit") { NSApp.terminate(nil) }.buttonStyle(.glass).controlSize(.large)
-                    Button("Try Again") { model.retry?() }.buttonStyle(.glass).controlSize(.large).fontWeight(.semibold)
-                        .keyboardShortcut(.defaultAction)
+                    let quit = { NSApp.terminate(nil) }, retry = { model.retry?(); return }
+                    Button("Quit", action: quit).buttonStyle(.glass).controlSize(.large).tabbable(button: true, quit)
+                    Button("Try Again", action: retry).buttonStyle(.glass).controlSize(.large).fontWeight(.semibold)
+                        .keyboardShortcut(model.defaultAction).tabbable(retry)
                 }.padding(.top, 18)
             } else {
                 ProgressView(value: model.progress).progressViewStyle(.linear).frame(width: 260).padding(.top, 22)

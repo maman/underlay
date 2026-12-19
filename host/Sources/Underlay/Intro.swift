@@ -1,7 +1,9 @@
 // The first run's opening, after Mac OS X Leopard's: the desktop fades to
 // black, stars drift, and Underlay's mark comes up in the middle; the stars
 // stream past, and the mark flies to its place on the first run's window,
-// which comes up around it as the stars slow to a drift. Every frame is drawn here; there is no film.
+// which comes up around it as the stars slow to a drift, over every other
+// app's windows for as long as Underlay is in front. Every frame is drawn
+// here; there is no film.
 // Any key or click goes straight to the window. With Reduce Motion the
 // mark does not fly: the window comes up where it is.
 import AppKit
@@ -16,11 +18,16 @@ final class Intro {
     static let flight = 0.9
     /// How long the window takes to come up around the mark.
     static let window = 0.6
+    /// While Underlay is in front, the stars are over the windows of other
+    /// apps, and the first run's window over the stars.
+    static let starsLevel = NSWindow.Level.floating
+    static let windowLevel = NSWindow.Level(rawValue: NSWindow.Level.floating.rawValue + 1)
 
     private let clock: IntroClock
     private let windows: [IntroWindow]
     private let target: () -> NSRect?
     private var then: (() -> Void)?
+    private var activation: [NSObjectProtocol] = []
 
     /// Covers every screen; the mark comes on the main one. `target` is
     /// where on the screen the mark ends; `then` shows the window there,
@@ -57,8 +64,7 @@ final class Intro {
     }
 
     /// The mark flies to the window's place for it; then the stars go
-    /// behind the window, below every other app's, and the window comes up
-    /// around the mark.
+    /// behind the window, and the window comes up around the mark.
     private func finish() {
         guard let then, clock.flight == nil, let main else { return }
         if clock.start.map({ Date.now.timeIntervalSince($0) < Intro.length }) ?? true {
@@ -71,15 +77,29 @@ final class Intro {
                                          size: r.width, start: still ? .distantPast : .now)
         DispatchQueue.main.asyncAfter(deadline: .now() + (still ? 0 : Intro.flight)) { [self] in
             self.then = nil
-            for w in windows { w.level = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1) }
+            for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification] {
+                activation.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                    self?.follow()
+                })
+            }
+            follow()
             then()
             // Under the window's own mark by now; the window can be moved.
             DispatchQueue.main.asyncAfter(deadline: .now() + Intro.window) { [weak self] in self?.clock.landed = true }
         }
     }
 
+    /// Over the other apps' windows while Underlay is in front, and under
+    /// all of them once another app is, so that its windows are seen.
+    private func follow() {
+        let level = NSApp.isActive ? Intro.starsLevel : NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+        for w in windows { w.level = level }
+    }
+
     func close() {
         then = nil
+        activation.forEach(NotificationCenter.default.removeObserver)
+        activation = []
         NSApp.presentationOptions = []
         let windows = windows
         NSAnimationContext.runAnimationGroup { c in
