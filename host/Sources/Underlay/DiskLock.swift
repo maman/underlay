@@ -132,9 +132,12 @@ final class DiskLock {
 
     /// The initramfs asks for a key, from underlayd.
     func asked(_ fields: [String], from control: Control) {
-        let current = { [weak self, weak control] in
-            guard let self, let vm = self.process, vm.isRunning, Bridge.current === control,
-                  let control, control.connected(to: vm.processIdentifier) else { return false }
+        // Runs before this call returns, so it keeps strong references: Swift
+        // 6.3.3 (Xcode 26.6) destroyed a weak capture of a parameter at once,
+        // making the liveness check fail and leaving the lock screen up.
+        let current = {
+            guard let vm = self.process, vm.isRunning, Bridge.current === control,
+                  control.connected(to: vm.processIdentifier) else { return false }
             return self.volume != nil && self.volume == Machines.current.encryptedVolume
         }
         if fields.count >= 3, fields[1] == "opened" {
