@@ -117,7 +117,7 @@ if build boot/Image; then echo "accepted two agents"; exit 1; fi
 rm pkgs/underlay-agent-0.1.0-0.aarch64.rpm
 
 # Redirect absolute paths, stub the Linux tools and record extraction.
-sed -e 's|/sys/fs/|./sys/fs/|g' -e 's|/run/|./run/|g' -e 's|/etc/|./etc/|g' -e 's|/usr/|./disk/usr/|g' kit/install > install
+sed -e 's|/sys/fs/|./sys/fs/|g' -e 's|/run/|./run/|g' -e 's|/etc/|./etc/|g' -e 's|/usr/|./disk/usr/|g' -e 's|/var/lib/underlay|./disk/var/lib/underlay|g' kit/install > install
 cat > mocks <<'MOCK'
 tar() {
     echo "$2" >> operations
@@ -273,4 +273,13 @@ if cmp -s previous-graphics kit/version; then
 fi
 boot_guest
 [[ $(cat disk/usr/lib/underlay/pointer/pointer.so) == updated ]]
+# A Fedora Plasma guest made before the wizard check skips plasma-setup on
+# its next kit update and removes the wizard's higher-priority autologin.
+mkdir -p disk/var/lib/underlay disk/usr/libexec etc/plasmalogin.conf.d etc/sddm.conf.d
+touch disk/var/lib/underlay/user-created disk/usr/libexec/plasma-setup-bootutil etc/plasmalogin.conf
+echo 'User=plasma-setup' > etc/plasmalogin.conf.d/99-plasma-setup.conf
+echo 'User=plasma-setup' > etc/sddm.conf.d/99-plasma-setup.conf
+rm etc/underlay/kit-version
+boot_guest
+[[ -f etc/plasma-setup-done && ! -e etc/plasmalogin.conf.d/99-plasma-setup.conf && ! -e etc/sddm.conf.d/99-plasma-setup.conf ]]
 echo "kit tests passed"

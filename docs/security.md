@@ -80,7 +80,9 @@ by taking that socket's place.
 
 The host sends the guest power-off requests, the clock, the notch
 geometry, the battery state, the Mac's time zone and scrolling direction,
-the first account, and sleep notifications.
+the first account, sleep notifications, and, only after an authorized
+encrypted-disk boot, an optional saved Linux login password for the
+display manager's autologin PAM stack.
 
 The `underlay` command on the Mac runs commands in the guest as any of
 its accounts. It reaches the agent through a socket in the app's
@@ -114,11 +116,49 @@ to Desktop, Documents or Downloads. Read-only shares are enforced by
 `underlayd` and not by the guest.
 
 **The first account.** The password entered in the first-run window
-crosses to the guest once. It is held in memory by the app and by
-`underlayd`, which drops it after sending and never logs it. The agent
-writes it to a root-only file on a tmpfs for the first-boot service,
-which reads it, deletes it and passes it to `chpasswd`. Only the hash
-reaches the disk. The guest creates the account only if it has none.
+crosses to the guest for account creation. It is held in memory by the
+app and by `underlayd`, which drops it after sending and never logs it.
+The agent writes it to a root-only file on a tmpfs for the first-boot
+service, which reads it, deletes it and passes it to `chpasswd`. Only the
+hash reaches the disk. The guest creates the account only if it has none.
+If the user explicitly opts in while creating a new encrypted GNOME or
+Plasma machine with automatic login, the same account password can also
+be saved for later boots; see
+[Saved Linux login password](#saved-linux-login-password).
+
+### Saved Linux login password
+
+For a new encrypted GNOME or Plasma
+machine with automatic login, the first-run window can opt in to saving
+the Linux account password in this Mac's login keychain so the desktop
+keyring or wallet can unlock without a second password prompt. The item
+is nonsynchronizing and keyed by the machine's explicit credential
+identity; the password never enters `machine.json`, defaults, argv, the
+environment or logs. The app reads it only for an eligible boot after
+Touch ID unlocked the disk, or on the first boot of the machine
+onboarding just created, and only once the initramfs reports the disk
+opened. It crosses in the dedicated `Login` control frame and agent
+message, held only in memory by `underlayd` for that boot, and the answer
+is a one-byte `LoginResult`. The guest agent checks the account and its
+current password hash before installing it as a root `user` key with a
+bounded kernel timeout; the GDM or Plasma Login Manager autologin PAM
+stack loads it through `pam_systemd_loadkey.so` for the wallet modules
+before the account session starts. A missing or rejected key skips the
+wallet hooks, leaving the wallet locked instead of falling back to a
+blank password.
+
+A password the guest reports as a mismatch or missing account is deleted
+from the keychain rather than used to create a wallet. The settings
+window shows whether a password is saved and can forget it; disabling
+Touch ID or forgetting the disk key also deletes it. Nothing is released
+for an unencrypted machine, a passphrase-unlocked disk, a cancelled or
+unavailable Touch ID, manual login, an older agent, or an existing
+machine that did not opt in.
+Releasing the password to the guest means a compromised guest root can
+read it, so the opt-in warns the user to use a Linux-only password. As
+with the saved disk key, the item relies on the Mac login keychain and
+the app's authorization path rather than a separate biometric access
+control on the keychain item itself.
 
 **Phone passkey advertisements.** While the guest's Bluetooth
 controller scans, the app forwards the service data of nearby

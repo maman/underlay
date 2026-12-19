@@ -72,13 +72,28 @@ final class OnboardingModel: ObservableObject {
     @Published var name = FirstAccount.nameProblem(NSUserName()) == nil ? NSUserName() : ""
     @Published var password = ""
     @Published var again = ""
-    @Published var autologin = true
-    @Published var desktop = Desktop.plasma
-    @Published var encrypt = false {
-        didSet { if !encrypt { encryption = nil } }
+    @Published var autologin = true {
+        didSet { if !autologin { saveLogin = false } }
     }
+    @Published var desktop = Desktop.plasma {
+        didSet { if desktop == .none || desktop == .hyprland { saveLogin = false } }
+    }
+    @Published var encrypt = false {
+        didSet {
+            if !encrypt {
+                encryption = nil
+                saveLogin = false
+            }
+        }
+    }
+    /// Whether to save the Linux account password in the Mac's Keychain
+    /// for the desktop keyring or wallet after Touch ID unlocks the disk.
+    @Published var saveLogin = false
     /// The disk key and passphrase chosen for this new encrypted machine.
     var encryption: DiskCreation?
+    var canSaveLogin: Bool {
+        autologin && encrypt && DiskLock.touchAvailable && (desktop == .plasma || desktop == .gnome)
+    }
 
     @Published var keysAllowed = Permissions.keys
     @Published var microphone = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -107,6 +122,7 @@ final class OnboardingModel: ObservableObject {
         if let why = FirstAccount.nameProblem(name) { return why }
         if password.isEmpty { return "" }
         if password.contains(where: \.isNewline) { return "The password cannot have a line break." }
+        if password.utf8.count > 1024 || password.contains("\0") { return "The password can be up to 1,024 bytes on a single line." }
         if password != again { return again.isEmpty ? "" : "The passwords differ." }
         return nil
     }
@@ -259,6 +275,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
         let account = FirstAccount(name: model.name, password: model.password, autologin: model.autologin,
                                    desktop: model.desktop)
         let encryption = model.encrypt ? model.encryption : nil
+        let saveLogin = model.saveLogin && model.canSaveLogin && encryption?.remember == true
         model.password = ""
         model.again = ""
         let finish = { [self] in
@@ -286,6 +303,22 @@ final class Onboarding: NSObject, NSWindowDelegate {
                 }
                 DispatchQueue.main.async { [self] in
                     if let encryption { DiskLock.shared.created(encryption) }
+                    if saveLogin, let id = Machines.loginCredentialID() {
+                        do {
+                            try LoginKey.save(id, name: account.name, password: account.password)
+                        } catch {
+                            let alert = NSAlert()
+                            alert.messageText = "Couldn’t save your Linux password"
+                            alert.informativeText = "The desktop keyring or wallet may still ask for it at startup. You can unlock it in Linux."
+                            alert.runModal()
+                        }
+                    } else if let id = Machines.current.credentialID {
+                        do {
+                            try LoginKey.forget(id)
+                        } catch {
+                            NSLog("Underlay: couldn’t forget the earlier saved Linux login password: %@", error.localizedDescription)
+                        }
+                    }
                     finish()
                 }
             } catch {
@@ -460,6 +493,18 @@ private struct Account: View {
         }
         .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.top, 10)
         .onAppear { focus = model.name.isEmpty ? 0 : 1 }
+        if model.canSaveLogin {
+            Toggle(isOn: $model.saveLogin) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Save my Linux password for the keyring or wallet").font(.system(size: 13))
+                    Text("In this Mac’s Keychain. Released after Touch ID unlocks the disk to open the desktop keyring or wallet. Linux can read it, so use a Linux-only password.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch).tint(.gray).controlSize(.small).padding(.top, 10)
+        }
     }
 }
 
@@ -483,8 +528,16 @@ private struct EncryptionSheet: View {
             SecureField("Disk passphrase", text: $passphrase).focused($focused)
             SecureField("Confirm disk passphrase", text: $confirmation)
             if DiskLock.touchAvailable {
-                Toggle("Save a key in Keychain for Touch ID", isOn: $remember)
-                    .toggleStyle(.switch).tint(.gray).controlSize(.small)
+                Toggle("Save a key in Keychain for Touch ID", isOn: Binding(
+                    get: { remember || model.saveLogin },
+                    set: { if !model.saveLogin { remember = $0 } }
+                ))
+                .toggleStyle(.switch).tint(.gray).controlSize(.small)
+                .disabled(model.saveLogin)
+                if model.saveLogin {
+                    Text("Required to release the saved Linux password after Touch ID unlocks the disk.")
+                        .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
             Text("Changing your Linux password won’t change the disk passphrase.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -496,7 +549,7 @@ private struct EncryptionSheet: View {
                 Button("Back") { dismiss() }.buttonStyle(.glass).keyboardShortcut(.cancelAction)
                 Button("Create Encrypted Machine") {
                     do {
-                        let keys = try DiskCreation(passphrase: passphrase, remember: remember)
+                        let keys = try DiskCreation(passphrase: passphrase, remember: remember || model.saveLogin)
                         passphrase = ""
                         confirmation = ""
                         model.encryption = keys
@@ -540,7 +593,7 @@ private struct DesktopPage: View {
             }
         }
         Text(model.desktop == .none
-             ? "Nothing more is downloaded."
+             ? "Nothing more is downloaded. A console has no desktop keyring or wallet to unlock."
              : "Downloaded from Fedora's repositories when Linux first starts: a gigabyte or two, a few minutes.")
             .font(.system(size: 12)).foregroundStyle(.tertiary).padding(.top, 12)
             .fixedSize(horizontal: false, vertical: true)

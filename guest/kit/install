@@ -111,6 +111,15 @@ if [ -e "$nm" ] && [ ! -e "/etc/NetworkManager/conf.d/${nm##*/}" ] &&
     echo "# Underlay: NetworkManager manages wired devices too." > "/etc/NetworkManager/conf.d/${nm##*/}"
 fi
 
+# A Fedora 45 plasma-setup wizard on an existing guest would autologin
+# itself through a higher-priority override. Underlay has made the account
+# and desktop already; skip the wizard and drop its override.
+if [ -e /var/lib/underlay/user-created ] && [ -e /etc/plasmalogin.conf ] &&
+   [ -e /usr/libexec/plasma-setup-bootutil ]; then
+    install -Dm644 /dev/null /etc/plasma-setup-done
+    rm -f /etc/plasmalogin.conf.d/99-plasma-setup.conf /etc/sddm.conf.d/99-plasma-setup.conf
+fi
+
 # As links only, without a word to systemd: this also runs early in a
 # boot, where it would wait for an answer. A unit changed here is read
 # at the next start.

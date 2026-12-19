@@ -24,6 +24,7 @@ jobs:
       - run: bash guest/tests/kernel.sh
       - run: sh guest/tests/fedora-download.sh
       - run: bash guest/tests/firstboot.sh
+      - run: bash guest/tests/login-pam.sh
       - run: bash guest/tests/apt-desktop.sh
       - run: bash guest/tests/plasma-stop.sh
       - run: bash guest/tests/plasma-session.sh

@@ -28,7 +28,9 @@ home=$(getent passwd "$user" | cut -d: -f6)
 distro=$(. /etc/os-release && echo "${ID:-}")
 case $distro in arch | archarm) distro=arch ;; esac
 automatic=false
-if grep -qs -- "--autologin $user " /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf; then
+if [[ -r /var/lib/underlay/autologin ]] && grep -qxF -- "$user" /var/lib/underlay/autologin; then
+    automatic=true
+elif grep -qs -- "--autologin $user " /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf; then
     automatic=true
 fi
 case $desktop in
@@ -159,12 +161,12 @@ case $distro in
         # the office suite and the drivers of hardware this machine has not.
         # A Fedora image prepared by Underlay already carries our custom Mesa,
         # which must not be replaced by the repository packages.
-        packages=(NetworkManager rtkit @fonts @multimedia @firefox)
+        packages=(NetworkManager rtkit @fonts @multimedia @firefox systemd-pam)
         [[ -e /usr/share/underlay/custom-mesa ]] ||
             packages+=(mesa-libEGL mesa-libGL mesa-libgbm mesa-dri-drivers mesa-vulkan-drivers)
         case $desktop in
             gnome) packages+=(@gnome-desktop gdm) ;;
-            plasma) packages+=(@kde-desktop) ;;
+            plasma) packages+=(@kde-desktop plasma-login-manager pam-kwallet) ;;
             *) echo "setup-desktop: gnome or plasma on Fedora" >&2; exit 2 ;;
         esac
         # And the edition's name in place of the cloud image's, which is
@@ -284,8 +286,33 @@ case $desktop in
         give plasma/kcminputrc .config/kcminputrc
         give plasma/powerdevilrc .config/powerdevilrc
         give plasma/kscreenlockerrc .config/kscreenlockerrc
-        give plasma/kwalletrc .config/kwalletrc
-        if [[ $distro == arch && $automatic == false ]]; then
+        # Fedora Plasma logs in through Plasma Login Manager, whose PAM
+        # stack opens KWallet; only console-start desktops need the wallet
+        # turned off to avoid a setup window behind Chromium.
+        [[ $distro == fedora ]] || give plasma/kwalletrc .config/kwalletrc
+        if [[ $distro == fedora ]]; then
+            uid=$(id -u "$user") || exit 1
+            /usr/lib/underlay/underlay-login-pam "$user" "$uid" plasma \
+                "$( "$automatic" && echo 1 || echo 0 )" || exit 1
+            install -d /etc/plasmalogin.conf.d || exit 1
+            if "$automatic"; then
+                install -Dm644 /dev/stdin /etc/plasmalogin.conf.d/90-underlay-autologin.conf <<CONF || exit 1
+[Autologin]
+User=$user
+Session=plasma.desktop
+Relogin=false
+CONF
+            else
+                rm -f /etc/plasmalogin.conf.d/90-underlay-autologin.conf
+            fi
+            for dm in sddm gdm gdm3 lightdm; do
+                systemctl disable "$dm.service" >/dev/null 2>&1
+            done
+            systemctl enable plasmalogin.service >/dev/null || exit 1
+            systemctl set-default graphical.target >/dev/null || exit 1
+            session=
+            systemctl start --no-block plasmalogin.service || exit 1
+        elif [[ $distro == arch && $automatic == false ]]; then
             # A password belongs on Plasma's sign-in screen. Starting the
             # greeter queues a stop for tty1, which waits for this unit.
             systemctl set-default graphical.target >/dev/null || exit 1
@@ -307,6 +334,11 @@ case $desktop in
             sed -i '/^user-db:user$/a system-db:local' /etc/dconf/profile/user
         fi
         dconf update || exit 1
+        if [[ $distro == fedora ]]; then
+            uid=$(id -u "$user") || exit 1
+            /usr/lib/underlay/underlay-login-pam "$user" "$uid" gnome \
+                "$( "$automatic" && echo 1 || echo 0 )" || exit 1
+        fi
         # Logged in without asking if the first console is.
         if "$automatic"; then
             install -Dm644 /dev/stdin "$gdm_conf" <<CONF || exit 1
@@ -324,5 +356,9 @@ esac
 
 # What a login on the first console starts; nothing where a display
 # manager has the screen.
-install -Dm644 /dev/stdin /etc/underlay/session <<<"$session" || exit 1
+if [[ -n $session ]]; then
+    install -Dm644 /dev/stdin /etc/underlay/session <<<"$session" || exit 1
+else
+    install -Dm644 /dev/null /etc/underlay/session || exit 1
+fi
 say "$title is installed."

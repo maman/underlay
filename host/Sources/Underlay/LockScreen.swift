@@ -20,9 +20,11 @@ final class LockScreen {
 
     let model = LockModel()
     private var windows: [LockWindow] = []
-    private var answer: (([Data]) -> Void)?
-    /// The keychain's key, while Touch ID may give it.
-    private var key: Data?
+    private var answer: (([Data], DiskUnlockMethod?) -> Void)?
+    /// Whether the keychain may have a key for Touch ID, and how to read it
+    /// only after Touch ID succeeds.
+    private var hasKey = false
+    private var keyProvider: (() -> Data?)?
     private var context: LAContext?
     /// Whether Touch ID starts by itself when the lock is next in front.
     private var autoTouch = false
@@ -62,16 +64,17 @@ final class LockScreen {
     }
 
     /// A key is wanted, for the attempt-th time: the keychain's (by Touch
-    /// ID) when given, or the passphrase.
-    func ask(attempt: Int, key: Data?, answer: @escaping ([Data]) -> Void) {
+    /// ID) when `hasKey`, or the passphrase.
+    func ask(attempt: Int, hasKey: Bool, key: @escaping () -> Data?, answer: @escaping ([Data], DiskUnlockMethod?) -> Void) {
         self.answer = answer
-        self.key = key
+        self.hasKey = hasKey
+        keyProvider = key
         context?.invalidate()
         context = nil
         model.passphrase = ""
         model.wrong = attempt > 1 && typedLast
         if model.wrong { model.shakes += 1 }
-        model.biometry = key != nil && LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
+        model.biometry = hasKey && LAContext().canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil)
             ? .idle : .none
         model.phase = .asking
         autoTouch = model.biometry == .idle
@@ -107,6 +110,10 @@ final class LockScreen {
 
     func close() {
         context?.invalidate()
+        context = nil
+        answer = nil
+        keyProvider = nil
+        hasKey = false
         observers.forEach(NotificationCenter.default.removeObserver)
         observers = []
         windows.forEach { $0.parent?.removeChildWindow($0); $0.orderOut(nil) }
@@ -119,13 +126,15 @@ final class LockScreen {
 
     private func typed() {
         guard model.phase == .asking, !model.passphrase.isEmpty else { return }
-        give([Data(model.passphrase.utf8)], typed: true)
+        give([Data(model.passphrase.utf8)], .passphrase)
     }
 
-    private func give(_ keys: [Data], typed: Bool = false) {
+    private func give(_ keys: [Data], _ method: DiskUnlockMethod?) {
         guard let answer else { return }
         self.answer = nil
-        typedLast = typed
+        keyProvider = nil
+        hasKey = false
+        typedLast = method == .passphrase
         context?.invalidate()
         context = nil
         if model.biometry == .waiting { model.biometry = .idle }
@@ -135,11 +144,11 @@ final class LockScreen {
         DispatchQueue.main.asyncAfter(deadline: .now() + LockBadge.press + 0.05) { [self] in
             if model.phase != .opened { model.sunk = false }
         }
-        answer(keys)
+        answer(keys, method)
     }
 
     private func startTouch() {
-        guard key != nil, model.phase == .asking, context == nil else { return }
+        guard hasKey, let provider = keyProvider, model.phase == .asking, context == nil else { return }
         let c = LAContext()
         c.localizedFallbackTitle = ""
         guard c.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: nil) else {
@@ -157,7 +166,16 @@ final class LockScreen {
                 DispatchQueue.main.async { [self] in
                     guard context === c else { return }
                     context = nil
-                    if ok, let key { return give([key]) }
+                    if ok {
+                        if let key = provider() { return give([key], .biometric) }
+                        // The item vanished after the prompt began: ask for
+                        // the passphrase instead of reading anything else.
+                        hasKey = false
+                        keyProvider = nil
+                        model.biometry = .none
+                        focus()
+                        return
+                    }
                     model.biometry = .idle
                     // Lost with the focus: again when the lock is back in front.
                     let code = (error as? LAError)?.code

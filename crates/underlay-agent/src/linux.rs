@@ -27,6 +27,7 @@ pub fn main() {
     let desks = crate::desk::Desks::default();
     desks.start();
     crate::touch::start(desks.clone());
+    crate::login::start();
     crate::camera::start(desks.clone());
     let mut wait = Duration::from_secs(1);
     loop {
@@ -117,9 +118,11 @@ fn serve(
     ports.set_host(conn.try_clone().ok().filter(|_| version >= 8));
     // A host before protocol 9 carries nothing between the app and a desktop.
     desks.set_host(conn.try_clone().ok().filter(|_| version >= 9));
+    crate::login::set_host(conn.try_clone().ok(), version);
     crate::unlock::report(desks);
     let served = serve_messages(&mut conn, &mut buf, bus, supplies, sessions, follow, suspend, desks);
     desks.set_host(None);
+    crate::login::set_host(None, 0);
     ports.set_host(None);
     sessions.set_host(None);
     suspend.set_host(None);
@@ -145,7 +148,9 @@ fn serve_messages(
                 suspend.woke();
             }
             Msg::Sleep => suspend.mac_sleeping(),
-            Msg::Suspended | Msg::Ports(_) => bail!("the host sent a message that is the guest's to send"),
+            Msg::Suspended | Msg::Ports(_) | Msg::LoginResult(_) => {
+                bail!("the host sent a message that is the guest's to send")
+            }
             Msg::Notch(n) => {
                 let _ = bus.send(n);
             }
@@ -153,6 +158,7 @@ fn serve_messages(
             Msg::Clip(c) => sessions.mac_copied(c),
             Msg::Prefs(p) => follow.update(p),
             Msg::Account(a) => crate::account::received(&a),
+            Msg::Login(l) => crate::login::received(l),
             Msg::Bridge(b) if b.topic == "gamepad-v1" => gamepads.receive(&b.data),
             Msg::Bridge(b) if b.topic == "forward-v1" => {
                 crate::ports::ENABLED.store(true, std::sync::atomic::Ordering::Release);

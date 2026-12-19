@@ -226,7 +226,7 @@ def run(args):
             try:
                 with server.accept()[0] as conn:
                     conn.settimeout(10)
-                    conn.sendall(packet(1, struct.pack('<II', 8, os.getpid())))
+                    conn.sendall(packet(1, struct.pack('<II', 9, os.getpid())))
                     stop = threading.Event()
                     clock = None
                     if args.display_clock:

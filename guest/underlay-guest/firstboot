@@ -66,7 +66,13 @@ make_account() {
 ExecStart=
 ExecStart=-$(command -v agetty) -o '-p -f -- \\\\u' --noclear --autologin $1 %I \$TERM
 CONF
+        # The marker survives removal of the console autologin drop-in when
+        # Plasma moves to its display manager; setup-desktop reads it to keep
+        # the user's automatic-login choice.
+        install -Dm644 /dev/stdin /var/lib/underlay/autologin <<<"$1" || return 1
         systemctl daemon-reload || return 1
+    else
+        rm -f /var/lib/underlay/autologin
     fi
     return 0
 }

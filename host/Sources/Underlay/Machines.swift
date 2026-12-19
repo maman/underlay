@@ -32,6 +32,9 @@ struct Machine: Codable, Equatable, Identifiable {
     var kernelArguments: String?
     /// A LUKS UUID only. Neither disk credential belongs in machine.json.
     var encryptedVolume: String?
+    /// The explicit identity for this machine's saved Linux login in the
+    /// Mac's keychain. Optional so an earlier machine.json still decodes.
+    var credentialID: String?
     var created = Date()
 
     var folder: URL { Machines.root.appendingPathComponent(id) }
@@ -122,6 +125,16 @@ enum Machines {
         change(&m)
         guard m != current else { return }
         save(m)
+    }
+
+    /// This machine's stable keychain identity for a saved Linux login,
+    /// made and remembered the first time it is needed.
+    static func loginCredentialID() -> String? {
+        guard kept else { return nil }
+        if let id = current.credentialID, !id.isEmpty { return id }
+        let id = UUID().uuidString.lowercased()
+        update { $0.credentialID = id }
+        return current.credentialID == id ? id : nil
     }
 
     /// An install from before the machine folder: its disk and its settings

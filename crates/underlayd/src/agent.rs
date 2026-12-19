@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use underlay_proto::{Account, Clip, Error, Frame, Notch, Power, Prefs};
+use underlay_proto::{Account, Clip, Error, Frame, Login, LoginStatus, Notch, Power, Prefs};
 use underlay_proto::agent::{self, Msg};
 
 /// A stop belongs to this boot, even if the agent only connects later
@@ -54,6 +54,15 @@ fn request_power_off(mut stream: &UnixStream) -> std::io::Result<()> {
     stream.write_all(&out)
 }
 
+/// A saved login credential waiting for, or carried by, the current agent
+/// connection. `sent` ensures a credential is not automatically replayed on
+/// a reconnection after an uncertain write.
+#[derive(Default)]
+struct LoginState {
+    pending: Option<Login>,
+    sent: bool,
+}
+
 pub struct Agent {
     pub path: PathBuf,
     connection: Mutex<Connection>,
@@ -65,6 +74,8 @@ pub struct Agent {
     prefs: Mutex<Option<Prefs>>,
     /// The first account, until an agent has it; never logged.
     account: Mutex<Option<Account>>,
+    /// The saved login credential for this boot, held only in memory.
+    login: Mutex<LoginState>,
     /// The Mac's latest copy, in its chunks, likewise: the app sends it
     /// when the user comes to the guest, which at launch is before the
     /// guest has booted.
@@ -92,6 +103,7 @@ impl Agent {
             power: Mutex::new(None),
             prefs: Mutex::new(None),
             account: Mutex::new(None),
+            login: Mutex::new(LoginState::default()),
             clip: Mutex::new(Vec::new()),
             version: Mutex::new(0),
             app: Mutex::new(None),
@@ -167,6 +179,11 @@ impl Agent {
         if version >= 6 {
             self.send_account();
         }
+        if version >= 12 {
+            self.send_login();
+        } else {
+            self.reject_login();
+        }
         let clip = self.clip.lock().unwrap().clone();
         for c in clip.into_iter().filter(|_| version >= 4) {
             self.send(Msg::Clip(c));
@@ -180,6 +197,7 @@ impl Agent {
                     log::info!("agent: the guest is suspended");
                     self.to_app(Frame::Suspended);
                 }
+                Ok(Some(Msg::LoginResult(status))) => self.login_result(status),
                 Ok(Some(Msg::Ports(p))) => {
                     if let Some(f) = self.forward.lock().unwrap().as_ref() {
                         f.update(&p);
@@ -196,8 +214,13 @@ impl Agent {
             }
         };
         let mut connection = self.connection.lock().unwrap();
-        if connection.stream.as_ref().is_some_and(|c| same(c, &s)) {
+        let ending = connection.stream.as_ref().is_some_and(|c| same(c, &s));
+        if ending {
             connection.stream = None;
+        }
+        drop(connection);
+        if ending {
+            self.login_disconnected();
         }
         log::info!("agent: disconnected");
         gone.map(|_| ())
@@ -334,6 +357,87 @@ impl Agent {
             } else {
                 *account = Some(a);
             }
+        }
+    }
+
+    /// Hands the saved login credential to the current agent, once. The app
+    /// sends it only after authorizing its release for this boot.
+    pub fn login(&self, l: Login) {
+        let (version, connected) = {
+            let version = *self.version.lock().unwrap();
+            let connected = self.connection.lock().unwrap().stream.is_some();
+            (version, connected)
+        };
+        if connected && version < 12 {
+            self.to_app(Frame::LoginResult(LoginStatus::Unsupported));
+            return;
+        }
+        *self.login.lock().unwrap() = LoginState {
+            pending: Some(l),
+            sent: false,
+        };
+        if connected && version >= 12 {
+            self.send_login();
+        }
+    }
+
+    fn send_login(&self) {
+        let message = {
+            let mut login = self.login.lock().unwrap();
+            if login.sent || login.pending.is_none() {
+                return;
+            }
+            login.sent = true;
+            login.pending.clone().map(Msg::Login)
+        };
+        if let Some(m) = message
+            && !self.send(m)
+        {
+            let had = self.login.lock().unwrap().pending.take().is_some();
+            if had {
+                self.to_app(Frame::LoginResult(LoginStatus::Unknown));
+            }
+        }
+    }
+
+    fn reject_login(&self) {
+        let had = {
+            let mut login = self.login.lock().unwrap();
+            let had = login.pending.take().is_some();
+            login.sent = false;
+            had
+        };
+        if had {
+            self.to_app(Frame::LoginResult(LoginStatus::Unsupported));
+        }
+    }
+
+    fn login_result(&self, status: LoginStatus) {
+        {
+            let mut login = self.login.lock().unwrap();
+            login.pending = None;
+            login.sent = false;
+        }
+        match status {
+            LoginStatus::Ok => log::info!("agent: the guest accepted the saved login credential"),
+            LoginStatus::Mismatch | LoginStatus::NotFound => {
+                log::info!("agent: the guest rejected the saved login credential: {status:?}")
+            }
+            _ => log::info!("agent: saved login credential status {status:?}"),
+        }
+        self.to_app(Frame::LoginResult(status));
+    }
+
+    fn login_disconnected(&self) {
+        let pending = {
+            let mut login = self.login.lock().unwrap();
+            let pending = login.sent && login.pending.take().is_some();
+            login.sent = false;
+            pending
+        };
+        if pending {
+            log::info!("agent: disconnected before answering the saved login credential");
+            self.to_app(Frame::LoginResult(LoginStatus::Unknown));
         }
     }
 

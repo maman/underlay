@@ -29,7 +29,18 @@ final class SettingsModel: ObservableObject {
     @Published var forwardPorts: Bool { didSet { Config.forwardPorts = forwardPorts } }
     @Published var openOnMac: Bool { didSet { Config.openOnMac = openOnMac } }
     @Published var macApps = MacApps.all
-    @Published var touchID = Touch.shared.enabled { didSet { if touchID != Touch.shared.enabled { Touch.shared.enabled = touchID } } }
+    @Published var touchID = Touch.shared.enabled {
+        didSet {
+            if touchID != Touch.shared.enabled { Touch.shared.enabled = touchID }
+            if !touchID {
+                do {
+                    try LoginKey.forgetCurrent()
+                } catch {
+                    NSLog("Underlay: couldn’t forget the saved Linux login password: %@", error.localizedDescription)
+                }
+            }
+        }
+    }
     @Published var noticesOnMac = Notices.enabled { didSet { Notices.enabled = noticesOnMac } }
     @Published var mediaInLinux = Media.enabled { didSet { if mediaInLinux != Media.enabled { Media.enabled = mediaInLinux } } }
     @Published var commandInstalled = Bundled.commandInstalled
@@ -337,6 +348,7 @@ private struct MachineTab: View {
             Section {
                 if let volume = Machines.current.encryptedVolume {
                     DiskAccess(volume: volume)
+                    LoginAccess(model: model)
                 } else {
                     Row("Encryption", note: "The disk is not encrypted. Choose encryption when creating a machine.") {
                         Text("Off")
@@ -371,17 +383,60 @@ private struct DiskAccess: View {
                                 do {
                                     try DiskLock.forget(volume)
                                     saved = false
+                                    do {
+                                        try LoginKey.forgetCurrent()
+                                    } catch {
+                                        NSLog("Underlay: couldn’t remove the saved Linux login password: %@", error.localizedDescription)
+                                    }
+                                    NotificationCenter.default.post(name: LoginKey.changed, object: nil)
                                 } catch {
                                     NSLog("Underlay: couldn’t remove the saved disk key: %@", error.localizedDescription)
                                 }
                             }
                         } message: {
-                            Text("The disk passphrase will be required at startup.")
+                            Text("The disk passphrase will be required at startup. Any saved Linux login password is forgotten too.")
                         }
                 }
             }
         }
         .onAppear { saved = DiskLock.hasKey(volume) }
+    }
+}
+
+/// The optional Linux account password saved for the desktop keyring or wallet.
+private struct LoginAccess: View {
+    @ObservedObject var model: SettingsModel
+    @State private var saved = false
+    @State private var confirming = false
+
+    var body: some View {
+        Row("Linux password", note: saved
+            ? "Saved in this Mac’s Keychain. Underlay releases it to Linux only after Touch ID unlocks the disk, so the desktop keyring or wallet opens automatically. A program running as root in Linux can read it, so don’t reuse another password."
+            : "No Linux password is saved. The desktop keyring or wallet may stay locked at automatic login until you unlock it in Linux.") {
+            HStack {
+                Text(saved ? "Saved" : "Off")
+                if saved {
+                    Button("Forget Saved Password…") { confirming = true }
+                        .confirmationDialog("Forget the saved Linux password?", isPresented: $confirming) {
+                            Button("Forget Password", role: .destructive) {
+                                do {
+                                    try LoginKey.forgetCurrent()
+                                    saved = false
+                                } catch {
+                                    NSLog("Underlay: couldn’t remove the saved Linux login password: %@", error.localizedDescription)
+                                }
+                            }
+                        } message: {
+                            Text("The desktop keyring or wallet will stay locked at automatic login until you unlock it in Linux.")
+                        }
+                }
+            }
+        }
+        .onAppear { saved = LoginKey.currentHasSaved() }
+        .onChange(of: model.touchID) { saved = LoginKey.currentHasSaved() }
+        .onReceive(NotificationCenter.default.publisher(for: LoginKey.changed)) { _ in
+            saved = LoginKey.currentHasSaved()
+        }
     }
 }
 
@@ -601,7 +656,7 @@ private struct DevicesSegment: View {
                 Row("Touch ID") {
                     Check(title: "Use Touch ID for sudo, password prompts and the lock screen", isOn: $model.touchID,
                           note: Touch.shared.available
-                        ? "Covers sudo, system prompts and the lock screen. To type the password instead, dismiss the Touch ID prompt."
+                        ? "Covers sudo, system prompts and the lock screen. To type the password instead, dismiss the Touch ID prompt. Turning it off forgets any saved Linux login password."
                         : "Touch ID isn't set up on this Mac, so Linux asks for its password.")
                         .disabled(!Touch.shared.available && !model.touchID)
                 }

@@ -484,6 +484,12 @@ final class App: NSObject, NSApplicationDelegate {
             }
             if kind == Proto.Kind.stats.rawValue { Stutter.stats(payload) }
             if kind == Proto.Kind.bridge.rawValue { Bridge.receive(payload, from: bootControl) }
+            if kind == Proto.Kind.loginResult.rawValue {
+                DispatchQueue.main.async {
+                    guard Bridge.current === bootControl else { return }
+                    LoginKey.receivedResult(payload)
+                }
+            }
         }) {}
         Bridge.send = { [weak bootControl] data in bootControl?.send(data) }
         connectShares()

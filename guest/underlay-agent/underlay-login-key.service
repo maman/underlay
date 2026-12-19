@@ -1,0 +1,14 @@
+[Unit]
+Description=Offer Underlay's saved login credential to the display manager
+After=underlay-agent.service
+Before=display-manager.service gdm.service gdm3.service plasmalogin.service sddm.service
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/underlay/underlay-agent login-arm
+TimeoutStartSec=15
+
+[Install]
+WantedBy=multi-user.target

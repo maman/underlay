@@ -1,0 +1,116 @@
+#!/bin/bash
+# Configure Fedora's display-manager autologin PAM stack so the saved login
+# password released after Touch ID unlocks the default keyring and wallet.
+#
+#   underlay-login-pam USER UID gnome|plasma 0|1
+#
+# Run as root. It edits only /etc/pam.d overrides and systemd drop-ins; the
+# vendor PAM files in /usr/lib/pam.d stay untouched. Manual login needs no
+# loader: the password typed at the greeter is already PAM_AUTHTOK.
+set -u
+user=${1:-}
+uid=${2:-}
+desktop=${3:-}
+automatic=${4:-}
+if [[ -z $user || ! $uid =~ ^[0-9]+$ || ( $desktop != gnome && $desktop != plasma ) ||
+      ( $automatic != 0 && $automatic != 1 ) ]]; then
+    echo "usage: underlay-login-pam USER UID gnome|plasma 0|1" >&2
+    exit 2
+fi
+
+case $desktop in
+    gnome)
+        unit=gdm.service
+        service=gdm-autologin
+        vendor=/usr/lib/pam.d/gdm-autologin
+        target=/etc/pam.d/gdm-autologin ;;
+    plasma)
+        unit=plasmalogin.service
+        service=plasmalogin-autologin
+        vendor=/usr/lib/pam.d/plasmalogin-autologin
+        target=/etc/pam.d/plasmalogin-autologin
+        # Fedora 45's KDE edition starts plasma-setup on a fresh system.
+        # Underlay has already made the account and desktop, and the
+        # wizard's 99 autologin override would otherwise take the next
+        # boot away from the user.
+        install -Dm644 /dev/null /etc/plasma-setup-done || exit 1
+        rm -f /etc/plasmalogin.conf.d/99-plasma-setup.conf /etc/sddm.conf.d/99-plasma-setup.conf ;;
+esac
+
+key="underlay-login-$uid"
+have_loadkey=false
+for module in /usr/lib64/security/pam_systemd_loadkey.so /usr/lib/security/pam_systemd_loadkey.so \
+              /lib64/security/pam_systemd_loadkey.so /lib/security/pam_systemd_loadkey.so; do
+    [[ -e $module ]] && have_loadkey=true
+done
+
+if [[ $automatic == 1 ]]; then
+    if [[ $have_loadkey != true || ! -r $vendor ]]; then
+        echo "underlay-login-pam: pam_systemd_loadkey or $vendor unavailable; leaving wallet locked" >&2
+        exit 0
+    fi
+    tmp=$(mktemp) || { echo "underlay-login-pam: couldn't make a temporary file" >&2; exit 1; }
+    trap 'rm -f "$tmp"' EXIT HUP INT TERM
+    case $desktop in
+        gnome)
+            # Replace GDM's pam_gdm credential loader rather than prepend:
+            # pam_gdm searches its own cryptsetup key and skips the two
+            # following wallet auth consumers when that lookup fails.
+            awk -v key="$key" '
+                /pam_gdm\.so/ && !done {
+                    print "auth       [success=ok default=2] pam_systemd_loadkey.so keyname=" key
+                    done = 1
+                    next
+                }
+                { print }
+                END { exit(done ? 0 : 1) }
+            ' "$vendor" >"$tmp" || {
+                echo "underlay-login-pam: unexpected gdm-autologin PAM stack" >&2
+                exit 0
+            } ;;
+        plasma)
+            # Plasma Login Manager's autologin stack has session wallet
+            # hooks but no auth hooks; Linux-PAM clears AUTHTOK before
+            # pam_open_session, so stash the token in auth phase first.
+            awk -v key="$key" '
+                { print }
+                !done && /^[[:space:]]*auth[[:space:]]+include[[:space:]]+postlogin([[:space:]]|$)/ {
+                    print "auth       [success=ok default=3] pam_systemd_loadkey.so keyname=" key
+                    print "-auth      optional    pam_gnome_keyring.so"
+                    print "-auth      optional    pam_kwallet5.so"
+                    print "-auth      optional    pam_oo7.so"
+                    done = 1
+                }
+                END { exit(done ? 0 : 1) }
+            ' "$vendor" >"$tmp" || {
+                echo "underlay-login-pam: unexpected plasmalogin-autologin PAM stack" >&2
+                exit 0
+            } ;;
+    esac
+    install -Dm644 "$tmp" "$target" || exit 1
+    rm -f "$tmp"
+    trap - EXIT HUP INT TERM
+
+    install -d "/etc/systemd/system/$unit.d" || exit 1
+    cat >"/etc/systemd/system/$unit.d/50-underlay-login.conf" <<CONF
+[Unit]
+Wants=underlay-login-key.service
+After=underlay-login-key.service
+
+[Service]
+KeyringMode=shared
+CONF
+    # Plasma now logs in through Plasma Login Manager, not tty1.
+    if [[ $desktop == plasma ]]; then
+        rm -f /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf
+    fi
+else
+    # Manual login keeps the typed password as PAM_AUTHTOK. Remove only our
+    # own autologin override if a machine was switched back.
+    if [[ -f $target ]] && grep -q "pam_systemd_loadkey.so keyname=underlay-login-" "$target"; then
+        rm -f "$target"
+    fi
+    rm -f "/etc/systemd/system/$unit.d/50-underlay-login.conf"
+fi
+systemctl daemon-reload >/dev/null 2>&1 || true
+exit 0

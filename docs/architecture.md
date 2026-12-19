@@ -96,7 +96,7 @@ guest kit adds the matching pieces:
 | `linux-underlay` | The app's kernel and modules, including the `v4l2loopback` camera module |
 | `underlay-graphics` | A Fedora-built Mesa with [patched Zink](patches.md#guest-mesa-zink), installed over Fedora's Mesa packages, with the KWin pointer shim |
 | `underlay-agent` | The agent, its services and the webcam receiver |
-| `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service, boot-time tuning and the Flatpak/Snap Mesa overlays |
+| `underlay-guest` | Configuration: OpenGL through Zink, host-paced page flips, disk growth, share mounts, the first-boot service, boot-time tuning, the autologin keyring PAM setup and the Flatpak/Snap Mesa overlays |
 
 ### Boot
 
@@ -583,6 +583,41 @@ powers the machine off if the request is cancelled, unavailable or
 rejected five times. See [security.md](security.md#disk-encryption) for
 the key-handling boundary.
 
+### Saved Linux login for the desktop keyring
+
+On a new encrypted GNOME or Plasma machine with automatic login, the
+first-run window can also opt in to saving the Linux account password in
+the Mac's login keychain. The machine's explicit `credentialID` names the
+keychain item; the disk key and login password stay separate. When the
+initramfs reports that the disk opened, and only when Touch ID chose the
+disk key or onboarding just created this machine, the app sends a
+dedicated redacted `Login` control frame. `underlayd` holds it only for
+that boot and forwards it to the agent as `Msg::Login`; nothing is sent
+to an agent older than protocol 12. The agent checks the account and its
+current hash in `/etc/shadow` with libxcrypt. A valid password becomes a
+root `user` key `underlay-login-<uid>` in the root user keyring with a
+300-second kernel timeout; a mismatch or missing account returns
+`LoginResult` and the app forgets the saved item.
+
+Before the display manager starts, the `underlay-login-key.service`
+readiness unit runs `underlay-agent login-arm`. It waits a bounded time
+for the host's credential and installs the key, then the display manager
+starts. On Fedora, `setup-desktop` calls `underlay-login-pam`, which
+copies the vendor PAM autologin stack into `/etc/pam.d`, replaces GDM's
+`pam_gdm.so` loader with `pam_systemd_loadkey.so`, or adds the loader and
+wallet auth hooks after `auth include postlogin` in Plasma Login
+Manager's autologin stack. A service drop-in sets
+`KeyringMode=shared` and orders the readiness unit ahead of the display
+manager. Manual login, passphrase recovery, cancelled Touch ID,
+unencrypted disks and existing machines release nothing. Fedora Plasma
+now uses Plasma Login Manager for both automatic and manual login, since
+`agetty --autologin` skips the PAM authentication phase these hooks need.
+Fedora 45's KDE edition also ships a `plasma-setup` first-run wizard whose
+higher-priority autologin override would otherwise take the next boot for
+its own user. `underlay-login-pam` marks `/etc/plasma-setup-done` and
+removes that override, and kit installation does the same for guests
+created before the check existed.
+
 ## The virtual machine and the first run
 
 ### One machine
@@ -601,6 +636,7 @@ machine's state. Quit and ⌃⌥⌘Q shut Linux down and exit Underlay.
 | `memoryMiB` | Half of the Mac's memory |
 | `diskGiB` | 128. The disk can be enlarged but not shrunk. |
 | `encryptedVolume` | LUKS UUID, present only for an encrypted disk. |
+| `credentialID` | Stable keychain identity for an optional saved Linux login; made when first needed. |
 
 These values are read when the guest starts. The Machine tab indicates
 when a change requires a restart.
@@ -655,9 +691,13 @@ On first run, the app shows a window that collects:
 The window also offers disk encryption for a new machine. Choosing it
 asks for a separate recovery passphrase and optionally saves a random key
 for Touch ID; the encrypted disk is created from the cached Fedora base
-before the machine starts. The account details are sent to the agent, and
-the `firstboot` service creates the account before the first login prompt.
-A guest that receives no account asks for one on the console.
+before the machine starts. With encryption and automatic login on a
+machine with Touch ID, it also asks separately whether to save the Linux
+account password in the Mac's keychain for the desktop keyring or
+wallet, and warns that Linux can read any password released to it. The
+account details are sent to the agent, and the `firstboot` service
+creates the account before the first login prompt. A guest that receives
+no account asks for one on the console.
 
 ### Desktop setup
 
@@ -666,9 +706,9 @@ desktop. On Fedora it installs the following with `dnf`:
 
 | Choice | Installed |
 |---|---|
-| Every choice | NetworkManager, rtkit, fonts, multimedia and Firefox |
-| KDE Plasma | KDE Plasma and its companions, started from the login shell on the first console |
-| GNOME | GNOME with GDM, because GNOME Shell requires a session that logind classifies as graphical |
+| Every choice | NetworkManager, rtkit, fonts, multimedia, Firefox and systemd-pam |
+| KDE Plasma | KDE Plasma and its companions, Plasma Login Manager and pam-kwallet; Plasma logs in through Plasma Login Manager on both automatic and manual login |
+| GNOME | GNOME with GDM, because GNOME Shell requires a session that logind classifies as graphical; GDM handles automatic and manual login |
 | None | Nothing further |
 
 Fedora's Mesa packages stay installed for their dependencies, while the

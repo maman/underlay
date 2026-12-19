@@ -14,6 +14,15 @@ import Testing
     #expect(one.volume != two.volume)
 }
 
+@Test func savedLoginFrameMatchesAgentProtocol() {
+    let frame = Array(Proto.login(name: "ada", password: "pw"))
+    #expect(Proto.version == 9)
+    #expect(frame == [8, 0, 0, 0, 16, 0, 0, 0, 3, 2, 0, 97, 100, 97, 112, 119])
+    #expect(Proto.LoginResult(rawValue: 0) == .ok)
+    #expect(Proto.LoginResult(rawValue: 4) == .unknown)
+    #expect(Proto.LoginResult(rawValue: 5) == nil)
+}
+
 @Test func encryptedRootDropsCloudLayoutAndRetainsSecurityModule() {
     let source = "root=PARTUUID=old rootfstype=btrfs rootflags=subvol=root lsm=landlock,yama,selinux"
     #expect(ImageBuild.encryptedArguments(source, volume: "new") ==

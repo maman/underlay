@@ -157,6 +157,7 @@ impl Control {
                     Frame::Clip(c) => agent.clip(c),
                     Frame::Prefs(p) => agent.prefs(p),
                     Frame::Account(a) => agent.account(a),
+                    Frame::Login(l) => agent.login(l),
                     Frame::Sleep => agent.sleep(),
                     // The disk's keys are the daemon's to pass on, to
                     // an initramfs that has no agent yet.
@@ -166,7 +167,9 @@ impl Control {
                     Frame::Bridge(b) if b.topic == crate::shares::live::APP => crate::shares::live::request(agent, b),
                     Frame::Bridge(b) if b.topic.starts_with("share-live") || b.topic.starts_with("share-agent") => {}
                     Frame::Bridge(b) => agent.bridge(b),
-                    Frame::Suspended | Frame::Stats(_) => log::warn!("control: the app sent a frame that is ours to send"),
+                    Frame::Suspended | Frame::Stats(_) | Frame::LoginResult(_) => {
+                        log::warn!("control: the app sent a frame that is ours to send")
+                    }
                     Frame::Stop => return Ok(()),
                 }
             }

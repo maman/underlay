@@ -39,6 +39,13 @@ struct DiskCreation {
     }
 }
 
+/// How the disk key for this attempt was chosen. Only Touch ID and the
+/// onboarding that created this machine authorize releasing the separately
+/// saved Linux login password.
+enum DiskUnlockMethod: Equatable {
+    case biometric, passphrase, onboarding
+}
+
 final class DiskLock {
     static let shared = DiskLock()
     private static let service = "me.mahardi.underlay.disk"
@@ -90,6 +97,7 @@ final class DiskLock {
     private var firstKey: Data?
     private var nextAttempt = 0
     private var pendingAttempt: Int?
+    private var releaseMethod: DiskUnlockMethod?
     private var prompted = false
     private var context: LAContext?
     private weak var dialog: NSWindow?
@@ -112,6 +120,7 @@ final class DiskLock {
     /// Starts one boot's unlock session, or ends it with nil.
     func begin(_ vm: Process?) {
         pendingAttempt = nil
+        releaseMethod = nil
         prompted = false
         nextAttempt = 0
         process = vm
@@ -141,7 +150,15 @@ final class DiskLock {
             return self.volume != nil && self.volume == Machines.current.encryptedVolume
         }
         if fields.count >= 3, fields[1] == "opened" {
-            if current(), let volume, fields[2] == volume { LockScreen.current?.opened() }
+            if current(), let volume, fields[2] == volume {
+                LockScreen.current?.opened()
+                if let method = releaseMethod {
+                    releaseMethod = nil
+                    if method == .biometric || method == .onboarding {
+                        LoginKey.releaseAuthorized()
+                    }
+                }
+            }
             return
         }
         guard let vm = process, vm.isRunning, Bridge.current === control,
@@ -158,42 +175,52 @@ final class DiskLock {
             return true
         }
         pendingAttempt = attempt
-        let answer: ([Data]) -> Void = { [weak self] keys in
+        let answer: ([Data], DiskUnlockMethod?) -> Void = { [weak self] keys, method in
             guard let self, self.pendingAttempt == attempt, stillActive() else { return }
             self.pendingAttempt = nil
             self.nextAttempt = keys.isEmpty ? 0 : attempt + 1
+            self.releaseMethod = keys.isEmpty ? nil : method
             Bridge.post("disk-keys", [fields[0]] + keys.map(DiskLock.hex))
         }
         // The key made with a new encrypted disk opens its first start
         // without a prompt; later starts use the keychain through Touch ID.
         if attempt == 1, let key = firstKey {
             firstKey = nil
-            answer([key])
+            answer([key], .onboarding)
             return
         }
-        let stored = DiskLock.key(for: volume).flatMap { $0.count == 64 ? $0 : nil }
-        let key = attempt == 1 ? stored : nil
+        let hasStoredKey = attempt == 1 && DiskLock.hasKey(volume)
         if let lock = LockScreen.show(name: Machines.current.name) {
-            lock.ask(attempt: attempt, key: key, answer: answer)
-        } else if attempt == 1, let key {
+            lock.ask(attempt: attempt, hasKey: hasStoredKey, key: { [weak self] in
+                guard let self, self.pendingAttempt == attempt, stillActive() else { return nil }
+                return DiskLock.key(for: volume).flatMap { $0.count == 64 ? $0 : nil }
+            }, answer: answer)
+        } else if hasStoredKey {
             touch { [weak self] result in
                 guard let self, self.pendingAttempt == attempt, stillActive() else { return }
                 switch result {
                 case .approved:
-                    answer([key])
+                    guard let key = DiskLock.key(for: volume).flatMap({ $0.count == 64 ? $0 : nil }) else {
+                        self.prompted = true
+                        self.passphrase(again: false, remaining: 6 - attempt) { pass in
+                            answer(pass.map { [$0] } ?? [], .passphrase)
+                        }
+                        return
+                    }
+                    answer([key], .biometric)
                 case .cancel:
-                    answer([])
+                    answer([], nil)
                 case .recover:
                     self.prompted = true
                     self.passphrase(again: false, remaining: 6 - attempt) { pass in
-                        answer(pass.map { [$0] } ?? [])
+                        answer(pass.map { [$0] } ?? [], .passphrase)
                     }
                 }
             }
         } else {
             prompted = true
             passphrase(again: attempt > 1 && prompted, remaining: 6 - attempt) { pass in
-                answer(pass.map { [$0] } ?? [])
+                answer(pass.map { [$0] } ?? [], .passphrase)
             }
         }
     }

@@ -34,6 +34,8 @@ mod gamepad;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
+mod login;
+#[cfg(target_os = "linux")]
 mod macapps;
 #[cfg(target_os = "linux")]
 mod mesa;
@@ -86,6 +88,9 @@ fn main() {
         Some("desk") => desk::main(),
         // Run by PAM: the Mac's Touch ID in place of typing the password.
         Some("touch") => touch::main(),
+        // Run by the display-manager readiness unit: offer the saved login
+        // credential to root's keyring for autologin PAM modules.
+        Some("login-arm") => login::arm_cli(),
         // From the initramfs: the Mac's key for an encrypted disk.
         Some("unlock") => unlock::main(&args[2..]),
         Some("share-change") => println!("{}", shares::change(&args[2..])),

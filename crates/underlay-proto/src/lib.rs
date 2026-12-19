@@ -30,8 +30,9 @@ pub use clip::Clip;
 pub const WEBCAM_PORT: u32 = 905;
 const _: () = assert!(WEBCAM_PORT < 1024);
 
-/// Bumped on every incompatible change to either channel.
-pub const VERSION: u32 = 8;
+/// Bumped on every incompatible change to either channel. Version 9 adds
+/// [`Kind::Login`] and [`Kind::LoginResult`].
+pub const VERSION: u32 = 9;
 
 /// Control frame header: payload length, kind, and two reserved bytes.
 pub const HEADER_LEN: usize = 8;
@@ -102,6 +103,12 @@ pub enum Kind {
     /// Both ways: a [`Bridge`], between the app and the guest's agent.
     /// underlayd passes it on as it is.
     Bridge = 15,
+    /// App to VMM: a saved login credential to offer the display manager's
+    /// autologin PAM stack, a [`Login`]; sent only after the user authorized
+    /// its release. Kept in memory for this boot, never logged.
+    Login = 16,
+    /// VMM to app: the guest's answer to [`Kind::Login`], a [`LoginStatus`].
+    LoginResult = 17,
 }
 
 impl Kind {
@@ -122,6 +129,8 @@ impl Kind {
             13 => Kind::Suspended,
             14 => Kind::Stats,
             15 => Kind::Bridge,
+            16 => Kind::Login,
+            17 => Kind::LoginResult,
             _ => return None,
         })
     }
@@ -285,6 +294,96 @@ pub struct Account {
     /// The guest's host name, the machine's name in the app; empty leaves
     /// the image's.
     pub host: String,
+}
+
+/// A saved Linux account password released for an autologin session. Sent
+/// only in memory, after the host's authorization, and never logged: its
+/// `Debug` hides the password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Login {
+    pub name: String,
+    pub password: String,
+}
+
+impl std::fmt::Debug for Login {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Login")
+            .field("name", &self.name)
+            .field("password", &"<redacted>")
+            .finish()
+    }
+}
+
+impl Login {
+    /// `u8 name length`, `u16 password length`, name, password; UTF-8.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut b = vec![self.name.len() as u8];
+        b.extend_from_slice(&(self.password.len() as u16).to_le_bytes());
+        b.extend_from_slice(self.name.as_bytes());
+        b.extend_from_slice(self.password.as_bytes());
+        b
+    }
+
+    pub fn from_bytes(b: &[u8]) -> Option<Login> {
+        if b.len() < 3 {
+            return None;
+        }
+        let name_len = b[0] as usize;
+        let pw_len = u16::from_le_bytes([b[1], b[2]]) as usize;
+        let end = 3 + name_len + pw_len;
+        if b.len() != end {
+            return None;
+        }
+        let login = Login {
+            name: std::str::from_utf8(&b[3..3 + name_len]).ok()?.to_owned(),
+            password: std::str::from_utf8(&b[3 + name_len..end]).ok()?.to_owned(),
+        };
+        login.valid().then_some(login)
+    }
+
+    /// The same account-name and password rules as [`Account`].
+    pub fn valid(&self) -> bool {
+        let n = self.name.as_bytes();
+        (1..=32).contains(&n.len())
+            && (n[0].is_ascii_lowercase() || n[0] == b'_')
+            && n.iter().all(|&c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')
+            && !self.password.is_empty()
+            && self.password.len() <= 1024
+            && !self.password.contains(['\n', '\r', '\0'])
+    }
+}
+
+/// The guest's answer to a saved login credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LoginStatus {
+    /// The credential matched the account and was offered to PAM.
+    Ok = 0,
+    /// The saved password did not match the account's current password.
+    Mismatch = 1,
+    /// The account no longer exists.
+    NotFound = 2,
+    /// The agent or guest cannot install the credential.
+    Unsupported = 3,
+    /// The connection ended before the guest answered.
+    Unknown = 4,
+}
+
+impl LoginStatus {
+    pub fn from_u8(v: u8) -> Option<LoginStatus> {
+        Some(match v {
+            0 => LoginStatus::Ok,
+            1 => LoginStatus::Mismatch,
+            2 => LoginStatus::NotFound,
+            3 => LoginStatus::Unsupported,
+            4 => LoginStatus::Unknown,
+            _ => return None,
+        })
+    }
+
+    pub fn to_u8(self) -> u8 {
+        self as u8
+    }
 }
 
 /// A desktop the guest can set itself up with (`setup-desktop` in the
@@ -537,6 +636,8 @@ pub enum Frame {
     Suspended,
     Stats(Stats),
     Bridge(Bridge),
+    Login(Login),
+    LoginResult(LoginStatus),
 }
 
 /// A message between the app and the guest's agent that underlayd only
@@ -690,6 +791,8 @@ impl Frame {
             Frame::Suspended => Kind::Suspended,
             Frame::Stats(_) => Kind::Stats,
             Frame::Bridge(_) => Kind::Bridge,
+            Frame::Login(_) => Kind::Login,
+            Frame::LoginResult(_) => Kind::LoginResult,
         }
     }
 
@@ -732,6 +835,8 @@ impl Frame {
             Frame::Clip(c) => out.extend_from_slice(&c.to_bytes()),
             Frame::Prefs(s) => out.extend_from_slice(&s.to_bytes()),
             Frame::Account(a) => out.extend_from_slice(&a.to_bytes()),
+            Frame::Login(l) => out.extend_from_slice(&l.to_bytes()),
+            Frame::LoginResult(s) => out.push(s.to_u8()),
             Frame::Displays(states) => {
                 for d in states {
                     for v in [d.scanout, d.enabled as u32, d.width, d.height, d.refresh_hz] {
@@ -841,11 +946,16 @@ impl Frame {
             Kind::Clip => Frame::Clip(Clip::from_bytes(p).ok_or(bad)?),
             Kind::Prefs => Frame::Prefs(Prefs::from_bytes(p).ok_or(bad)?),
             Kind::Account => Frame::Account(Account::from_bytes(p).ok_or(bad)?),
+            Kind::Login => Frame::Login(Login::from_bytes(p).ok_or(bad)?),
+            Kind::LoginResult if p.len() == 1 => {
+                Frame::LoginResult(LoginStatus::from_u8(p[0]).ok_or(bad)?)
+            }
             Kind::Sleep if p.is_empty() => Frame::Sleep,
             Kind::Suspended if p.is_empty() => Frame::Suspended,
             Kind::Sleep | Kind::Suspended => return Err(bad),
             Kind::Stats => Frame::Stats(Stats::from_bytes(p).ok_or(bad)?),
             Kind::Bridge => Frame::Bridge(Bridge::from_bytes(p).ok_or(bad)?),
+            Kind::LoginResult => return Err(bad),
         };
         Ok((frame, HEADER_LEN + len))
     }
@@ -927,6 +1037,38 @@ mod tests {
         };
         assert!(bad("Ada", "x") && bad("1ada", "x") && bad("ada", "") && bad("ada", "a\nroot:x") && bad("", "x"));
         assert!(bad(&"a".repeat(33), "x"));
+    }
+
+    #[test]
+    fn login_round_trips_and_redacts_password() {
+        let l = Login {
+            name: "ada".into(),
+            password: "correct horse".into(),
+        };
+        roundtrip(Frame::Login(l.clone()));
+        assert_eq!(Login::from_bytes(&l.to_bytes()), Some(l.clone()));
+        assert!(!format!("{l:?}").contains("horse"));
+        for status in [
+            LoginStatus::Ok,
+            LoginStatus::Mismatch,
+            LoginStatus::NotFound,
+            LoginStatus::Unsupported,
+            LoginStatus::Unknown,
+        ] {
+            roundtrip(Frame::LoginResult(status));
+        }
+        let mut bad = l.to_bytes();
+        bad.push(0);
+        assert_eq!(Login::from_bytes(&bad), None);
+        assert_eq!(Login::from_bytes(&[0]), None);
+        assert_eq!(Login::from_bytes(&l.to_bytes()[..4]), None);
+        assert!(!Login { name: "Ada".into(), password: "x".into() }.valid());
+        assert!(!Login { name: "ada".into(), password: "a\nb".into() }.valid());
+        assert!(!Login { name: "ada".into(), password: String::new() }.valid());
+        let mut invalid = Vec::new();
+        Frame::LoginResult(LoginStatus::Ok).encode(&mut invalid);
+        *invalid.last_mut().unwrap() = 255;
+        assert_eq!(Frame::decode(&invalid), Err(Error::BadPayload(Kind::LoginResult)));
     }
 
     #[test]

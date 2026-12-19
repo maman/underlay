@@ -46,6 +46,10 @@ fn nonempty(path: &str) -> bool {
     fs::metadata(path).is_ok_and(|m| m.len() > 0)
 }
 
+fn has_session_command() -> bool {
+    fs::read_to_string("/etc/underlay/session").is_ok_and(|s| !s.trim().is_empty())
+}
+
 fn observe(desktop: &str, automatic: bool) -> Option<&'static str> {
     let service_state = service("underlay-firstboot.service")?;
     let pending = nonempty("/var/lib/underlay/pending-desktop");
@@ -63,10 +67,13 @@ fn observe(desktop: &str, automatic: bool) -> Option<&'static str> {
         "active" | "inactive" if Path::new("/var/lib/underlay/user-created").exists() => {
             if pending {
                 "installing"
-            } else if desktop != "none" && !nonempty("/etc/underlay/session") {
-                "failed"
-            } else if desktop == "none" || (!automatic && !has_greeter(desktop)) {
-                if service("getty@tty1.service")? == "active" {
+            } else if desktop == "none" || !has_greeter(desktop) {
+                // A console login needs the command its profile runs;
+                // display-manager desktops (GNOME, Plasma Login Manager) do
+                // not use that file at all.
+                if desktop != "none" && !has_session_command() {
+                    "failed"
+                } else if service("getty@tty1.service")? == "active" {
                     "ready"
                 } else {
                     "starting"

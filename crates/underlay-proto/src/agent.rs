@@ -10,7 +10,7 @@
 //! Messages share the control channel's header: `u32` payload length,
 //! `u16` kind, two reserved bytes; little-endian.
 
-use crate::{Account, Bridge, Clip, Error, HEADER_LEN, MAX_PAYLOAD, Notch, Power, Prefs};
+use crate::{Account, Bridge, Clip, Error, HEADER_LEN, Login, LoginStatus, MAX_PAYLOAD, Notch, Power, Prefs};
 
 /// The vsock port the agent connects to on the host (CID 2).
 pub const PORT: u32 = 1100;
@@ -25,7 +25,9 @@ pub const PORT: u32 = 1100;
 /// [`Msg::Bridge`]. Version 10 creates TCP relays only after a host
 /// explicitly requests localhost forwarding with `forward-v1`.
 /// Version 11 supports draining and mounting live shares in PID 1’s namespace.
-pub const VERSION: u32 = 11;
+/// Version 12 adds a saved login credential ([`Msg::Login`]) and its answer
+/// ([`Msg::LoginResult`]) for the display manager's PAM keyring modules.
+pub const VERSION: u32 = 12;
 
 /// The guest's TCP ports that something listens on, for the host to
 /// forward its own localhost to. All of them each time.
@@ -98,6 +100,11 @@ pub enum Msg {
     /// Both ways: a message between the agent and the app, which the host
     /// only carries (see [`Bridge`]).
     Bridge(Bridge),
+    /// Host to guest: a saved Linux login credential to offer the display
+    /// manager's autologin PAM stack; kept in memory and never logged.
+    Login(Login),
+    /// Guest to host: the result of validating and offering [`Msg::Login`].
+    LoginResult(LoginStatus),
 }
 
 const HELLO: u16 = 1;
@@ -112,6 +119,8 @@ const SLEEP: u16 = 9;
 const SUSPENDED: u16 = 10;
 const PORTS: u16 = 11;
 const BRIDGE: u16 = 12;
+const LOGIN: u16 = 13;
+const LOGIN_RESULT: u16 = 14;
 
 impl Msg {
     /// The message's name, for logs that should not hold a copy's bytes.
@@ -129,6 +138,8 @@ impl Msg {
             Msg::Suspended => "suspended",
             Msg::Ports(_) => "ports",
             Msg::Bridge(_) => "bridge",
+            Msg::Login(_) => "login",
+            Msg::LoginResult(_) => "login-result",
         }
     }
 
@@ -141,6 +152,8 @@ impl Msg {
         let account;
         let ports;
         let bridge;
+        let login;
+        let result;
         let (kind, payload): (u16, &[u8]) = match self {
             Msg::Hello { version } => (HELLO, &version.to_le_bytes()),
             Msg::PowerOff => (POWER_OFF, &[]),
@@ -174,6 +187,14 @@ impl Msg {
             Msg::Bridge(b) => {
                 bridge = b.to_bytes();
                 (BRIDGE, &bridge)
+            }
+            Msg::Login(l) => {
+                login = l.to_bytes();
+                (LOGIN, &login)
+            }
+            Msg::LoginResult(s) => {
+                result = s.to_u8();
+                (LOGIN_RESULT, std::slice::from_ref(&result))
             }
         };
         out.extend_from_slice(&(payload.len() as u32).to_le_bytes());
@@ -214,7 +235,9 @@ impl Msg {
             (SUSPENDED, 0) => Msg::Suspended,
             (PORTS, _) => Msg::Ports(Ports::from_bytes(p).ok_or(Error::BadAgentPayload(kind))?),
             (BRIDGE, _) => Msg::Bridge(Bridge::from_bytes(p).ok_or(Error::BadAgentPayload(kind))?),
-            (HELLO | POWER_OFF | SET_TIME | NOTCH | POWER | SLEEP | SUSPENDED, _) => {
+            (LOGIN, _) => Msg::Login(Login::from_bytes(p).ok_or(Error::BadAgentPayload(kind))?),
+            (LOGIN_RESULT, 1) => Msg::LoginResult(LoginStatus::from_u8(p[0]).ok_or(Error::BadAgentPayload(kind))?),
+            (HELLO | POWER_OFF | SET_TIME | NOTCH | POWER | SLEEP | SUSPENDED | LOGIN_RESULT, _) => {
                 return Err(Error::BadAgentPayload(kind));
             }
             _ => return Err(Error::UnknownKind(kind)),
@@ -259,6 +282,11 @@ mod tests {
                 capacity: 50,
                 ..Power::default()
             }),
+            Msg::Login(Login {
+                name: "ada".into(),
+                password: "pw".into(),
+            }),
+            Msg::LoginResult(LoginStatus::Mismatch),
             Msg::Notch(Notch {
                 scanout: 0,
                 x: 1312,
@@ -282,5 +310,19 @@ mod tests {
         buf[0] = 1;
         buf.push(0);
         assert_eq!(Msg::decode(&buf), Err(Error::BadAgentPayload(POWER_OFF)));
+        let mut buf = Vec::new();
+        Msg::Login(Login {
+            name: "ada".into(),
+            password: "pw".into(),
+        })
+        .encode(&mut buf);
+        let last = buf.len() - 1;
+        buf[last] = 0;
+        assert_eq!(Msg::decode(&buf), Err(Error::BadAgentPayload(LOGIN)));
+        let mut buf = Vec::new();
+        Msg::LoginResult(LoginStatus::Ok).encode(&mut buf);
+        buf[0] = 2;
+        buf.push(0);
+        assert_eq!(Msg::decode(&buf), Err(Error::BadAgentPayload(LOGIN_RESULT)));
     }
 }

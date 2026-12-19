@@ -2,7 +2,7 @@
 import Foundation
 
 enum Proto {
-    static let version: UInt32 = 8
+    static let version: UInt32 = 9
     /// underlayd's exit status when the guest reset itself (underlay-proto).
     static let resetExitCode: Int32 = 100
     static let diskInUseExitCode: Int32 = 101
@@ -10,7 +10,7 @@ enum Proto {
     static let absMax: Int32 = 32767
 
     enum Kind: UInt16 {
-        case hello = 1, input = 2, shown = 3, stop = 4, displays = 5, wake = 6, notch = 7, power = 8, clip = 9, prefs = 10, account = 11, sleep = 12, suspended = 13, stats = 14, bridge = 15
+        case hello = 1, input = 2, shown = 3, stop = 4, displays = 5, wake = 6, notch = 7, power = 8, clip = 9, prefs = 10, account = 11, sleep = 12, suspended = 13, stats = 14, bridge = 15, login = 16, loginResult = 17
     }
 
     // Display channel message ids and the surfaces per scanout.
@@ -136,6 +136,22 @@ enum Proto {
             p.append(contentsOf: host)
         }
         return frame(.account, p)
+    }
+
+    /// A saved Linux login password for the guest's autologin PAM stack:
+    /// `u8 name length`, `u16 password length`, name, password (underlay-proto's `Login`).
+    static func login(name: String, password: String) -> Data {
+        let n = Array(name.utf8), pw = Array(password.utf8)
+        var p = Data([UInt8(n.count)])
+        p.append(le: UInt16(pw.count))
+        p.append(contentsOf: n)
+        p.append(contentsOf: pw)
+        return frame(.login, p)
+    }
+
+    /// The guest's answer to `login`, one byte (underlay-proto's `LoginStatus`).
+    enum LoginResult: UInt8 {
+        case ok = 0, mismatch = 1, notFound = 2, unsupported = 3, unknown = 4
     }
 
     /// The Mac's settings the guest follows; nil leaves the guest's own.

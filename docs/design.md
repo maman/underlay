@@ -38,11 +38,12 @@ the harness described in [benchmarking.md](benchmarking.md).
 15. [Suspend goes through logind](#suspend-goes-through-logind)
 16. [Idle timing belongs to the Mac](#idle-timing-belongs-to-the-mac)
 17. [The camera is a V4L2 device fed through a mapped file](#the-camera-is-a-v4l2-device-fed-through-a-mapped-file)
+18. [A saved Linux password may unlock the desktop keyring](#a-saved-linux-password-may-unlock-the-desktop-keyring)
 
 **Project**
 
-18. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
-19. [The harness uses public tools only](#the-harness-uses-public-tools-only)
+19. [One Cargo workspace for host and guest](#one-cargo-workspace-for-host-and-guest)
+20. [The harness uses public tools only](#the-harness-uses-public-tools-only)
 
 ---
 
@@ -184,9 +185,11 @@ triple its size.
   do not suit the machine. Plasma and GNOME receive trackpad settings. The
   files are written once, never over an existing file, and are not touched
   by updates.
-- Plasma starts from the login shell on the first console, without a
-  display manager. GNOME uses GDM, because GNOME Shell requires a session
-  that logind classifies as graphical.
+- Plasma starts through Plasma Login Manager, and GNOME through GDM,
+  because GNOME Shell requires a session that logind classifies as
+  graphical. Plasma Login Manager also gives the autologin stack a PAM
+  authentication phase where the desktop wallet hooks can run; an
+  `agetty --autologin` login would skip PAM authentication entirely.
 - `setup-desktop` is a convenience. Removing it changes nothing else in
   the platform.
 
@@ -569,6 +572,52 @@ DAX window, and the vsock connection carries ten bytes per frame.
 or the CPU budget described in [benchmarking.md](benchmarking.md), or if
 the guest gains hardware video decoding, which would make a compressed
 stream worth measuring.
+
+## A saved Linux password may unlock the desktop keyring
+
+**Context.** With automatic login, the desktop's keyring or wallet still
+asks for the Linux account password after the session opens. The Mac's
+Touch ID has already authorized the encrypted disk, but a LocalAuthentication
+result is only yes or no and cannot supply PAM the password the wallet
+modules need.
+
+**Decision.** A new encrypted Fedora GNOME or Plasma machine with
+automatic login can opt in during first run to saving the Linux account
+password in the Mac's login keychain, under a stable per-machine
+credential ID. The app reads it only after Touch ID opened the disk, or on
+the first boot of the machine onboarding just created, and only once the
+initramfs reports the disk opened. It crosses on a
+dedicated redacted `Login` control frame and agent message, never a
+generic bridge topic, argv, log or `machine.json`. The agent checks it
+against the account's current shadow hash, installs it under a bounded
+kernel timeout in root's user keyring, and a bounded readiness unit
+offers it before the display manager starts. GDM and Plasma Login Manager
+autologin PAM stacks load it with `pam_systemd_loadkey.so` before their
+wallet hooks. A mismatch removes the saved password; passphrase,
+cancelled, unencrypted, manual-login and older-agent boots release
+nothing.
+
+**Alternatives.** A blank wallet password would weaken the wallet and
+leave its contents readable to any guest process. Simulating a
+fingerprint only satisfies PAM's authentication check and cannot provide
+`PAM_AUTHTOK` to the wallet modules. Keeping the password in a generic
+bridge message would log it and make it available to the wrong trust
+boundary. Syncing password changes from the guest was rejected for this
+step because the supported wallet packages do not provide a reliable
+password-change hook; a stale password is rejected and forgotten.
+
+**Consequences.** A compromised guest root can read the Linux password
+after release, so the opt-in warns the user to keep it Linux-only. The
+keychain item is nonsynchronizing, but protections are app-gated rather
+than a separate biometric keychain ACL. Passphrase boots and existing
+machines keep the manual unlock path, and a password changed inside
+Linux causes the next boot to remove the stale cache rather than unlock
+the wallet with the wrong password.
+
+**Reconsider if** a wallet gains a password-change hook, a guest-side
+re-enrollment flow or a random per-wallet secret can replace the account
+password, or the keychain item can be bound to a biometric ACL without
+making Touch ID prompt twice.
 
 ## One Cargo workspace for host and guest
 

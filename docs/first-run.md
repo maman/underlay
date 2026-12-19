@@ -14,9 +14,9 @@ preserves the machine.
 | Choose Linux | `Onboarding.swift`, `LibraryModel.Draft` | First run and New Machine use one picker. The distribution determines available desktops. An import keeps its accounts. |
 | Prepare disk | `Bundled.prepareDisk`, `ImageBuild` | The builder reports progress. Disk errors offer the build log and a retry. Cancellation waits for the worker before discarding the new machine. |
 | Terminal command (optional) | `SetupPage`, `TerminalCommand` | During setup of the first machine, offer to link `underlay` in `/usr/local/bin` if the path is free. Linux setup continues independently. Cancelling the Mac authorization leaves the command available in Settings → General. |
-| Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. Verify the encrypted copy before creating the account. |
-| Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference without saving the password. |
-| Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. |
+| Encrypt disk (optional) | `DiskCreation`, `ImageBuild.provision` | New installs only. Confirm a recovery passphrase and optionally save a key for Touch ID. For a new encrypted GNOME or Plasma machine with automatic login, separately opt in to saving the Linux password in the Mac's login keychain for the desktop keyring or wallet; passphrase recovery, manual login and unencrypted machines never release it. Verify the encrypted copy before creating the account. |
+| Create account | `account.rs`, `firstboot` | The service either consumes the account or prompts on tty1. The Mac stores the pending login preference; it saves the Linux password in Keychain beyond the first boot only when the separate keyring opt-in is chosen. |
+| Install desktop | `setup-desktop` | Package and configuration failures leave a pending desktop. Restart and Retry reboots that machine and reuses the existing account. Save any open work first. Fedora Plasma uses Plasma Login Manager, and a saved login is loaded by the GDM or Plasma Login Manager autologin PAM stack. |
 | Start session | `FirstBoot.swift` | Automatic login requires a Wayland socket and the corresponding desktop process under the same UID. Manual GNOME and Plasma require a working graphical greeter or an active desktop. Other manual Plasma installs and console installs use tty1. |
 | Hand over | `LibraryModel.setupDone`, `desk.rs` | Clear the pending preference, request fresh Mesa information and show the running machine. |
 
@@ -111,6 +111,12 @@ Also verify the following on the release build.
 - Create an encrypted machine, use Touch ID, cancel and use the passphrase.
   Forget the saved key and reboot. Test a duplicate and a separate Mac
   with the recovery passphrase.
+- On encrypted Fedora 45 GNOME and Plasma machines with automatic login,
+  opt in to the saved Linux password and cold boot through Touch ID.
+  Confirm the persistent keyring or wallet is unlocked without a prompt,
+  passing the passphrase or cancelling Touch ID does not release it, a
+  changed Linux password is removed after a mismatch, and the Settings
+  forget action and disabling Touch ID remove the saved item.
 - Run the [platform checks](building.md#tests-and-checks). Exercise a
   physical 4K60 display alongside a 120 Hz panel. Mirror, disconnect,
   reconnect and switch full screen. Measure each output and idle CPU.
