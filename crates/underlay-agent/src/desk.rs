@@ -30,11 +30,12 @@
 //! (gnome or plasma) go up; `media` (state, title, artist, album, length
 //! and position in microseconds, the Mac application's name), `focus` (yes,
 //! no) and `screenshot` (capture mode and file or clipboard) come down;
-//! `volume` (percent, muted `yes` or `no`) goes both ways. On Plasma the
+//! `volume` (percent, muted `yes` or `no`) goes both ways. On Wayland the
 //! helper also reports `pointer-layout-v1`, a snapshot of the active logical
 //! output rectangles.
 
 mod pointer_layout;
+mod pointer_position;
 
 use crate::sessions::Login;
 use std::collections::HashMap;
@@ -71,8 +72,9 @@ struct Inner {
     active_app: Vec<u8>,
     /// The desktop name frame the helper last reported.
     desktop: Vec<u8>,
-    /// The active helper's layout, replayed after `ready` on reconnect.
+    /// The active helper's layout and pointer position, replayed on reconnect.
     pointer_layout: Option<Bridge>,
+    pointer_position: Option<Bridge>,
     host: Option<File>,
 }
 
@@ -97,6 +99,9 @@ impl Inner {
         self.helper = None;
         if self.pointer_layout.take().is_some() {
             self.to_host(Bridge::new(pointer_layout::TOPIC, ""));
+        }
+        if self.pointer_position.take().is_some() {
+            self.to_host(Bridge::new(pointer_position::TOPIC, ""));
         }
     }
 
@@ -150,6 +155,9 @@ impl Desks {
         inner.to_host(Bridge::new("ready", Vec::new()));
         if let Some(layout) = inner.pointer_layout.clone() {
             inner.to_host(layout);
+        }
+        if let Some(position) = inner.pointer_position.clone() {
+            inner.to_host(position);
         }
         let frames = [inner.desktop.clone(), inner.active_app.clone()];
         drop(inner);
@@ -217,6 +225,7 @@ impl Desks {
                 inner.latest.insert(b.topic.clone(), b);
             }
             pointer_layout::TOPIC => inner.pointer_layout = (!b.data.is_empty()).then_some(b),
+            pointer_position::TOPIC => inner.pointer_position = (!b.data.is_empty()).then_some(b),
             "active-app" => {
                 inner.active_app.clear();
                 inner.active_app.extend_from_slice(&out);
@@ -355,7 +364,7 @@ impl Desks {
                             if let Msg::Bridge(b) = m
                                 && matches!(
                                     b.topic.as_str(),
-                                    "notice" | "media-cmd" | "volume" | pointer_layout::TOPIC
+                                    "notice" | "media-cmd" | "volume" | pointer_layout::TOPIC | pointer_position::TOPIC
                                 )
                             {
                                 me.forward(pid, b);
@@ -813,6 +822,7 @@ fn player() -> zbus::Result<()> {
 pub fn main() -> ! {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         std::thread::spawn(pointer_layout::watch);
+        std::thread::spawn(pointer_position::watch);
     }
     std::thread::spawn(|| {
         if let Err(e) = notices() {
