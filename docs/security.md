@@ -45,6 +45,7 @@ instead.
 | Set the Mac's volume | Any process on a session bus that can change the guest's sound volume | A level from 0 to 100 percent and mute, applied to the Mac's default output, and only while Linux is in front. The Mac's volume can be raised to full. | None |
 | Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, off by default |
 | Request the disk key | Early-boot initramfs through underlayd's key port | See [Disk encryption](#disk-encryption) | None |
+| Scan for phone passkeys | Any process that may start Bluetooth discovery through BlueZ | The agent sends only `scan on` or `scan off`. The Mac scans while asked and stops three seconds after `off` or when the machine stops. macOS asks for Bluetooth access at the first scan. See [What the host gives the guest](#what-the-host-gives-the-guest). | None |
 | A camera frame | The agent, which asks while a process in the guest streams from the camera's device | Answered only while camera sharing is on for the running machine and macOS has granted Underlay the camera, and only on a connection the app opened to its own `underlayd`. The picture goes into the frame file and nowhere else. The camera stops two seconds after the last request. | The machine's `camera`, off by default |
 | The camera's state | The agent | `listening` only makes the app connect to the agent's camera port. `unavailable` carries a reason, which the app cuts to its first 120 Unicode scalars. The Sharing tab shows it as text while camera sharing is on. | The machine's `camera`, off by default |
 
@@ -118,6 +119,18 @@ crosses to the guest once. It is held in memory by the app and by
 writes it to a root-only file on a tmpfs for the first-boot service,
 which reads it, deletes it and passes it to `chpasswd`. Only the hash
 reaches the disk. The guest creates the account only if it has none.
+
+**Phone passkey advertisements.** While the guest's Bluetooth
+controller scans, the app forwards the service data of nearby
+advertisements for FIDO hybrid's UUIDs (`FFF9` and Google's `FDE2`), up to
+20 bytes each, repeated at most once a second per phone. It forwards
+nothing else the Mac hears: no names, other services or connections. The
+data is the encrypted advertisement any nearby Bluetooth receiver can
+hear, and means something only to the browser that showed the QR code.
+Each advertiser is given an address made from the identifier macOS
+assigns it, so the guest can tell advertisers apart during a scan but
+does not learn their Bluetooth addresses. The guest's controller cannot
+advertise, connect or pair.
 
 **The camera.** Camera sharing is off by default and is switched on for
 the guest. While it is on, the guest receives the camera's picture

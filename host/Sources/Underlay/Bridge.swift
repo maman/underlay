@@ -48,12 +48,14 @@ enum Bridge {
             case "ready":
                 agentConnection &+= 1
                 Gamepads.shared.ready()
+                Bluetooth.shared.ready()
                 Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()
                 MacVolume.shared.send()
                 Camera.shared.agentReady()
             case Proto.Camera.topic: Camera.shared.agentSaid(fields)
+            case Bluetooth.topic: Bluetooth.shared.linuxSaid(fields)
             case "disk": DiskLock.shared.asked(fields, from: control)
             case "volume": MacVolume.shared.linuxSaid(fields)
             case "touch": Touch.shared.ask(fields)

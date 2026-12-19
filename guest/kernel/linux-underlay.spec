@@ -2,14 +2,14 @@
 # The base configuration and the 0001-0005 patches come from Arch Linux
 # ARM's linux-aarch64 recipe; the Underlay patches, v4l2loopback module,
 # fresh-frame fix and direct-boot configuration live in this directory.
-%global releasenum 19
+%global releasenum 20
 %global loopbackver 0.15.4
 %global debug_package %{nil}
 %global __os_install_post %{nil}
 
 Name: linux-underlay
 Version: 7.3.8
-Release: 19%{?dist}
+Release: 20%{?dist}
 Summary: Underlay guest kernel with virtio, camera and nested-virtualization support
 License: GPL-2.0-only
 URL: https://www.kernel.org/

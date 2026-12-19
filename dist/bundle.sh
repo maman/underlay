@@ -55,6 +55,7 @@ cat > "$c/Info.plist" <<EOF
     <key>NSAppleEventsUsageDescription</key><string>Linux's media keys and panels pause, play and skip what plays in this application.</string>
     <key>NSMicrophoneUsageDescription</key><string>Linux apps that record sound get the microphone while they record.</string>
     <key>NSCameraUsageDescription</key><string>Linux apps that use a camera get the Mac's camera while they use it.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Linux browsers use Bluetooth to find a nearby phone when you sign in with a passkey from it.</string>
     <key>NSCameraUseContinuityCameraDeviceType</key><true/>
 </dict>
 </plist>

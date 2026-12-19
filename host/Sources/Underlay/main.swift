@@ -390,6 +390,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// displays as they are now, and in the bundle the disk and network.
     func boot() {
         Gamepads.shared.end()
+        Bluetooth.shared.end()
         LiveShares.current = nil
         settings?.model.liveShares = nil
         control?.invalidate()
@@ -497,6 +498,7 @@ final class App: NSObject, NSApplicationDelegate {
         settings?.model.liveShares = nil
         Bridge.current = nil
         Gamepads.shared.end()
+        Bluetooth.shared.end()
         control?.invalidate()
         agentUp = false
         DiskLock.shared.begin(nil)

@@ -158,7 +158,8 @@ fn serve_messages(
                 crate::ports::ENABLED.store(true, std::sync::atomic::Ordering::Release);
             }
             Msg::Bridge(b) => {
-                if !crate::touch::from_mac(&b) && !crate::camera::from_mac(&b) {
+                let mine = crate::touch::from_mac(&b) || crate::camera::from_mac(&b);
+                if !mine && !crate::bluetooth::from_mac(&b, desks) {
                     desks.mac_said(b);
                 }
             }
