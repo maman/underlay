@@ -36,7 +36,8 @@ def verify(app, host_only, release):
 
     info = plistlib.loads((contents / "Info.plist").read_bytes())
     require(info["CFBundleIdentifier"] == "io.github.seg6.underlay", "wrong application identifier")
-    for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSAppleEventsUsageDescription"]:
+    for key in ["NSMicrophoneUsageDescription", "NSCameraUsageDescription", "NSAppleEventsUsageDescription",
+                "NSBluetoothAlwaysUsageDescription"]:
         require(info.get(key, "").strip(), f"missing {key}")
     entitlements = subprocess.check_output(
         ["codesign", "-d", "--xml", "--entitlements", "-", helpers / "underlayd"], stderr=subprocess.DEVNULL

@@ -45,6 +45,7 @@ instead.
 | Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, on by default |
 | Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, on when Touch ID is set up |
 | Request the disk key | The boot initramfs | See [Disk encryption](#disk-encryption) | None |
+| Scan for phone passkeys | Any process that may start Bluetooth discovery through BlueZ | The agent sends only `scan on` or `scan off`. The Mac scans while asked and stops three seconds after `off` or when the machine stops. macOS asks for Bluetooth access at the first scan. See [What the host gives the guest](#what-the-host-gives-the-guest). | None |
 
 ### Notes
 
@@ -130,6 +131,18 @@ crosses to the guest once. It is held in memory by the app and by
 writes it to a root-only file on a tmpfs for the first-boot service,
 which reads it, deletes it and passes it to `chpasswd`. Only the hash
 reaches the disk. The guest creates the account only if it has none.
+
+**Phone passkey advertisements.** While the guest's Bluetooth
+controller scans, the app forwards the service data of nearby
+advertisements for FIDO hybrid's UUIDs (`FFF9` and Google's `FDE2`), up to
+20 bytes each, repeated at most once a second per phone. It forwards
+nothing else the Mac hears: no names, other services or connections. The
+data is the encrypted advertisement any nearby Bluetooth receiver can
+hear, and means something only to the browser that showed the QR code.
+Each advertiser is given an address made from the identifier macOS
+assigns it, so the guest can tell advertisers apart during a scan but
+does not learn their Bluetooth addresses. The guest's controller cannot
+advertise, connect or pair.
 
 ## Touch ID
 

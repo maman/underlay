@@ -576,6 +576,7 @@ final class App: NSObject, NSApplicationDelegate {
         library?.model.settings?.liveShares = nil
         Bridge.current = nil
         Gamepads.shared.end()
+        Bluetooth.shared.end()
         control?.invalidate()
         execSocket = nil
         agentUp = false

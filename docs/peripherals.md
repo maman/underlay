@@ -60,7 +60,8 @@ capture and the guest distribution must grant the signed-in user access to
 the appropriate hidraw node. The same requirements apply to composite keys.
 The **whole device** goes to Linux, including any OTP, smart-card or keyboard
 interfaces. Mac apps lose access while the device is attached. Built-in Touch
-ID and platform passkeys remain separate.
+ID and platform passkeys remain separate. For a passkey on a phone, see
+[Phone passkeys](#phone-passkeys).
 
 FIDO registration and sign-in on hardware have not been verified. A dedicated
 CTAPHID bridge could restrict access to the FIDO interface and avoid handing
@@ -95,6 +96,32 @@ identical adapters, cable removal during I/O, failed guest enumeration,
 Control-C and shutdown followed by immediate use on the Mac. These hardware
 checks are outstanding. A signed helper with per-device approval and live
 release in Sharing would remove the Terminal step.
+
+## Phone passkeys
+
+Sign in with a passkey stored on an iPhone or Android phone: choose the
+browser's option for a phone or another device, scan the QR code with the
+phone and approve there. The phone proves it is nearby over Bluetooth
+and the sign-in itself crosses the internet. Underlay gives Linux a
+virtual Bluetooth adapter that hears only that proof: while Linux
+scans, the Mac scans and forwards the phone's passkey advertisement. The
+first scan asks for Bluetooth access on the Mac; allow it in **System
+Settings › Privacy & Security › Bluetooth** if it was declined.
+
+The browser must support hybrid sign-in on Linux. Chromium-based
+browsers such as Chromium and Helium do. Firefox on Linux offers only USB
+security keys ([Mozilla bug 1543674](https://bugzilla.mozilla.org/show_bug.cgi?id=1543674)).
+Linux also needs BlueZ with `bluetooth.service` enabled; install the
+distribution's `bluez` package if it is missing.
+
+The adapter cannot pair, connect or advertise, so Bluetooth headphones,
+keyboards and the like still connect to the Mac. It appears once the agent
+connects to an app with this support; `bluetoothctl show` lists it as
+`02:55:4C:00:00:01`. If the phone option is missing or stays at
+connecting, check that `bluetooth.service` is running, `bluetoothctl
+show` reports `Powered: yes`, and `journalctl -u underlay-agent` has no
+`bluetooth:` errors. In Chromium, `chrome://device-log` shows the
+advertisements it receives.
 
 ## Sound
 
