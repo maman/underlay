@@ -118,6 +118,8 @@ python3 calibrate.py --check-lua
 %install
 cd %{_builddir}/mesa-%{version}
 meson install -C build --destdir %{buildroot} --no-rebuild
+# A runtime overlay: headers stay with Fedora's -devel packages.
+rm -rf %{buildroot}/usr/include
 ln -s libGLX_mesa.so.0 %{buildroot}/usr/lib64/libGLX_indirect.so.0
 install -Dm644 docs/license.rst %{buildroot}/usr/share/licenses/mesa/license.rst
 
