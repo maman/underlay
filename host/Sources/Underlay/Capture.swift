@@ -439,6 +439,8 @@ final class CursorOverlay {
 final class PointerCapture {
     let trackpad: TrackpadInput?
     let mouse: MouseInput
+    /// Guest logical pixels per Mac point on the output under the pointer.
+    var motionScale: () -> CGSize = { CGSize(width: 1, height: 1) }
     private(set) var on = false
     private var hidden = false
 
@@ -488,7 +490,8 @@ final class PointerCapture {
 
     func moved(dx: Double, dy: Double) {
         guard trackpad?.representsMotion() != true else { return }
-        mouse.move(dx: dx, dy: dy)
+        let scale = motionScale()
+        mouse.move(dx: dx * scale.width, dy: dy * scale.height)
     }
 
     func button(_ e: NSEvent, down: Bool) {
