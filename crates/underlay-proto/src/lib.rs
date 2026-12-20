@@ -31,8 +31,9 @@ pub const WEBCAM_PORT: u32 = 905;
 const _: () = assert!(WEBCAM_PORT < 1024);
 
 /// Bumped on every incompatible change to either channel. Version 9 adds
-/// [`Kind::Login`] and [`Kind::LoginResult`].
-pub const VERSION: u32 = 9;
+/// [`Kind::Login`] and [`Kind::LoginResult`]; version 10 makes absolute
+/// pointer coordinates desktop-wide and allows larger cursor frames.
+pub const VERSION: u32 = 10;
 
 /// Control frame header: payload length, kind, and two reserved bytes.
 pub const HEADER_LEN: usize = 8;
