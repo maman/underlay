@@ -221,6 +221,7 @@ extension App: NSMenuDelegate {
     }
 
     func activateGuest(recovering: Bool = false) {
+        guard !screenTime.lockedOut else { return }
         // Unhide before activation so the old Space's saved window order
         // cannot overwrite our selection. Leave sheets and alerts in front.
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
@@ -241,7 +242,7 @@ extension App: NSMenuDelegate {
 
     /// The guest's screens are in front again.
     func cameBack() {
-        guard guestVisible else { return }
+        guard !screenTime.lockedOut, guestVisible else { return }
         // Every one of them: unhiding is left to bring back only what it
         // remembers, and with several displays that has not been all.
         windows.values.forEach { $0.orderFront(nil) }

@@ -92,6 +92,7 @@ final class App: NSObject, NSApplicationDelegate {
     lazy var power = PowerSource { [weak self] s in self?.control?.send(Proto.power(s)) }
     lazy var prefs = MacPrefs { [weak self] p in self?.control?.send(p) }
     let sleep = SleepWatch()
+    let screenTime = ScreenTimeLockout()
     var synthetic: SyntheticTouch?
     var control: Control!
     let clipboard = Clipboard()
@@ -198,6 +199,8 @@ final class App: NSObject, NSApplicationDelegate {
         launched = true
         installMainMenu(false)
         setupStatusItem()
+        screenTime.onChange = { [weak self] locked in self?.screenTimeChanged(locked) }
+        screenTime.start()
         InputTranslator.onModifiers = { [weak self] in self?.modifiers($0) }
         hotKey = HotKey { [weak self] in self?.switchDesktop() }
         flipKey = HotKey(key: kVK_ANSI_D, id: 2) { [weak self] in self?.flipDisplayUnderPointer() }
@@ -339,7 +342,10 @@ final class App: NSObject, NSApplicationDelegate {
             guard let self, !self.options.background, !self.stopping, !self.restarting else { return false }
             return self.inputWindow != nil
         }
-        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Focus.shared.check() }
+        Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Focus.shared.check()
+            self?.screenTime.poll()
+        }
         awake.start()
         startKeyTap()
         signal(SIGTERM, SIG_IGN)
@@ -741,7 +747,7 @@ final class App: NSObject, NSApplicationDelegate {
     /// another app is in front (a long first boot) takes over as its
     /// picture does.
     func takeInput() {
-        guard guestVisible, !windows.isEmpty, !NSApp.isHidden, !options.background else { return }
+        guard !screenTime.lockedOut, guestVisible, !windows.isEmpty, !NSApp.isHidden, !options.background else { return }
         // Not from under a window of the app's own that has them (an alert).
         if let lock = LockScreen.current {
             lock.focus()
@@ -771,11 +777,35 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     private var inputWindow: ScreenWindow? {
-        guard guestVisible, sessionActive, !hostSleeping,
+        guard !screenTime.lockedOut, guestVisible, sessionActive, !hostSleeping,
               NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil,
               let window = NSApp.keyWindow as? ScreenWindow, window.attachedSheet == nil,
               window.presentedOnCurrentDesktop else { return nil }
         return window
+    }
+
+    /// Screen Time's block screen takes the keys while it shows; when it
+    /// lifts, give them, the screen and the pointer back without making the
+    /// user leave and return to Underlay.
+    func screenTimeChanged(_ locked: Bool) {
+        if locked {
+            hideEscape()
+            windows.values.forEach { $0.view.input.releaseAll() }
+            releasePointer()
+            Gamepads.shared.focusChanged()
+            NSLog("Underlay: Screen Time lockout started")
+            return
+        }
+        NSLog("Underlay: Screen Time lockout ended")
+        guard launched, !stopping, !restarting, !options.background,
+              NSApp.isActive, !NSApp.isHidden, NSApp.modalWindow == nil else { return }
+        if let settings, settings.isVisible {
+            settings.window.makeKeyAndOrderFront(nil)
+        } else if let lock = LockScreen.current {
+            lock.focus()
+        } else if guestVisible, !windows.isEmpty {
+            activateGuest()
+        }
     }
 
     private func reconcileInput() {
