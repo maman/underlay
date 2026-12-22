@@ -72,12 +72,15 @@ package underlay-graphics mesa/underlay-graphics.spec aarch64 usr
 
 modules=usr/lib/modules/$release
 mkdir -p boot "$modules/kernel" "$modules/updates/underlay"
-echo driver > "$modules/kernel/driver.ko"
-echo camera > "$modules/updates/underlay/v4l2loopback.ko"
+module() {
+    printf '%s\nvermagic=%s SMP preempt mod_unload aarch64\n' "$1" "$release"
+}
+module driver > "$modules/kernel/driver.ko"
+module camera > "$modules/updates/underlay/v4l2loopback.ko"
 echo image > boot/Image
 build() { "$guest/kit/build.sh" pkgs kit "$1"; }
 repack() {
-    echo "$1" > "$modules/test.ko"
+    module "$1" > "$modules/test.ko"
     package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
     build boot/Image
 }
@@ -92,12 +95,12 @@ done
 # Build the conflicting names inside the archive so this also exercises
 # case-insensitive hosts. Both file contents must affect the kit version.
 case_pair() {
-    echo "$1" > "$modules/kernel/xt_DSCP.ko"
-    echo lower > "$modules/kernel/xt_dscp.ko"
+    module "$1" > "$modules/kernel/xt_DSCP.ko"
+    module lower > "$modules/kernel/xt_dscp.ko"
     package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
     build boot/Image
-    [[ $(bsdtar -xOf kit/modules.tar.gz "usr/lib/modules/$release/kernel/xt_DSCP.ko") == "$1" ]]
-    [[ $(bsdtar -xOf kit/modules.tar.gz "usr/lib/modules/$release/kernel/xt_dscp.ko") == lower ]]
+    [[ $(bsdtar -xOf kit/modules.tar.gz "usr/lib/modules/$release/kernel/xt_DSCP.ko") == "$(module "$1")" ]]
+    [[ $(bsdtar -xOf kit/modules.tar.gz "usr/lib/modules/$release/kernel/xt_dscp.ko") == "$(module lower)" ]]
 }
 case_pair upper
 cp kit/version previous
@@ -110,6 +113,11 @@ echo wrong > "usr/lib/modules/wrong-underlay/kernel/x.ko"
 package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
 if build boot/Image; then echo "accepted mismatched module release"; exit 1; fi
 rm -rf "usr/lib/modules/wrong-underlay"
+# A module in the right tree but built for another release is rejected.
+printf 'stale\nvermagic=7.3.0-0-underlay SMP preempt mod_unload aarch64\n' > "$modules/kernel/stale.ko"
+package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
+if build boot/Image; then echo "accepted stale kernel module"; exit 1; fi
+rm "$modules/kernel/stale.ko"
 repack one
 if build /dev/null; then echo "accepted mismatched image"; exit 1; fi
 cp pkgs/underlay-agent-*.aarch64.rpm pkgs/underlay-agent-0.1.0-0.aarch64.rpm
@@ -237,7 +245,7 @@ if boot_guest; then echo "ignored failed extraction"; exit 1; fi
 rm fail
 boot_guest
 cmp etc/underlay/kit-version kit/version
-[[ $(cat "disk/usr/lib/modules/$release/test.ko") == two ]]
+[[ $(cat "disk/usr/lib/modules/$release/test.ko") == "$(module two)" ]]
 repack three
 cp kit/SHA256SUMS original
 for archive in modules root; do
@@ -249,19 +257,19 @@ cp original kit/SHA256SUMS
 cp kit/modules.tar.gz modules-backup
 echo corrupt >> kit/modules.tar.gz
 if boot_guest; then echo "accepted corrupt modules"; exit 1; fi
-[[ $(cat "disk/usr/lib/modules/$release/test.ko") == two ]]
+[[ $(cat "disk/usr/lib/modules/$release/test.ko") == "$(module two)" ]]
 cp modules-backup kit/modules.tar.gz
 echo corrupt >> kit/root.tar.gz
 if boot_guest; then echo "accepted corrupt kit"; exit 1; fi
-[[ $(cat "disk/usr/lib/modules/$release/test.ko") == two ]]
+[[ $(cat "disk/usr/lib/modules/$release/test.ko") == "$(module two)" ]]
 # The camera module is part of the kernel package and must be present.
 rm "$modules/updates/underlay/v4l2loopback.ko"
 package linux-underlay kernel/linux-underlay.spec aarch64 usr/lib/modules boot
 if build boot/Image; then echo "accepted missing camera module"; exit 1; fi
-echo camera > "$modules/updates/underlay/v4l2loopback.ko"
+module camera > "$modules/updates/underlay/v4l2loopback.ko"
 repack one
 boot_guest
-[[ $(cat "disk/usr/lib/modules/$release/test.ko") == one ]]
+[[ $(cat "disk/usr/lib/modules/$release/test.ko") == "$(module one)" ]]
 # A changed custom graphics package changes the kit version and replaces the
 # files installed in the guest on the next kit install.
 cp kit/version previous-graphics

@@ -106,7 +106,13 @@ with tarfile.open(archive, "r|gz") as modules:
             sys.exit(f"kit: unexpected path for {release}: {name}")
         if not member.isfile() or name in hashes:
             sys.exit(f"kit: invalid or duplicate module file: {name}")
-        hashes[name] = hashlib.sha256(modules.extractfile(member).read()).hexdigest()
+        data = modules.extractfile(member).read()
+        if name.endswith(".ko"):
+            at = data.find(b"vermagic=")
+            vermagic = data[at:].split(b"\0", 1)[0] if at >= 0 else b""
+            if not vermagic.startswith(b"vermagic=" + release.encode() + b" "):
+                sys.exit(f"kit: {name} has {vermagic.decode(errors='replace') or 'no vermagic'}, not {release}")
+        hashes[name] = hashlib.sha256(data).hexdigest()
 if not any(name.startswith(prefix + "kernel/") and name.endswith(".ko") for name in hashes):
     sys.exit(f"kit: missing kernel modules for {release}")
 if prefix + "updates/underlay/v4l2loopback.ko" not in hashes:
