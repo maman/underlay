@@ -90,7 +90,7 @@ Run the Linux checks:
 (
     set -e
     cargo test --locked -p underlay-proto -p underlay-agent
-    for test in kernel firstboot apt-desktop plasma-stop plasma-session mount-shares; do
+    for test in kernel firstboot apt-desktop plasma-stop plasma-session mount-shares mount-fonts; do
         bash "guest/tests/$test.sh"
     done
     python3 guest/tests/plasma-scale.py

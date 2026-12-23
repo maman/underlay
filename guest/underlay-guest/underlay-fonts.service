@@ -1,0 +1,17 @@
+# The Mac's fonts, under /usr/share/fonts/macos, and Apple Color Emoji as
+# a CBDT/CBLC font Linux fontconfig renders (see /usr/lib/underlay/mount-fonts).
+# Before any login or display manager, so every session sees them.
+[Unit]
+Description=Expose the Mac's fonts to Linux
+Documentation=https://github.com/seg6/underlay
+After=local-fs.target systemd-modules-load.service
+Before=multi-user.target graphical.target systemd-user-sessions.service display-manager.service getty@tty1.service plasmalogin.service gdm.service gdm3.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/underlay/mount-fonts
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

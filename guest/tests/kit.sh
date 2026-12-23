@@ -177,6 +177,7 @@ grep -q underlay-firstboot.service units
 grep -q underlay-kit.service units
 grep -q underlay-sandbox.service units
 grep -q underlay-clock.service units
+grep -q underlay-fonts.service units
 if grep -Eq 'underlay-(repo|esp).service' units; then echo "enabled obsolete units"; exit 1; fi
 # Simulate a missing marker with a matching kit and modules.dep. If
 # depmod fails after writing its index, both markers must remain invalid.

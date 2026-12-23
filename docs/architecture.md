@@ -15,6 +15,7 @@ reasons behind the larger choices are in [design.md](design.md).
 - [Camera](#camera)
 - [Power, sleep and the clock](#power-sleep-and-the-clock)
 - [Shared folders](#shared-folders)
+- [Mac fonts](#mac-fonts)
 - [Host and guest integration](#host-and-guest-integration)
 - [Disk encryption](#disk-encryption)
 - [The virtual machine and the first run](#the-virtual-machine-and-the-first-run)
@@ -450,6 +451,37 @@ measured against unpatched libkrun:
 Large files are written at about 2 GB/s and read at about 4 GB/s in both
 configurations. The cost of the cache is that a change made on the Mac
 can take up to one second to appear in Linux.
+
+## Mac fonts
+
+The app also gives every guest read-only virtio-fs shares of the Mac's
+font folders: `/System/Library/Fonts` as `underlay-fonts-system`,
+`/Library/Fonts` as `underlay-fonts-local`, and `~/Library/Fonts` as
+`underlay-fonts-user`, skipping folders that do not exist. Unlike the
+folders in Sharing settings, these are part of the machine and need no
+configuration. `underlay-fonts.service` runs
+`/usr/lib/underlay/mount-fonts` before any login or display manager and
+mounts them at `/usr/share/fonts/macos/system`, `local` and `user`.
+
+The Mac's `Apple Color Emoji.ttc` stores its PNG bitmaps in Apple's
+`sbix` format at 800 units per em; Linux font stacks expect CBDT/CBLC and
+2048 units per em. When that file changes, `mount-fonts` runs
+`underlay-agent apple-emoji` to convert the Mac's own copy into
+`/usr/share/fonts/apple-color-emoji/AppleColorEmoji.ttf` and then runs
+`fc-cache -s`. The conversion fills glyphs missing from smaller strikes
+from the 160 px strike and mirrors the Mac's `flip` directional variants.
+The converted font stays on the guest disk, keyed to the source file's
+size and modification time, so later boots reuse it and new guest
+machines build it without downloading or installing anything.
+The guest's `50-apple-color-emoji.conf` rejects the source TTC and puts
+Apple Color Emoji first for the generic `emoji` family and for the other
+common emoji family names, keeping the installed color and monochrome
+fonts as fallbacks and leaving the default text families alone. Konsole
+and other Qt applications request Noto Color Emoji by name, which Qt
+resolves without fontconfig's preferences, so while the converted font
+exists `mount-fonts` also writes `/var/lib/underlay/hide-noto-color-emoji.conf`,
+which that configuration includes to hide Noto Color Emoji. Fonts
+added or replaced on the Mac therefore appear in Linux at the next boot.
 
 ## Host and guest integration
 

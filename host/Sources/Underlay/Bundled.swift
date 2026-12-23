@@ -263,6 +263,8 @@ enum Bundled {
         }
         // The Mac's folders the settings share, for /mnt/mac in the guest.
         args += Config.shareArguments
+        // The Mac's fonts, for /usr/share/fonts/macos in the guest.
+        args += Config.fontShareArguments
         // Beside the network's socket, in the app's own folder: where the
         // `underlay` command finds the machine, and gvproxy's API.
         let dir = net.deletingLastPathComponent()

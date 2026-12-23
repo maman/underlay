@@ -1,0 +1,107 @@
+#!/bin/sh
+# Mount the Mac's font folders (the host's underlay-fonts-* shares) under
+# /usr/share/fonts/macos and turn its Apple Color Emoji.ttc into the
+# CBDT/CBLC TrueType font Linux font stacks render. Runs before any login
+# or display manager (underlay-fonts.service). Without the shares (an old
+# host or a kernel booted by hand) it does nothing.
+set -u
+export LC_ALL=C
+failed=0
+have_fonts=0
+changed=0
+
+for tagfile in /sys/fs/virtiofs/*/tag; do
+    [ -r "$tagfile" ] || continue
+    tag=
+    IFS= read -r tag < "$tagfile" || [ -n "$tag" ] || continue
+    case $tag in
+        underlay-fonts-system) target=system ;;
+        underlay-fonts-local) target=local ;;
+        underlay-fonts-user) target=user ;;
+        *) continue ;;
+    esac
+    dir=/usr/share/fonts/macos/$target
+    if [ -L /usr/share/fonts/macos ] || [ -L "$dir" ]; then
+        echo "Refusing to mount fonts over a symbolic link at $dir" >&2
+        failed=1
+        continue
+    fi
+    have_fonts=1
+    if mountpoint -q "$dir"; then
+        if [ "$(findmnt -rn -M "$dir" -t virtiofs -o SOURCE)" != "$tag" ]; then
+            echo "Another mount occupies $dir" >&2
+            failed=1
+        fi
+        continue
+    fi
+    if ! mkdir -p "$dir" || ! mount -t virtiofs -o nodev,nosuid,ro "$tag" "$dir"; then
+        echo "Could not mount $tag at $dir" >&2
+        failed=1
+    else
+        changed=1
+    fi
+done
+
+# Apple Color Emoji.ttc holds its PNG strikes in Apple's sbix format, at
+# 800 units per em. Fontconfig and Linux toolkits expect CBDT/CBLC and the
+# standard 2048 units per em, so convert it once for each change of the
+# Mac's font. If conversion fails the installed Noto emoji remain.
+src="/usr/share/fonts/macos/system/Apple Color Emoji.ttc"
+dst=/usr/share/fonts/apple-color-emoji/AppleColorEmoji.ttf
+marker=/var/lib/underlay/apple-emoji-source
+if [ -f "$src" ] && [ -x /usr/lib/underlay/underlay-agent ]; then
+    id=$(stat -c '%s %Y' "$src" 2>/dev/null || true)
+    if [ -n "$id" ] && { [ ! -f "$dst" ] || [ "$(cat "$marker" 2>/dev/null || true)" != "$id" ]; }; then
+        tmp=$dst.tmp.$$
+        if mkdir -p "${dst%/*}" &&
+           /usr/lib/underlay/underlay-agent apple-emoji "$src" "$tmp" &&
+           chmod 644 "$tmp" && mv -f "$tmp" "$dst" &&
+           mkdir -p "${marker%/*}" &&
+           printf '%s\n' "$id" > "$marker.tmp" && mv -f "$marker.tmp" "$marker"; then
+            changed=1
+        else
+            rm -f "$tmp" "$marker.tmp"
+            echo "Could not convert Apple Color Emoji into $dst" >&2
+            failed=1
+        fi
+    fi
+fi
+
+# Hide Noto Color Emoji whenever the converted Apple font exists (see
+# 50-apple-color-emoji.conf), and show it again once that font is gone.
+hide=/var/lib/underlay/hide-noto-color-emoji.conf
+if [ -f "$dst" ]; then
+    if [ ! -f "$hide" ]; then
+        if ! { mkdir -p "${hide%/*}" &&
+               cat > "$hide.tmp" <<'EOF' &&
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<!-- Written by /usr/lib/underlay/mount-fonts while Apple Color Emoji is installed. -->
+<fontconfig>
+  <selectfont>
+    <rejectfont>
+      <pattern><patelt name="family"><string>Noto Color Emoji</string></patelt></pattern>
+    </rejectfont>
+  </selectfont>
+</fontconfig>
+EOF
+               chmod 644 "$hide.tmp" && mv -f "$hide.tmp" "$hide"; }; then
+            rm -f "$hide.tmp"
+            echo "Could not hide Noto Color Emoji" >&2
+            failed=1
+        fi
+    fi
+elif [ -e "$hide" ] && ! rm -f "$hide"; then
+    echo "Could not show Noto Color Emoji again" >&2
+    failed=1
+fi
+
+if [ "$have_fonts" = 1 ] || [ "$changed" = 1 ]; then
+    if command -v fc-cache >/dev/null 2>&1; then
+        if ! fc-cache -s; then
+            echo "Could not refresh the fontconfig cache" >&2
+            failed=1
+        fi
+    fi
+fi
+exit "$failed"

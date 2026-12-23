@@ -28,6 +28,7 @@ image, builds the disk with Underlay's direct-boot kernel and boots it.
 | Hardware | Sound, the microphone, the camera, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk image that grows on demand. Optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |
 | Shared folders | Selected Mac folders appear in Linux under `/mnt/mac`. |
+| Fonts | The Mac's fonts appear in Linux, with Apple Color Emoji preferred and the Mac's own emoji font converted for Linux at boot. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
 | Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |

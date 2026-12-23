@@ -29,6 +29,7 @@ jobs:
       - run: bash guest/tests/plasma-stop.sh
       - run: bash guest/tests/plasma-session.sh
       - run: bash guest/tests/mount-shares.sh
+      - run: bash guest/tests/mount-fonts.sh
       - run: python3 guest/tests/plasma-scale.py
       - id: kept
         uses: actions/cache@v6

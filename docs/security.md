@@ -109,11 +109,19 @@ cannot supply an unverified image. The guest's own kernel packages are
 removed and the app's kernel is booted directly, so no guest-controlled
 initramfs runs.
 
-**Shared folders.** Only the folders selected by the user are shared.
-None are shared by default. Root in the guest can do in a writable share
-whatever the Mac's user can do there, and no more, because `underlayd`
-runs as that user. macOS still asks for consent before the first access
-to Desktop, Documents or Downloads. Read-only shares are enforced by
+**Mac fonts.** The app shares `/System/Library/Fonts`, `/Library/Fonts`
+and the user's `~/Library/Fonts` read-only with every guest
+(`underlay-fonts-*`), so Linux can use the Mac's fonts and convert its
+own copy of `Apple Color Emoji.ttc`. The guest can read these font folders
+but cannot write to them. The converted emoji font is written only to the
+guest's own disk.
+
+**Shared folders.** Apart from the built-in read-only Mac fonts, only the
+folders selected by the user are shared. None of the writable file shares
+are on by default. Root in the guest can do in a writable share whatever
+the Mac's user can do there, and no more, because `underlayd` runs as
+that user. macOS still asks for consent before the first access to
+Desktop, Documents or Downloads. Read-only shares are enforced by
 `underlayd` and not by the guest.
 
 **The first account.** The password entered in the first-run window

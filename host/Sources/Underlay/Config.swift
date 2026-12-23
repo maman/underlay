@@ -72,6 +72,22 @@ enum Config {
         }
     }
 
+    /// underlayd's arguments for the Mac's font folders, read-only as
+    /// `underlay-fonts-*`; the guest mounts them under /usr/share/fonts/macos.
+    static var fontShareArguments: [String] {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser.path
+        let folders = [("system", "/System/Library/Fonts"), ("local", "/Library/Fonts"),
+                       ("user", home + "/Library/Fonts")]
+        var args: [String] = []
+        for (name, path) in folders {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { continue }
+            args += ["--share-ro", "underlay-fonts-\(name)=\(path)"]
+        }
+        return args
+    }
+
     /// What the Mac copies goes to the guest, and the other way. The older
     /// "clipboard" switch turns both off.
     static var clipboardToLinux: Bool {

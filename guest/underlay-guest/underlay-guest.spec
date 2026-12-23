@@ -7,7 +7,7 @@
 
 Name: underlay-guest
 Version: 1
-Release: 45%{?dist}
+Release: 46%{?dist}
 Summary: Settings and first-boot tools for Linux running under Underlay
 License: GPL-3.0-only AND MIT AND BSD-3-Clause AND SGI-B-2.0
 URL: https://github.com/seg6/underlay
@@ -75,6 +75,11 @@ install -Dm644 plasma-kwin-stop.conf %{buildroot}/usr/lib/systemd/user/plasma-kw
 install -Dm644 underlay-modules.conf %{buildroot}/usr/lib/modules-load.d/underlay.conf
 install -Dm755 mount-shares %{buildroot}/usr/lib/underlay/mount-shares
 install -Dm644 underlay-shares.service %{buildroot}/usr/lib/systemd/system/underlay-shares.service
+install -Dm755 mount-fonts %{buildroot}/usr/lib/underlay/mount-fonts
+install -Dm644 underlay-fonts.service %{buildroot}/usr/lib/systemd/system/underlay-fonts.service
+install -Dm644 50-apple-color-emoji.conf %{buildroot}/usr/share/fontconfig/conf.avail/50-apple-color-emoji.conf
+install -d %{buildroot}/etc/fonts/conf.d
+ln -s ../../../usr/share/fontconfig/conf.avail/50-apple-color-emoji.conf %{buildroot}/etc/fonts/conf.d/50-apple-color-emoji.conf
 install -Dm755 setup-desktop %{buildroot}/usr/lib/underlay/setup-desktop
 install -Dm755 underlay-login-pam %{buildroot}/usr/lib/underlay/underlay-login-pam
 install -Dm644 underlay-session.sh %{buildroot}/etc/profile.d/underlay-session.sh
@@ -96,6 +101,10 @@ install -Dm644 underlay-session.sh %{buildroot}/etc/profile.d/underlay-session.s
 /usr/lib/modules-load.d/underlay.conf
 /usr/lib/underlay/mount-shares
 /usr/lib/systemd/system/underlay-shares.service
+/usr/lib/underlay/mount-fonts
+/usr/lib/systemd/system/underlay-fonts.service
+/usr/share/fontconfig/conf.avail/50-apple-color-emoji.conf
+/etc/fonts/conf.d/50-apple-color-emoji.conf
 /usr/lib/underlay/setup-desktop
 /usr/lib/underlay/underlay-login-pam
 /etc/profile.d/underlay-session.sh
