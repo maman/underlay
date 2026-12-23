@@ -98,6 +98,25 @@ fi
 
 if [ "$have_fonts" = 1 ] || [ "$changed" = 1 ]; then
     if command -v fc-cache >/dev/null 2>&1; then
+        # 50-mac-system-font.conf edits the Mac's fonts as they are scanned,
+        # and a cache only picks that up when rebuilt: rescan the system
+        # fonts once for each version of those rules.
+        rules=/usr/share/fontconfig/conf.avail/50-mac-system-font.conf
+        scanned=/var/lib/underlay/font-scan-rules
+        system=/usr/share/fonts/macos/system
+        if [ -f "$rules" ] && [ -d "$system" ]; then
+            sum=$(cksum < "$rules")
+            if [ "$(cat "$scanned" 2>/dev/null || true)" != "$sum" ]; then
+                if fc-cache -sf "$system" && mkdir -p "${scanned%/*}" &&
+                   printf '%s\n' "$sum" > "$scanned.tmp" && mv -f "$scanned.tmp" "$scanned"; then
+                    :
+                else
+                    rm -f "$scanned.tmp"
+                    echo "Could not rescan the Mac's system fonts" >&2
+                    failed=1
+                fi
+            fi
+        fi
         if ! fc-cache -s; then
             echo "Could not refresh the fontconfig cache" >&2
             failed=1

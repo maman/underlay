@@ -82,6 +82,7 @@ install -d %{buildroot}/etc/fonts/conf.d
 ln -s ../../../usr/share/fontconfig/conf.avail/50-apple-color-emoji.conf %{buildroot}/etc/fonts/conf.d/50-apple-color-emoji.conf
 install -Dm644 50-mac-system-font.conf %{buildroot}/usr/share/fontconfig/conf.avail/50-mac-system-font.conf
 ln -s ../../../usr/share/fontconfig/conf.avail/50-mac-system-font.conf %{buildroot}/etc/fonts/conf.d/50-mac-system-font.conf
+install -Dm644 kdeglobals %{buildroot}/etc/xdg/kdeglobals
 install -Dm755 setup-desktop %{buildroot}/usr/lib/underlay/setup-desktop
 install -Dm755 underlay-login-pam %{buildroot}/usr/lib/underlay/underlay-login-pam
 install -Dm644 underlay-session.sh %{buildroot}/etc/profile.d/underlay-session.sh
@@ -109,6 +110,7 @@ install -Dm644 underlay-session.sh %{buildroot}/etc/profile.d/underlay-session.s
 /etc/fonts/conf.d/50-apple-color-emoji.conf
 /usr/share/fontconfig/conf.avail/50-mac-system-font.conf
 /etc/fonts/conf.d/50-mac-system-font.conf
+/etc/xdg/kdeglobals
 /usr/lib/underlay/setup-desktop
 /usr/lib/underlay/underlay-login-pam
 /etc/profile.d/underlay-session.sh

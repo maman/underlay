@@ -485,7 +485,12 @@ macOS names its system fonts with a leading dot (`.SF NS`, `.SF NS Rounded`,
 `.SF NS Mono`), so `50-mac-system-font.conf` resolves `SF Pro`,
 `SF Pro Text`, `SF Pro Display`, `-apple-system`, `BlinkMacSystemFont`,
 `SF Pro Rounded` and `SF Mono` to them after any font installed under the
-requested name. Fonts
+requested name. It also prefers SF Pro for `sans-serif` and SF Mono for
+`monospace`, and marks `.SF NS` sans-serif when fontconfig scans it, since
+fontconfig ranks a font's generic family above weakly preferred names;
+`mount-fonts` rebuilds the system fonts' cache once for each version of
+these rules. `/etc/xdg/kdeglobals` names SF Pro and SF Mono as Plasma's
+default fonts, below any choice saved in `~/.config/kdeglobals`. Fonts
 added or replaced on the Mac therefore appear in Linux at the next boot.
 
 ## Host and guest integration

@@ -6,6 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 sed -e 's|/sys/fs/virtiofs|./devices|g' \
     -e 's|/usr/share/fonts|./fonts|g' \
+    -e 's|/usr/share/fontconfig|./fontconfig|g' \
     -e 's|/var/lib/underlay|./state|g' \
     -e 's|/usr/lib/underlay|./lib|g' \
     underlay-guest/mount-fonts > "$tmp/mount-fonts"
@@ -15,7 +16,8 @@ echo underlay-fonts-system > devices/0/tag
 echo underlay-fonts-local > devices/1/tag
 echo underlay-fonts-user > devices/2/tag
 echo underlay-kit > devices/3/tag
-mkdir -p "fonts/macos/system"
+mkdir -p "fonts/macos/system" fontconfig/conf.avail
+echo rules-v1 > fontconfig/conf.avail/50-mac-system-font.conf
 printf 'emoji-v1\n' > "fonts/macos/system/Apple Color Emoji.ttc"
 touch -d '2026-01-01 00:00:00' "fonts/macos/system/Apple Color Emoji.ttc"
 cat > lib/underlay-agent <<'MOCK'
@@ -45,14 +47,21 @@ run
 [[ $(cat agent-calls) == 'apple-emoji ./fonts/macos/system/Apple Color Emoji.ttc ./fonts/apple-color-emoji/AppleColorEmoji.ttf.tmp.'* ]]
 [[ $(cat fonts/apple-color-emoji/AppleColorEmoji.ttf) == $'converted:emoji-v1' ]]
 [[ $(cat state/apple-emoji-source) == "$(stat -c '%s %Y' 'fonts/macos/system/Apple Color Emoji.ttc')" ]]
-[[ $(wc -l < fc-calls) -eq 1 && $(cat fc-calls) == '-s' ]]
+# The first boot rescans the Mac's system fonts for the scan rules.
+[[ $(cat fc-calls) == $'-sf ./fonts/macos/system\n-s' ]]
 grep -q '<string>Noto Color Emoji</string>' state/hide-noto-color-emoji.conf
 
 # A later boot mounts the shares again but reuses the converted font.
 run
 [[ $(wc -l < agent-calls) -eq 1 ]]
 [[ $(wc -l < mount-attempts) -eq 6 ]]
-[[ $(wc -l < fc-calls) -eq 2 ]]
+[[ $(wc -l < fc-calls) -eq 3 && $(tail -1 fc-calls) == '-s' ]]
+# New scan rules rescan the system fonts once more.
+echo rules-v2 > fontconfig/conf.avail/50-mac-system-font.conf
+run
+[[ $(tail -2 fc-calls) == $'-sf ./fonts/macos/system\n-s' ]]
+run
+[[ $(tail -2 fc-calls) == $'-s\n-s' ]]
 
 # Changing the Mac's font converts it again.
 printf 'emoji-v2-longer\n' > "fonts/macos/system/Apple Color Emoji.ttc"
