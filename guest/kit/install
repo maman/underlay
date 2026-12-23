@@ -173,11 +173,16 @@ for unit in underlay-webcam.socket fstrim.timer; do
     systemctl --root=/ enable "$unit" >/dev/null 2>&1 || true
 done
 
-# systemd already queued sockets.target before an older cached image
-# received this socket. Queue it explicitly on a live update. A blocking
-# start here would wait for sysinit.target and deadlock this very unit.
-if [ -d /run/systemd/system ] && [ -f /usr/lib/systemd/system/underlay-webcam.socket ]; then
-    systemctl start --no-block underlay-webcam.socket
+# systemd already queued sockets.target and multi-user.target before an
+# older cached image received this socket and the font service. Queue them
+# explicitly on a live update. A blocking start here would wait for
+# sysinit.target and deadlock this very unit.
+if [ -d /run/systemd/system ]; then
+    for unit in underlay-webcam.socket underlay-fonts.service; do
+        if [ -f "/usr/lib/systemd/system/$unit" ]; then
+            systemctl start --no-block "$unit"
+        fi
+    done
 fi
 
 cp "$kit/version" "$state/kit-version.tmp"

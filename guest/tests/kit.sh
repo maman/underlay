@@ -232,11 +232,12 @@ boot_guest
 [[ -z $(ls -A run) ]]
 touch var-mounted
 mkdir -p run/systemd/system disk/usr/lib/systemd/system
-touch disk/usr/lib/systemd/system/underlay-webcam.socket
+touch disk/usr/lib/systemd/system/underlay-{webcam.socket,fonts.service}
 rm etc/underlay/{kit-version,underlay.cil}
 boot_guest
 tail -1 policy-operations | grep -q '^-i '
 grep -qx 'start --no-block underlay-webcam.socket' units
+grep -qx 'start --no-block underlay-fonts.service' units
 cmp etc/underlay/underlay.cil "$policy"
 cmp etc/underlay/kit-version kit/version
 # A failed extraction must leave the previous kit marked for retry.
@@ -360,7 +361,7 @@ grep -Fxq 'After=underlay-login-key.service' etc/systemd/system/plasmalogin.serv
 [[ ! -e $legacy && ! -s etc/underlay/session ]]
 grep -Fxq -- '--root=/ enable plasmalogin.service' units
 grep -Fxq -- '--root=/ set-default graphical.target' units
-if grep -E '(^| )(start|stop|restart|daemon-reload)( |$)' units | grep -vFx 'start --no-block underlay-webcam.socket'; then
+if grep -E '(^| )(start|stop|restart|daemon-reload)( |$)' units | grep -vFx -e 'start --no-block underlay-webcam.socket' -e 'start --no-block underlay-fonts.service'; then
     echo "changed a live session"; exit 1
 fi
 retry_kit
