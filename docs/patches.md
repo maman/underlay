@@ -231,7 +231,13 @@ these Zink patches in a Fedora 45 arm64 container as the `underlay-graphics`
 RPM, which the guest kit overlays after Fedora's own Mesa packages. The
 Fedora cloud image keeps its own Mesa packages for their dependencies,
 while `dnf` excludes `mesa-*` so desktop installation cannot replace the
-overlay. Keep the patch series and `guest/mesa/underlay-graphics.spec`
+overlay. Fedora's `mesa-vulkan-drivers` also installs its Asahi Vulkan
+manifest. Mesa's Asahi driver claims the guest's virtio-gpu render node as
+an Asahi native context, fails to open it and prints `could not connect vdrm`
+and `Error opening virtio-gpu device for Asahi native context` on every
+Vulkan initialization, including EGL through Zink. The guest kit removes
+`/usr/share/vulkan/icd.d/asahi_icd*.json`; Venus and Lavapipe stay
+available. Keep the patch series and `guest/mesa/underlay-graphics.spec`
 current; once stock Fedora Mesa passes both checks, remove the overlay.
 
 ## Linux kernel

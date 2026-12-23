@@ -291,4 +291,13 @@ echo 'User=plasma-setup' > etc/sddm.conf.d/99-plasma-setup.conf
 rm etc/underlay/kit-version
 boot_guest
 [[ -f etc/plasma-setup-done && ! -e etc/plasmalogin.conf.d/99-plasma-setup.conf && ! -e etc/sddm.conf.d/99-plasma-setup.conf ]]
+# Fedora's Asahi Vulkan manifest is removed on installation; the other
+# manifests, including Venus and Lavapipe, stay.
+mkdir -p disk/usr/share/vulkan/icd.d
+touch disk/usr/share/vulkan/icd.d/asahi_icd.aarch64.json \
+      disk/usr/share/vulkan/icd.d/virtio_icd.aarch64.json
+rm etc/underlay/kit-version
+boot_guest
+[[ ! -e disk/usr/share/vulkan/icd.d/asahi_icd.aarch64.json &&
+   -e disk/usr/share/vulkan/icd.d/virtio_icd.aarch64.json ]]
 echo "kit tests passed"

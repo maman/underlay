@@ -120,6 +120,12 @@ if [ -e /var/lib/underlay/user-created ] && [ -e /etc/plasmalogin.conf ] &&
     rm -f /etc/plasmalogin.conf.d/99-plasma-setup.conf /etc/sddm.conf.d/99-plasma-setup.conf
 fi
 
+# Fedora's Asahi Vulkan ICD treats the guest's virtio-gpu render node as
+# an Asahi native context and prints to stderr on every Vulkan
+# initialization, Zink's included, when it cannot connect one. This VM
+# has no Asahi native context.
+rm -f /usr/share/vulkan/icd.d/asahi_icd*.json
+
 # As links only, without a word to systemd: this also runs early in a
 # boot, where it would wait for an answer. A unit changed here is read
 # at the next start.
