@@ -480,7 +480,12 @@ fonts as fallbacks and leaving the default text families alone. Konsole
 and other Qt applications request Noto Color Emoji by name, which Qt
 resolves without fontconfig's preferences, so while the converted font
 exists `mount-fonts` also writes `/var/lib/underlay/hide-noto-color-emoji.conf`,
-which that configuration includes to hide Noto Color Emoji. Fonts
+which that configuration includes to hide Noto Color Emoji.
+macOS names its system fonts with a leading dot (`.SF NS`, `.SF NS Rounded`,
+`.SF NS Mono`), so `50-mac-system-font.conf` resolves `SF Pro`,
+`SF Pro Text`, `SF Pro Display`, `-apple-system`, `BlinkMacSystemFont`,
+`SF Pro Rounded` and `SF Mono` to them after any font installed under the
+requested name. Fonts
 added or replaced on the Mac therefore appear in Linux at the next boot.
 
 ## Host and guest integration
