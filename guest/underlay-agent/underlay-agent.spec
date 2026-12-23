@@ -4,7 +4,7 @@
 
 Name: underlay-agent
 Version: 0.1.0
-Release: 35%{?dist}
+Release: 36%{?dist}
 Summary: Underlay guest agent and camera receiver
 License: GPL-3.0-only
 URL: https://github.com/seg6/underlay

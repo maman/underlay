@@ -31,6 +31,8 @@ mod desk;
 #[cfg(target_os = "linux")]
 mod exec;
 #[cfg(target_os = "linux")]
+mod fonts;
+#[cfg(target_os = "linux")]
 mod gamepad;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -100,6 +102,14 @@ fn main() {
         Some("disk-create") => {
             if let Err(e) = create::create(&args[2..]) {
                 eprintln!("underlay-agent: {e:#}");
+                std::process::exit(1);
+            }
+        }
+        // Turn the Mac's Apple Color Emoji.ttc into a CBDT/CBLC font for
+        // the guest's fontconfig (see guest/underlay-guest/mount-fonts).
+        Some("apple-emoji") => {
+            if let Err(e) = fonts::main(&args[2..]) {
+                eprintln!("underlay-agent apple-emoji: {e:#}");
                 std::process::exit(1);
             }
         }
