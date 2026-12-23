@@ -628,9 +628,19 @@ the key-handling boundary.
 
 On a new encrypted GNOME or Plasma machine with automatic login, the
 first-run window can also opt in to saving the Linux account password in
-the Mac's login keychain. The machine's explicit `credentialID` names the
-keychain item; the disk key and login password stay separate. When the
-initramfs reports that the disk opened, and only when Touch ID chose the
+the Mac's login keychain. Existing installations enroll from the Mac's
+terminal with `underlay --save-login`, while that copy of Underlay is
+running. The command opens a one-time secure dialog in the app; it accepts
+no password arguments and sends no credentials through the notification
+that requests the dialog. Settings has no enrollment action. The dialog
+requires an encrypted installation with Touch ID and a saved disk key.
+It saves the existing Linux account password, not the disk passphrase,
+and the wallet password must match. The guest validates it at the next
+Touch ID boot; enrollment does not unlock the current session.
+
+The machine's explicit `credentialID` names the keychain item; the disk
+key and login password stay separate. When the initramfs reports that
+the disk opened, and only when Touch ID chose the
 disk key or onboarding just created this machine, the app sends a
 dedicated redacted `Login` control frame. `underlayd` holds it only for
 that boot and forwards it to the agent as `Msg::Login`; nothing is sent
@@ -650,14 +660,22 @@ wallet auth hooks after `auth include postlogin` in Plasma Login
 Manager's autologin stack. A service drop-in sets
 `KeyringMode=shared` and orders the readiness unit ahead of the display
 manager. Manual login, passphrase recovery, cancelled Touch ID,
-unencrypted disks and existing machines release nothing. Fedora Plasma
-now uses Plasma Login Manager for both automatic and manual login, since
+unencrypted disks and machines without an enrolled password release
+nothing. Fedora Plasma now uses Plasma Login Manager for both automatic
+and manual login, since
 `agetty --autologin` skips the PAM authentication phase these hooks need.
 Fedora 45's KDE edition also ships a `plasma-setup` first-run wizard whose
 higher-priority autologin override would otherwise take the next boot for
 its own user. `underlay-login-pam` marks `/etc/plasma-setup-done` and
 removes that override, and kit installation does the same for guests
-created before the check existed.
+created before the check existed. The kit also migrates older Fedora
+Plasma installations with Underlay's tty1 autologin override and console
+session launcher to Plasma Login Manager. It configures the PAM hooks,
+preserves the autologin account, selects the graphical boot target and
+clears the console launcher without starting or stopping a live session.
+Manual console login and other desktops keep their existing configuration.
+This migration does not enroll a saved password; wallet unlock still
+requires the saved-login opt-in and a matching wallet password.
 
 ## The virtual machine and the first run
 

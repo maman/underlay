@@ -41,6 +41,12 @@ struct Options {
             case "--onboarding": o.onboarding = true
             case "--background": o.background = true
             case "--ui-snapshots": o.snapshots = it.next()
+            case "--save-login":
+                guard args.count == 2 else {
+                    FileHandle.standardError.write(Data("underlay: --save-login takes no arguments\n".utf8))
+                    exit(2)
+                }
+                exit(LoginKey.requestEnrollment())
             case "--pack-image":
                 guard let src = it.next(), let dst = it.next() else { break }
                 do {
@@ -150,6 +156,7 @@ final class App: NSObject, NSApplicationDelegate {
     var usr1: DispatchSourceSignal?
     var usr2: DispatchSourceSignal?
     var term: DispatchSourceSignal?
+    private var enrollingLogin = false
 
     init(options: Options) { self.options = options }
 
@@ -197,6 +204,11 @@ final class App: NSObject, NSApplicationDelegate {
 
     func launch() {
         launched = true
+        if options.bundled {
+            DistributedNotificationCenter.default().addObserver(
+                self, selector: #selector(enrollLogin(_:)), name: LoginKey.enrollmentRequested,
+                object: String(getpid()))
+        }
         installMainMenu(false)
         setupStatusItem()
         screenTime.onChange = { [weak self] locked in self?.screenTimeChanged(locked) }
@@ -1075,6 +1087,21 @@ final class App: NSObject, NSApplicationDelegate {
             if let vm, vm.isRunning { vm.terminate() }
         }
         control.requestStop()
+    }
+
+    /// Only the CLI requests enrollment; Settings has no enrollment action.
+    @objc private func enrollLogin(_ notification: Notification) {
+        guard !enrollingLogin, NSApp.modalWindow == nil,
+              !NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { return }
+        enrollingLogin = true
+        defer { enrollingLogin = false }
+        parkGuest()
+        let menu = NSApp.mainMenu
+        installMainMenu(true, guest: false)
+        defer { NSApp.mainMenu = menu }
+        NSApp.unhideWithoutActivation()
+        NSApp.activate(ignoringOtherApps: true)
+        LoginEnrollment().run()
     }
 
     /// Another Underlay is running the guest: bring it forward instead.

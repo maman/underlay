@@ -93,7 +93,7 @@ if grep -q pam_gdm.so etc/pam.d/gdm-autologin; then echo "pam_gdm.so survived"; 
 [[ $(grep -n -- '-auth      optional    pam_gnome_keyring.so' etc/pam.d/gdm-autologin | cut -d: -f1) == 3 ]]
 [[ $(grep -n -- '-auth      optional    pam_oo7.so' etc/pam.d/gdm-autologin | cut -d: -f1) == 4 ]]
 check_dropin etc/systemd/system/gdm.service.d/50-underlay-login.conf
-grep -Fxq 'daemon-reload' systemctl.log
+[[ ! -e systemctl.log ]]
 [[ ! -e etc/plasma-setup-done ]]
 
 echo '--autologin demo ' > etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf

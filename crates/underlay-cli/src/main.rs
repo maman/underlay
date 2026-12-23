@@ -18,13 +18,33 @@ use std::sync::{Arc, Mutex};
 use underlay_proto::exec::{self, Start, Tty};
 
 const USAGE: &str = "usage: underlay [-u USER] [--] [COMMAND [ARGUMENT...]]
+       underlay --save-login
 
 Runs COMMAND in the running Linux machine, or a login shell without one,
 as the machine's first account or USER. From a folder shared with Linux
-the command starts in that folder. The exit status is the command's.";
+the command starts in that folder. The exit status is the command's.
+
+--save-login opens a private password-enrollment dialog in the running Mac
+app. No password is accepted on the command line. Use -- to run a guest
+command whose name starts with an option.";
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--save-login") {
+        if args.len() != 1 {
+            fail("--save-login takes no arguments; enter the password in the Mac app", 2);
+        }
+        let app = std::env::current_exe()
+            .ok()
+            .and_then(|path| path.parent()?.parent().map(|contents| contents.join("MacOS/Underlay")))
+            .filter(|path| path.is_file())
+            .unwrap_or_else(|| fail("run the underlay command bundled with Underlay.app", 1));
+        let status = std::process::Command::new(app)
+            .arg("--save-login")
+            .status()
+            .unwrap_or_else(|_| fail("could not contact the Mac app", 1));
+        std::process::exit(status.code().unwrap_or(1));
+    }
     let mut user = String::new();
     loop {
         match args.first().map(String::as_str) {

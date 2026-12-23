@@ -5,7 +5,9 @@
 #   underlay-login-pam USER UID gnome|plasma 0|1
 #
 # Run as root. It edits only /etc/pam.d overrides and systemd drop-ins; the
-# vendor PAM files in /usr/lib/pam.d stay untouched. Manual login needs no
+# vendor PAM files in /usr/lib/pam.d stay untouched. The caller reloads
+# systemd if needed; kit installation also runs before systemd is ready.
+# Manual login needs no
 # loader: the password typed at the greeter is already PAM_AUTHTOK.
 set -u
 user=${1:-}
@@ -112,5 +114,4 @@ else
     fi
     rm -f "/etc/systemd/system/$unit.d/50-underlay-login.conf"
 fi
-systemctl daemon-reload >/dev/null 2>&1 || true
 exit 0

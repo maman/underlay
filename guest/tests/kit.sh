@@ -165,11 +165,13 @@ semodule() {
 }
 systemctl() {
     echo "$*" >> units
+    [[ ! -f fail-plasma || $* != '--root=/ enable plasmalogin.service' ]] || return 1
     [[ ! -f fail-unit || $* != *underlay-agent.service ]]
 }
 MOCK
 mkdir disk
 boot_guest() { BASH_ENV="$PWD/mocks" bash install kit; }
+echo ID=fedora > etc/os-release
 boot_guest
 boot_guest
 [[ $(wc -l < operations) -eq 2 ]]
@@ -301,4 +303,66 @@ rm etc/underlay/kit-version
 boot_guest
 [[ ! -e disk/usr/share/vulkan/icd.d/asahi_icd.aarch64.json &&
    -e disk/usr/share/vulkan/icd.d/virtio_icd.aarch64.json ]]
+
+# A legacy console Plasma installation migrates without starting the DM.
+# Use the real PAM configurator, with only its filesystem paths relocated.
+mkdir -p disk/usr/lib/pam.d disk/usr/lib64/security etc/systemd/system/getty@tty1.service.d
+touch disk/usr/lib/systemd/system/plasmalogin.service disk/usr/lib64/security/pam_systemd_loadkey.so
+cat > disk/usr/lib/pam.d/plasmalogin-autologin <<'PAM'
+#%PAM-1.0
+auth required pam_env.so
+auth required pam_permit.so
+auth include postlogin
+account include system-auth
+session include system-auth
+-session optional pam_kwallet5.so auto_start
+PAM
+sed -e "s|/usr/|$tmp/disk/usr/|g" -e "s|/etc/|$tmp/etc/|g" \
+    "$guest/underlay-guest/underlay-login-pam" > disk/usr/lib/underlay/underlay-login-pam
+chmod +x disk/usr/lib/underlay/underlay-login-pam
+echo 'demo:x:1234:1234::/home/demo:/bin/bash' > etc/passwd
+echo 'dbus-run-session /usr/bin/startplasma-wayland' > etc/underlay/session
+legacy=etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf
+cat > "$legacy" <<'CONF'
+# Underlay's first run: demo is logged in on the first console without a
+[Service]
+ExecStart=
+ExecStart=-/usr/bin/agetty -o '-p -f -- \\u' --noclear --autologin demo %I $TERM
+CONF
+cp "$legacy" legacy-backup
+retry_kit() { rm -f etc/underlay/kit-version; boot_guest; }
+# Non-Fedora and administrator-owned overrides keep their current path.
+echo ID=debian > etc/os-release
+retry_kit
+cmp "$legacy" legacy-backup
+echo ID=fedora > etc/os-release
+sed -i '1d' "$legacy"
+retry_kit
+[[ -s etc/underlay/session && ! -e etc/pam.d/plasmalogin-autologin ]]
+# Manual console login is not silently changed to automatic login.
+rm "$legacy"
+retry_kit
+[[ -s etc/underlay/session && ! -e etc/plasmalogin.conf.d/90-underlay-autologin.conf ]]
+cp legacy-backup "$legacy"
+# A failed enable leaves the install unmarked and can retry after the PAM
+# helper has removed the old getty configuration.
+touch fail-plasma
+if retry_kit; then echo "ignored Plasma enable failure"; exit 1; fi
+[[ ! -e etc/underlay/kit-version && -s etc/underlay/session ]]
+rm fail-plasma
+: > units
+boot_guest
+grep -Fxq 'User=demo' etc/plasmalogin.conf.d/90-underlay-autologin.conf
+grep -Fxq 'Session=plasma.desktop' etc/plasmalogin.conf.d/90-underlay-autologin.conf
+grep -Fq 'pam_systemd_loadkey.so keyname=underlay-login-1234' etc/pam.d/plasmalogin-autologin
+grep -Fq 'pam_kwallet5.so' etc/pam.d/plasmalogin-autologin
+grep -Fxq 'After=underlay-login-key.service' etc/systemd/system/plasmalogin.service.d/50-underlay-login.conf
+[[ ! -e $legacy && ! -s etc/underlay/session ]]
+grep -Fxq -- '--root=/ enable plasmalogin.service' units
+grep -Fxq -- '--root=/ set-default graphical.target' units
+if grep -E '(^| )(start|stop|restart|daemon-reload)( |$)' units | grep -vFx 'start --no-block underlay-webcam.socket'; then
+    echo "changed a live session"; exit 1
+fi
+retry_kit
+[[ ! -s etc/underlay/session ]]
 echo "kit tests passed"

@@ -126,6 +126,41 @@ fi
 # has no Asahi native context.
 rm -f /usr/share/vulkan/icd.d/asahi_icd*.json
 
+# Older Fedora Plasma guests start from tty1, bypassing the wallet's PAM
+# hooks. Use only /etc here: /var and /home may not be mounted yet. Keep
+# the autologin account in the DM configuration so an interrupted install
+# can retry even after the PAM helper has removed the getty override.
+if [ "$(. /etc/os-release && echo "$ID")" = fedora ] &&
+   grep -Eq '(^|[ /])startplasma-wayland([[:space:]]|$)' /etc/underlay/session 2>/dev/null &&
+   [ -f /usr/lib/systemd/system/plasmalogin.service ]; then
+    automatic=/etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf
+    config=/etc/plasmalogin.conf.d/90-underlay-autologin.conf
+    user=
+    if grep -q "^# Underlay's first run:" "$automatic" 2>/dev/null; then
+        user=$(sed -n 's/.*--autologin \([a-z_][a-z0-9_-]*\) .*/\1/p' "$automatic")
+    elif [ ! -e "$automatic" ] && [ -f "$config" ]; then
+        user=$(sed -n 's/^User=\([a-z_][a-z0-9_-]*\)$/\1/p' "$config")
+    fi
+    if [ -n "$user" ]; then
+        uid=$(awk -F: -v user="$user" '$1 == user && $3 >= 1000 && $3 < 60000 { print $3 }' /etc/passwd)
+        test -n "$uid"
+        install -Dm644 /dev/stdin "$config" <<CONF
+[Autologin]
+User=$user
+Session=plasma.desktop
+Relogin=false
+CONF
+        /usr/lib/underlay/underlay-login-pam "$user" "$uid" plasma 1
+        test -f /etc/pam.d/plasmalogin-autologin
+        test -f /etc/systemd/system/plasmalogin.service.d/50-underlay-login.conf
+        systemctl --root=/ enable plasmalogin.service
+        systemctl --root=/ set-default graphical.target
+        # Do not start or stop any session during a live kit update.
+        : > /etc/underlay/session
+        echo "underlay-kit: migrated Plasma autologin to Plasma Login Manager"
+    fi
+fi
+
 # As links only, without a word to systemd: this also runs early in a
 # boot, where it would wait for an answer. A unit changed here is read
 # at the next start.

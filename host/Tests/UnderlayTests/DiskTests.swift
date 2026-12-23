@@ -23,6 +23,21 @@ import Testing
     #expect(Proto.LoginResult(rawValue: 5) == nil)
 }
 
+@Test func savedLoginRequiresValidAccountAndMatchingPasswordBytes() {
+    #expect(LoginKey.problem(name: "ada", password: "a Linux-only password", confirmation: "a Linux-only password") == nil)
+    #expect(LoginKey.problem(name: "root", password: "pw", confirmation: "pw") != nil)
+    #expect(LoginKey.problem(name: "", password: "pw", confirmation: "pw") != nil)
+    #expect(LoginKey.problem(name: "ada", password: "", confirmation: "") != nil)
+    #expect(LoginKey.problem(name: "ada", password: "pw", confirmation: "different") != nil)
+    #expect(LoginKey.problem(name: "ada", password: "é", confirmation: "e\u{301}") != nil)
+    for password in ["pw\n", "pw\0", String(repeating: "é", count: 513)] {
+        #expect(LoginKey.problem(name: "ada", password: password, confirmation: password) != nil)
+        #expect(throws: Error.self) { try LoginKey.save(UUID().uuidString, name: "ada", password: password) }
+    }
+    let maximum = String(repeating: "é", count: 512)
+    #expect(LoginKey.problem(name: "ada", password: maximum, confirmation: maximum) == nil)
+}
+
 @Test func encryptedRootDropsCloudLayoutAndRetainsSecurityModule() {
     let source = "root=PARTUUID=old rootfstype=btrfs rootflags=subvol=root lsm=landlock,yama,selinux"
     #expect(ImageBuild.encryptedArguments(source, volume: "new") ==

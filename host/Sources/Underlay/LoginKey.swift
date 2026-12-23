@@ -3,7 +3,7 @@
 // explicit credential identity, and is offered to the guest only after the
 // disk was unlocked by Touch ID (or created in this run of onboarding).
 // Never log it or put it in machine.json, defaults, argv or the environment.
-import Foundation
+import AppKit
 import Security
 
 private struct SavedLogin {
@@ -13,6 +13,7 @@ private struct SavedLogin {
 
 enum LoginKey {
     static let changed = Notification.Name("Underlay.loginKeyChanged")
+    static let enrollmentRequested = Notification.Name("me.mahardi.underlay.enroll-login")
     private static let service = "me.mahardi.underlay.login"
     private static let label = "Underlay: saved Linux login password"
 
@@ -26,11 +27,36 @@ enum LoginKey {
     }
 
     private static func valid(name: String, password: String) -> Bool {
-        FirstAccount.nameProblem(name) == nil
-            && !password.isEmpty
-            && password.utf8.count <= 1024
-            && !password.contains(where: \.isNewline)
-            && !password.contains("\0")
+        problem(name: name, password: password, confirmation: password) == nil
+    }
+
+    static func problem(name: String, password: String, confirmation: String) -> String? {
+        if let problem = FirstAccount.nameProblem(name) { return problem }
+        if password.isEmpty { return "" }
+        if password.utf8.count > 1024 || password.contains(where: \.isNewline) || password.contains("\0") {
+            return "Use a single line of up to 1,024 bytes."
+        }
+        if !password.utf8.elementsEqual(confirmation.utf8) {
+            return confirmation.isEmpty ? "" : "The passwords don’t match."
+        }
+        return nil
+    }
+
+    /// The CLI sends only a request. The running app owns both the prompt
+    /// and machine metadata, so an enrollment cannot overwrite cached state
+    /// from a second process. No credentials travel in notifications.
+    static func requestEnrollment() -> Int32 {
+        guard Bundled.isBundle,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+                .first(where: { $0.processIdentifier != getpid() && $0.bundleURL == Bundle.main.bundleURL }) else {
+            FileHandle.standardError.write(Data("underlay: open this copy of Underlay first, then retry --save-login\n".utf8))
+            return 1
+        }
+        DistributedNotificationCenter.default().postNotificationName(
+            enrollmentRequested, object: String(app.processIdentifier), userInfo: nil, deliverImmediately: true)
+        print("Enrollment requested. Enter your Linux account and password in Underlay’s private dialog.")
+        print("Nothing is saved until you choose Save Password. If another dialog is open, close it and retry.")
+        return 0
     }
 
     /// `name`, a NUL separator, then `password`; both must be valid UTF-8.

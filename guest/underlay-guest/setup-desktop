@@ -32,6 +32,8 @@ if [[ -r /var/lib/underlay/autologin ]] && grep -qxF -- "$user" /var/lib/underla
     automatic=true
 elif grep -qs -- "--autologin $user " /etc/systemd/system/getty@tty1.service.d/50-underlay-autologin.conf; then
     automatic=true
+elif [[ $desktop == plasma ]] && grep -qxF "User=$user" /etc/plasmalogin.conf.d/90-underlay-autologin.conf 2>/dev/null; then
+    automatic=true
 fi
 case $desktop in
     hyprland) title="Hyprland" ;;
@@ -311,6 +313,7 @@ CONF
             systemctl enable plasmalogin.service >/dev/null || exit 1
             systemctl set-default graphical.target >/dev/null || exit 1
             session=
+            systemctl daemon-reload || exit 1
             systemctl start --no-block plasmalogin.service || exit 1
         elif [[ $distro == arch && $automatic == false ]]; then
             # A password belongs on Plasma's sign-in screen. Starting the
@@ -351,6 +354,7 @@ CONF
         fi
         systemctl set-default graphical.target >/dev/null 2>&1
         systemctl enable "$gdm_unit" >/dev/null 2>&1
+        systemctl daemon-reload || exit 1
         systemctl start --no-block "$gdm_unit" || exit 1 ;;
 esac
 

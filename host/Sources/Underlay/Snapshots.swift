@@ -40,6 +40,22 @@ enum Snapshots {
                 return settings.window.windowNumber
             }))
         }
+        for (name, confirmation) in [("login-enrollment", ""), ("login-enrollment-mismatch", "different"),
+                                      ("login-enrollment-ready", "preview-only")] {
+            steps.append((name, {
+                let form = LoginEnrollment()
+                keep.append(form)
+                if !confirmation.isEmpty {
+                    form.name.stringValue = "ada"
+                    form.password.stringValue = "preview-only"
+                    form.confirmation.stringValue = confirmation
+                    NotificationCenter.default.post(name: NSControl.textDidChangeNotification, object: form.confirmation)
+                }
+                form.alert.layout()
+                form.alert.window.orderFront(nil)
+                return form.alert.window.windowNumber
+            }))
+        }
         steps.append(("keys", {
             backdrop.orderFront(nil)
             let overlay = EscapeOverlay(over: backdrop, stopping: false)
