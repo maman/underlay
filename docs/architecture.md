@@ -509,16 +509,29 @@ resolves without fontconfig's preferences, so while the converted font
 exists `mount-fonts` also writes `/var/lib/underlay/hide-noto-color-emoji.conf`,
 which that configuration includes to hide Noto Color Emoji.
 macOS names its system fonts with a leading dot (`.SF NS`, `.SF NS Rounded`,
-`.SF NS Mono`), so `50-mac-system-font.conf` resolves `SF Pro`,
+`.SF NS Mono`), so `50-mac-system-font.conf` adds `SF Pro`,
 `SF Pro Text`, `SF Pro Display`, `-apple-system`, `BlinkMacSystemFont`,
-`SF Pro Rounded` and `SF Mono` to them after any font installed under the
-requested name. It also prefers SF Pro for `sans-serif` and SF Mono for
-`monospace`, and marks `.SF NS` sans-serif when fontconfig scans it, since
-fontconfig ranks a font's generic family above weakly preferred names;
-`mount-fonts` rebuilds the system fonts' cache once for each version of
-these rules. `/etc/xdg/kdeglobals` names SF Pro and SF Mono as Plasma's
-default fonts, below any choice saved in `~/.config/kdeglobals`. Fonts
-added or replaced on the Mac therefore appear in Linux at the next boot.
+`SF Pro Rounded` and `SF Mono` to their family names when fontconfig scans
+them. Aliases are not enough: Chromium-based browsers only accept a font
+whose own family names include the requested one, and otherwise move on
+to the next font in a page's stack. The same file corrects the Mac's
+fonts as fontconfig scans them: it moves the variable fonts' Mac-only
+grade instances (`Bold G3` and the like), which Qt otherwise picks over
+the plain styles, into a `.Mac Grade Variants` family; sets the weights
+of SF's and Skia's faces from their style names, so that fontconfig,
+which ranks weight above width, picks the normal width; caps the weight
+of normal-width requests for Helvetica Neue and Futura, whose heaviest
+faces are condensed, and moves condensed requests to their condensed
+faces, so both a black request and `font-stretch` pick the face CSS
+does; and sets the weights that older fonts such as Kailasa leave
+unusable. It also prefers SF Pro for `sans-serif`
+and SF Mono for `monospace`, and marks `.SF NS` sans-serif when
+fontconfig scans it, since fontconfig ranks a font's generic family
+above weakly preferred names; `mount-fonts` rebuilds the Mac fonts'
+cache once for each version of these rules. `/etc/xdg/kdeglobals` names
+SF Pro and SF Mono as Plasma's default fonts, below any choice saved in
+`~/.config/kdeglobals`. Fonts added or replaced on the Mac therefore
+appear in Linux at the next boot.
 
 ## Host and guest integration
 

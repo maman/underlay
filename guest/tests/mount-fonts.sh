@@ -47,8 +47,8 @@ run
 [[ $(cat agent-calls) == 'apple-emoji ./fonts/macos/system/Apple Color Emoji.ttc ./fonts/apple-color-emoji/AppleColorEmoji.ttf.tmp.'* ]]
 [[ $(cat fonts/apple-color-emoji/AppleColorEmoji.ttf) == $'converted:emoji-v1' ]]
 [[ $(cat state/apple-emoji-source) == "$(stat -c '%s %Y' 'fonts/macos/system/Apple Color Emoji.ttc')" ]]
-# The first boot rescans the Mac's system fonts for the scan rules.
-[[ $(cat fc-calls) == $'-sf ./fonts/macos/system\n-s' ]]
+# The first boot rescans the Mac's fonts for the scan rules.
+[[ $(cat fc-calls) == $'-sf ./fonts/macos\n-s' ]]
 grep -q '<string>Noto Color Emoji</string>' state/hide-noto-color-emoji.conf
 
 # A later boot mounts the shares again but reuses the converted font.
@@ -56,10 +56,10 @@ run
 [[ $(wc -l < agent-calls) -eq 1 ]]
 [[ $(wc -l < mount-attempts) -eq 6 ]]
 [[ $(wc -l < fc-calls) -eq 3 && $(tail -1 fc-calls) == '-s' ]]
-# New scan rules rescan the system fonts once more.
+# New scan rules rescan the Mac's fonts once more.
 echo rules-v2 > fontconfig/conf.avail/50-mac-system-font.conf
 run
-[[ $(tail -2 fc-calls) == $'-sf ./fonts/macos/system\n-s' ]]
+[[ $(tail -2 fc-calls) == $'-sf ./fonts/macos\n-s' ]]
 run
 [[ $(tail -2 fc-calls) == $'-s\n-s' ]]
 
