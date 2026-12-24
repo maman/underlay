@@ -252,30 +252,45 @@ to the guest. Without the permission, macOS keeps those shortcuts.
 
 Mac-style Command shortcuts use Toshy's Right-Control model: Command is
 virtualized as Right Control, and physical Control becomes Super outside
-terminals while staying Left Control in a terminal. Unmapped Command
-chords therefore reach an app as Right Control plus the key, which Linux
-treats as Control. In a terminal,
-Command is a separate Control key; its copy, paste, tab, window and
-navigation chords map to terminal actions while physical Control-C
-stays Control-C and interrupts. Konsole and Ptyxis use Control-Insert
-for Command-C because an unhandled Control-Shift-C with no selection
-falls through as SIGINT. Ghostty and Rex keep their Linux split, pane and
-font-size chords; Kwi is treated as a KDE terminal, with Command-K
-clearing like Ghostty. Shift, Option and Control compose with Command;
-Option plus Left, Right, Backspace or Delete gives word navigation or
-deletion. Command-Left/Right/Up/Down become Home, End, Control-Home and
-Control-End with Shift extending the selection; Command-Backspace,
-Tab, backtick, Shift-brackets and Shift-3/4/5 map to their matching
-actions. Command-Tab and Command-` hold Alt until Command is released,
-so Linux's switcher stays open while Tab cycles. Outside terminals
-physical Control keeps macOS Emacs A, E, B,
-F, N, P, K and D. The guest's desk helper reports the focused app class
-over the `active-app` bridge topic; it reads KWin through a KWin
-scripting script and GNOME through the `underlay-focus` Shell extension.
-Both skip duplicate classes, the helper writes a stack-encoded binary
-frame, the agent forwards it unchanged, and the app updates its mapping
-state on the control thread without a main-queue hop. No per-app
-configuration lives in the guest.
+terminals while staying Left Control in a terminal. Mapping physical
+Control waits until a key needs it, so a screenshot chord can use it as
+the Mac's clipboard modifier instead of leaking Super or Left Control.
+Unmapped Command chords therefore reach an app as Right Control plus the
+key, which Linux treats as Control. In a terminal, Command is a separate
+Control key; its copy, paste, tab, window and navigation chords map to
+terminal actions while physical Control-C stays Control-C and interrupts.
+Konsole and Ptyxis use Control-Insert for Command-C because an unhandled
+Control-Shift-C with no selection falls through as SIGINT. Ghostty and Rex
+keep their Linux split, pane and font-size chords; Kwi is treated as a KDE
+terminal, with Command-K clearing like Ghostty. Konsole clears its
+scrollback with Control-Shift-K and other terminals clear with Control-L.
+Shift, Option and Control compose with Command; Option plus Left, Right,
+Backspace or Delete gives word navigation or deletion.
+Command-Left/Right/Up/Down become Home, End, Control-Home and Control-End
+with Shift extending the selection. Translated shortcuts replay on each
+macOS key-repeat event while the key and the modifiers it started with stay
+held, and stop as soon as the key or any of those modifiers is released;
+plain keys keep the guest's own text repeat. Command-Tab, Command-` and
+Shift-Command-Tab hold Alt until Command is released so Linux's switcher
+stays open; each Tab press and macOS repeat taps Tab to cycle, and Escape
+cancels it. Command-Space taps Super for GNOME's overview or Plasma's
+launcher.
+Command-H and Command-M minimize the focused window through GNOME's
+Super-H or Plasma's Meta-PageDown, since Linux has no hide-application
+action. Command-Shift-3/4/5 capture the whole screen, an area or open the
+screenshot UI; adding Control copies the screenshot to the clipboard.
+GNOME uses its native Shift-Print and Print bindings (which also copy
+every capture).
+Plasma asks the desk helper to run Spectacle in the background for full or
+regional captures, with `-c` for clipboard-only results, or open its UI.
+Outside terminals physical Control keeps macOS Emacs A, E, B, F, N, P, K
+and D. The guest's desk helper reports the focused app class over the
+`active-app` bridge topic and the session's desktop over `desktop`; it
+reads KWin through a KWin scripting script and GNOME through the
+`underlay-focus` Shell extension. Both skip duplicate classes, the helper
+writes a stack-encoded binary frame, the agent forwards it unchanged, and
+the app updates its mapping state on the control thread without a
+main-queue hop. No per-app configuration lives in the guest.
 
 Media keys are sent as the XF86 keys a Linux laptop's keyboard produces.
 Brightness and keyboard backlight keys remain with macOS.

@@ -23,10 +23,10 @@ enum Evdev {
     static let insert: UInt16 = 110, deleteForward: UInt16 = 111, printScreen: UInt16 = 99
     static let grave: UInt16 = 41, leftBrace: UInt16 = 26, rightBrace: UInt16 = 27
     static let keyMinus: UInt16 = 12, keyEqual: UInt16 = 13, keyDot: UInt16 = 52
-    static let key3: UInt16 = 4, key4: UInt16 = 5, key5: UInt16 = 7
+    static let key3: UInt16 = 4, key4: UInt16 = 5, key5: UInt16 = 6
     static let keyA: UInt16 = 30, keyB: UInt16 = 48, keyC: UInt16 = 46, keyD: UInt16 = 32
-    static let keyE: UInt16 = 18, keyF: UInt16 = 33, keyI: UInt16 = 23, keyK: UInt16 = 37, keyL: UInt16 = 38
-    static let keyN: UInt16 = 49, keyO: UInt16 = 24, keyP: UInt16 = 25, keyQ: UInt16 = 16, keyS: UInt16 = 31
+    static let keyE: UInt16 = 18, keyF: UInt16 = 33, keyH: UInt16 = 35, keyI: UInt16 = 23, keyK: UInt16 = 37, keyL: UInt16 = 38
+    static let keyM: UInt16 = 50, keyN: UInt16 = 49, keyO: UInt16 = 24, keyP: UInt16 = 25, keyQ: UInt16 = 16, keyS: UInt16 = 31
     static let keyT: UInt16 = 20, keyU: UInt16 = 22, keyV: UInt16 = 47, keyW: UInt16 = 17, keyZ: UInt16 = 44
     static let report = Proto.Event(type: syn, code: 0, value: 0)
 
@@ -131,6 +131,10 @@ final class InputTranslator {
     private var pressed = Set<UInt16>()
     /// Focused-app state, for tests or the current guest report.
     var shortcuts: () -> KeyShortcuts = { KeyShortcuts() }
+    /// Runs a screenshot in the guest's desktop instead of sending keys.
+    var screenshot: (ScreenshotTarget, Bool) -> Void = { target, clipboard in
+        Bridge.post("screenshot", [target.rawValue, clipboard ? "clipboard" : "file"])
+    }
     /// Physical modifier keys currently down, as AppKit last reported.
     private var shiftDown = false
     private var controlDown = false
@@ -146,12 +150,34 @@ final class InputTranslator {
     private var optionSide: UInt16?
     private var optionAltSent = false
     private var optionUsed = false
-    /// Physical Control keys currently down, and the Linux code each sent.
+    /// Physical Control keys currently down: those not yet sent, and the
+    /// Linux code each sent one became. A screenshot chord consumes them as
+    /// the Mac's clipboard modifier before they become Super or Control.
+    private var controlPending: [UInt16: UInt16] = [:]
     private var controlSent: [UInt16: UInt16] = [:]
+    private var controlUsed = false
     /// Keys whose press we translated; their release is swallowed too.
     private var swallowed = Set<UInt16>()
-    /// Switcher keys down while Command holds Alt, by macOS key code.
-    private var switcherKeys: [UInt16: UInt16] = [:]
+    /// A held shortcut repeats on macOS auto-repeat events until its key or
+    /// one of the modifiers pressed with it is released.
+    private struct RepeatModifiers: OptionSet {
+        let rawValue: UInt8
+        static let shift = RepeatModifiers(rawValue: 1 << 0)
+        static let control = RepeatModifiers(rawValue: 1 << 1)
+        static let option = RepeatModifiers(rawValue: 1 << 2)
+        static let command = RepeatModifiers(rawValue: 1 << 3)
+    }
+    private struct HeldRepeat {
+        enum Kind {
+            case chords([KeyChord])
+            case raw(UInt16)
+        }
+        let kind: Kind
+        let modifiers: RepeatModifiers
+    }
+    private var repeats: [UInt16: HeldRepeat] = [:]
+    /// Switcher keys currently tapping in the open Alt switcher.
+    private var switcherKeys = Set<UInt16>()
     private var switcherAltHeld = false
 
     init(scanout: Int, send: @escaping (UInt8, [Proto.Event]) -> Void) {
@@ -184,8 +210,11 @@ final class InputTranslator {
         optionSide = nil
         optionAltSent = false
         optionUsed = false
+        controlPending.removeAll()
         controlSent.removeAll()
+        controlUsed = false
         swallowed.removeAll()
+        repeats.removeAll()
         switcherKeys.removeAll()
         switcherAltHeld = false
         trackModifiers(shift: false, control: false, option: false)
@@ -193,35 +222,108 @@ final class InputTranslator {
 
     /// Physical modifier state, as the last flagsChanged event reported.
     func trackModifiers(shift: Bool, control: Bool, option: Bool) {
+        if shiftDown, !shift { clearRepeats(.shift) }
+        if controlDown, !control { clearRepeats(.control) }
+        if optionDown, !option { clearRepeats(.option) }
         shiftDown = shift
         controlDown = control
         optionDown = option
     }
+
+    private var currentModifiers: RepeatModifiers {
+        var m: RepeatModifiers = []
+        if shiftDown { m.insert(.shift) }
+        if controlDown || !controlPending.isEmpty || !controlSent.isEmpty { m.insert(.control) }
+        if optionDown || !optionKeys.isEmpty { m.insert(.option) }
+        if !commandKeys.isEmpty { m.insert(.command) }
+        return m
+    }
+
+    private func clearRepeats(_ modifier: RepeatModifiers) {
+        repeats = repeats.filter { !$0.value.modifiers.contains(modifier) }
+    }
+
+    private func rememberRepeat(_ macCode: UInt16, chords: [KeyChord]) {
+        repeats[macCode] = HeldRepeat(kind: .chords(chords), modifiers: currentModifiers)
+    }
+
+    private func rememberRepeat(_ macCode: UInt16, raw code: UInt16) {
+        repeats[macCode] = HeldRepeat(kind: .raw(code), modifiers: currentModifiers)
+    }
+
+    /// Sends a key press and release while the physical modifiers stay held,
+    /// so the guest does not add its own repeat and each macOS repeat can
+    /// replay the shortcut.
+    private func tapKey(_ code: UInt16) {
+        key(code, down: true)
+        key(code, down: false)
+    }
+
     private func pointer(_ events: [Proto.Event]) { send(Proto.pointer(scanout), events + [Evdev.report]) }
 
     func key(_ e: NSEvent, down: Bool) {
-        guard !e.isARepeat else { return }
+        if e.isARepeat {
+            keyByMac(e.keyCode, down: down, repeating: true)
+            return
+        }
         keyByMac(e.keyCode, down: down)
     }
 
-    /// A key by its macOS code, with Mac-style Command shortcuts.
-    func keyByMac(_ macCode: UInt16, down: Bool) {
-        if !down, let code = switcherKeys.removeValue(forKey: macCode) {
-            key(code, down: false)
+    /// A key by its macOS code, with Mac-style Command shortcuts. A held
+    /// shortcut replays on macOS auto-repeat events while its key and the
+    /// modifiers it started with stay held; plain keys keep the guest's own
+    /// repeat for text input.
+    func keyByMac(_ macCode: UInt16, down: Bool, repeating: Bool = false) {
+        if repeating {
+            guard down, let held = repeats[macCode], held.modifiers == currentModifiers else { return }
+            switch held.kind {
+            case .chords(let chords): send(chords)
+            case .raw(let code): tapKey(code)
+            }
             return
         }
-        if !down, swallowed.remove(macCode) != nil { return }
-        if down { swallowed.remove(macCode) }
+        if !down {
+            repeats.removeValue(forKey: macCode)
+            switcherKeys.remove(macCode)
+            if swallowed.remove(macCode) != nil { return }
+        } else {
+            repeats.removeValue(forKey: macCode)
+            swallowed.remove(macCode)
+        }
         guard let code = Evdev.keys[macCode] else {
             if InputTranslator.log { NSLog("input: no Linux key for macOS key 0x%02x", macCode) }
             return
         }
         let state = shortcuts()
         if !commandKeys.isEmpty {
+            if down,
+               let action = CommandKeys.screenshotAction(
+                    linux: code, shift: shiftDown, option: optionDown,
+                    control: controlDown, state: state) {
+                if controlDown { consumeControl() }
+                swallowed.insert(macCode)
+                Touch.shared.presence()
+                switch action {
+                case .keys(let chords): send(chords)
+                case .guest(let target, let clipboard): screenshot(target, clipboard)
+                }
+                return
+            }
             if down, CommandKeys.switcherKey(code, option: optionDown, control: controlDown) {
                 beginSwitcher()
-                switcherKeys[macCode] = code
-                key(code, down: true)
+                swallowed.insert(macCode)
+                switcherKeys.insert(macCode)
+                rememberRepeat(macCode, raw: code)
+                tapKey(code)
+                return
+            }
+            if down, switcherAltHeld, code == Evdev.esc {
+                // Escape cancels Linux's switcher while Alt is still held.
+                swallowed.insert(macCode)
+                Touch.shared.presence()
+                send([KeyChord(code: code)])
+                for mac in switcherKeys { repeats.removeValue(forKey: mac) }
+                switcherKeys.removeAll()
                 return
             }
             if down, switcherAltHeld { endSwitcher() }
@@ -232,41 +334,63 @@ final class InputTranslator {
                 if !optionKeys.isEmpty { optionUsed = true }
                 swallowed.insert(macCode)
                 Touch.shared.presence()
+                if chords != [.metaTap] { rememberRepeat(macCode, chords: chords) }
                 send(chords)
                 return
             }
             if down {
+                flushControl()
                 flushOption()
                 if !commandRightCtrlSent {
                     commandRightCtrlSent = true
                     keyboard([keyEvent(Evdev.rightCtrl, 1)])
                 }
+                swallowed.insert(macCode)
+                rememberRepeat(macCode, raw: code)
+                tapKey(code)
+                return
             }
-            key(code, down: down)
+            key(code, down: false)
             return
         }
         if !optionKeys.isEmpty {
             if down {
+                flushControl()
                 if let chords = CommandKeys.optionChords(
                     linux: code, shift: shiftDown, control: controlDown,
                     terminal: state.terminal) {
                     optionUsed = true
                     swallowed.insert(macCode)
                     Touch.shared.presence()
+                    rememberRepeat(macCode, chords: chords)
                     send(chords)
                     return
                 }
                 flushOption()
+                swallowed.insert(macCode)
+                rememberRepeat(macCode, raw: code)
+                tapKey(code)
+                return
             }
-            key(code, down: down)
+            key(code, down: false)
             return
         }
-        if down, controlDown, !optionDown, !shiftDown,
-           let chords = CommandKeys.controlChords(linux: code, terminal: state.terminal) {
-            swallowed.insert(macCode)
-            Touch.shared.presence()
-            send(chords)
-            return
+        if down {
+            flushControl()
+            if controlDown, !optionDown, !shiftDown,
+               let chords = CommandKeys.controlChords(linux: code, terminal: state.terminal) {
+                swallowed.insert(macCode)
+                Touch.shared.presence()
+                rememberRepeat(macCode, chords: chords)
+                send(chords)
+                return
+            }
+            if currentModifiers != [] {
+                swallowed.insert(macCode)
+                rememberRepeat(macCode, raw: code)
+                tapKey(code)
+                return
+            }
         }
         key(code, down: down)
     }
@@ -287,6 +411,32 @@ final class InputTranslator {
         keyboard([keyEvent(alt, 1)])
     }
 
+    /// Sends pending physical Control keys as their guest modifier (Super
+    /// outside terminals, Left Control inside) before a key needs them.
+    private func flushControl() {
+        guard !controlPending.isEmpty else { return }
+        let pending = controlPending
+        controlPending.removeAll()
+        controlUsed = true
+        for (key, target) in pending.sorted(by: { $0.key < $1.key }) {
+            controlSent[key] = target
+            keyboard([keyEvent(target, 1)])
+        }
+    }
+
+    /// A screenshot chord uses physical Control as the Mac's clipboard
+    /// modifier. Any Control already sent must not remain held for the
+    /// screenshot key or turn its release into a Super tap.
+    private func consumeControl() {
+        guard !controlPending.isEmpty || !controlSent.isEmpty else { return }
+        controlUsed = true
+        if !controlSent.isEmpty {
+            let targets = Set(controlSent.values).sorted()
+            controlSent.removeAll()
+            for target in targets { keyboard([keyEvent(target, 0)]) }
+        }
+    }
+
     private func beginSwitcher() {
         if commandRightCtrlSent {
             commandRightCtrlSent = false
@@ -298,9 +448,13 @@ final class InputTranslator {
     }
 
     private func endSwitcher() {
-        guard switcherAltHeld else { return }
-        switcherAltHeld = false
-        keyboard([keyEvent(Evdev.leftAlt, 0)])
+        guard switcherAltHeld || !switcherKeys.isEmpty else { return }
+        for mac in switcherKeys { repeats.removeValue(forKey: mac) }
+        switcherKeys.removeAll()
+        if switcherAltHeld {
+            switcherAltHeld = false
+            keyboard([keyEvent(Evdev.leftAlt, 0)])
+        }
     }
 
     /// Sends one or more keys with exactly these modifiers, releasing and
@@ -339,8 +493,10 @@ final class InputTranslator {
             if chord.alt && !optionAltSent { mods.append(Evdev.leftAlt) }
             if chord.shift && !physicalShiftHeld { mods.append(Evdev.leftShift) }
             for mod in mods { events.append(keyEvent(mod, 1)) }
-            events.append(keyEvent(chord.code, 1))
-            events.append(keyEvent(chord.code, 0))
+            if chord.code != 0 {
+                events.append(keyEvent(chord.code, 1))
+                events.append(keyEvent(chord.code, 0))
+            }
             for mod in mods.reversed() { events.append(keyEvent(mod, 0)) }
         }
         keyboard(events)
@@ -435,6 +591,7 @@ final class InputTranslator {
             commandSide = nil
             commandRightCtrlSent = false
             endSwitcher()
+            clearRepeats(.command)
         }
     }
 
@@ -456,7 +613,7 @@ final class InputTranslator {
         if optionAltSent, let alt = optionAltCode() {
             optionAltSent = false
             keyboard([keyEvent(alt, 0)])
-        } else if !optionUsed, optionKeys.isEmpty, let alt = optionAltCode() {
+        } else if !optionUsed, optionKeys.isEmpty, !switcherAltHeld, let alt = optionAltCode() {
             keyboard([keyEvent(alt, 1)])
             keyboard([keyEvent(alt, 0)])
         }
@@ -468,14 +625,17 @@ final class InputTranslator {
             optionSide = nil
             optionAltSent = false
             optionUsed = false
+            clearRepeats(.option)
         }
     }
 
     /// Outside terminals physical Control plays Super's role; in terminals
-    /// it stays Left Control so Control-C can still interrupt.
+    /// it stays Left Control so Control-C can still interrupt. It is held
+    /// pending until a key needs it, so a screenshot chord can consume it as
+    /// the Mac's clipboard modifier instead.
     func controlKey(_ key: UInt16, down: Bool, terminal: Bool) {
         if down {
-            guard controlSent[key] == nil else { return }
+            guard controlSent[key] == nil, controlPending[key] == nil else { return }
             let target: UInt16
             if terminal {
                 target = Evdev.leftCtrl
@@ -484,10 +644,23 @@ final class InputTranslator {
             } else {
                 target = Evdev.leftMeta
             }
-            controlSent[key] = target
-            keyboard([keyEvent(target, 1)])
+            if controlPending.isEmpty && controlSent.isEmpty { controlUsed = false }
+            controlPending[key] = target
         } else if let target = controlSent.removeValue(forKey: key) {
             keyboard([keyEvent(target, 0)])
+            if controlPending.isEmpty && controlSent.isEmpty {
+                controlUsed = false
+                clearRepeats(.control)
+            }
+        } else if let target = controlPending.removeValue(forKey: key) {
+            if controlPending.isEmpty && controlSent.isEmpty {
+                if !controlUsed {
+                    keyboard([keyEvent(target, 1)])
+                    keyboard([keyEvent(target, 0)])
+                }
+                controlUsed = false
+                clearRepeats(.control)
+            }
         }
     }
 
@@ -503,12 +676,16 @@ final class InputTranslator {
     /// make the guest take it for a joystick).
     func button(_ e: NSEvent, down: Bool) {
         guard e.buttonNumber <= 2, let code = Evdev.button(e.buttonNumber) else { return }
+        if down { flushControl() }
         if down { pointerButtons.insert(code) } else if pointerButtons.remove(code) == nil { return }
         pointer([.init(type: Evdev.key, code: code, value: down ? 1 : 0)])
     }
 
     func scroll(_ e: NSEvent) {
         let events = wheel.events(e)
-        if !events.isEmpty { pointer(events) }
+        if !events.isEmpty {
+            flushControl()
+            pointer(events)
+        }
     }
 }

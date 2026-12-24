@@ -115,9 +115,15 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     empty.append(contentsOf: "active-app".utf8)
     #expect(Bridge.activeApp(empty) == "")
 
+    var desktop = Data([7])
+    desktop.append(contentsOf: "desktop".utf8)
+    desktop.append(contentsOf: "plasma".utf8)
+    #expect(Bridge.desktop(desktop) == "plasma")
+
     var other = Data([5])
     other.append(contentsOf: "other".utf8)
     #expect(Bridge.activeApp(other) == nil)
+    #expect(Bridge.desktop(other) == nil)
 }
 
 @Test func commandKeysClassifyTerminalsAndMapping() {
@@ -158,7 +164,7 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
         == [KeyChord(code: Evdev.home, ctrl: true, shift: true)])
     #expect(CommandKeys.commandChords(linux: Evdev.space, shift: false, option: false,
                                       control: false, state: gui)
-        == [KeyChord(code: Evdev.space, meta: true)])
+        == [.metaTap])
     #expect(CommandKeys.commandChords(linux: Evdev.leftBrace, shift: true, option: false,
                                       control: false, state: gui)
         == [KeyChord(code: Evdev.pageUp, ctrl: true)])
@@ -174,6 +180,9 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(CommandKeys.commandChords(linux: Evdev.keyC, shift: false, option: false,
                                       control: false, state: safeTerm)
         == [KeyChord(code: Evdev.insert, ctrl: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyK, shift: false, option: false,
+                                      control: false, state: term)
+        == [KeyChord(code: Evdev.keyL, ctrl: true)])
     #expect(CommandKeys.optionChords(linux: Evdev.leftArrow, shift: true, control: false, terminal: false)
         == [KeyChord(code: Evdev.leftArrow, ctrl: true, shift: true)])
     #expect(CommandKeys.optionChords(linux: Evdev.backspace, shift: false, control: false, terminal: true)
@@ -186,6 +195,73 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(CommandKeys.controlChords(linux: Evdev.keyA, terminal: true) == nil)
 }
 
+@Test func windowHideAndMinimizeUseDesktopBindings() {
+    let gnome = KeyShortcuts(terminal: false, desktop: .gnome)
+    let gnomeTerminal = KeyShortcuts(terminal: true, desktop: .gnome)
+    let plasma = KeyShortcuts(terminal: false, desktop: .plasma)
+    let plasmaTerminal = KeyShortcuts(terminal: true, desktop: .plasma)
+    let unknown = KeyShortcuts(terminal: false)
+
+    for code in [Evdev.keyH, Evdev.keyM] {
+        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
+                                          control: false, state: gnome)
+            == [KeyChord(code: Evdev.keyH, meta: true)])
+        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
+                                          control: false, state: gnomeTerminal)
+            == [KeyChord(code: Evdev.keyH, meta: true)])
+        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
+                                          control: false, state: plasma)
+            == [KeyChord(code: Evdev.pageDown, meta: true)])
+        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
+                                          control: false, state: plasmaTerminal)
+            == [KeyChord(code: Evdev.pageDown, meta: true)])
+        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
+                                          control: false, state: unknown)
+            == [KeyChord(code: Evdev.keyH, meta: true)])
+    }
+    #expect(CommandKeys.commandChords(linux: Evdev.keyM, shift: true, option: false,
+                                      control: false, state: gnome) == nil)
+}
+
+@Test func screenshotKeybinds() {
+    let gnome = KeyShortcuts(terminal: false, desktop: .gnome)
+    let plasma = KeyShortcuts(terminal: false, desktop: .plasma)
+    let unknown = KeyShortcuts(terminal: false)
+
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: false,
+                                         control: false, state: gnome)
+        == .keys([KeyChord(code: Evdev.printScreen, shift: true)]))
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key4, shift: true, option: false,
+                                         control: false, state: gnome)
+        == .keys([KeyChord(code: Evdev.printScreen)]))
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key5, shift: true, option: false,
+                                         control: false, state: gnome)
+        == .keys([KeyChord(code: Evdev.printScreen)]))
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key4, shift: true, option: false,
+                                         control: true, state: gnome)
+        == .keys([KeyChord(code: Evdev.printScreen)]))
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: false,
+                                         control: false, state: unknown)
+        == .keys([KeyChord(code: Evdev.printScreen, shift: true)]))
+
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: false,
+                                         control: false, state: plasma)
+        == .guest(.full, clipboard: false))
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key4, shift: true, option: false,
+                                         control: true, state: plasma)
+        == .guest(.area, clipboard: true))
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key5, shift: true, option: false,
+                                         control: false, state: plasma)
+        == .guest(.ui, clipboard: false))
+
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: false, option: false,
+                                         control: false, state: plasma) == nil)
+    #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: true,
+                                         control: false, state: plasma) == nil)
+    #expect(CommandKeys.screenshotAction(linux: Evdev.keyC, shift: true, option: false,
+                                         control: false, state: plasma) == nil)
+}
+
 @Test func ghosttyAndRexTerminalOverrides() {
     let ghostty = KeyShortcuts(terminal: true, appClass: "com.mitchellh.ghostty")
     let rex = KeyShortcuts(terminal: true, appClass: "rex-linux")
@@ -195,6 +271,9 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(CommandKeys.commandChords(linux: Evdev.keyK, shift: false, option: false,
                                       control: false, state: kwi)
         == [KeyChord(code: Evdev.keyL, ctrl: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyK, shift: false, option: false,
+                                      control: false, state: plain)
+        == [KeyChord(code: Evdev.keyK, ctrl: true, shift: true)])
 
     #expect(CommandKeys.commandChords(linux: Evdev.keyEqual, shift: false, option: false,
                                       control: false, state: ghostty)
@@ -257,7 +336,7 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     input.keyByMac(0x31, down: true)
     input.keyByMac(0x31, down: false)
     input.commandKey(0x37, down: false)
-    #expect(keyPairs(events) == [[125, 1], [57, 1], [57, 0], [125, 0]])
+    #expect(keyPairs(events) == [[125, 1], [125, 0]])
 }
 
 @Test @MainActor func commandNavigationMapsArrowsAndSelection() {
@@ -294,23 +373,300 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(keyPairs(events) == [[42, 1], [42, 0], [29, 1], [104, 1], [104, 0], [29, 0], [42, 1], [42, 0]])
 }
 
-@Test @MainActor func commandTabHoldsAltUntilCommandReleases() {
+@Test @MainActor func controlReachesPointerAndKeepsStandaloneSuperTap() throws {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: false)
+    #expect(events.isEmpty)
+    let click = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [.control],
+                                                timestamp: 0, windowNumber: 0, context: nil,
+                                                eventNumber: 1, clickCount: 1, pressure: 1))
+    input.button(click, down: true)
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(keyPairs(events) == [[125, 1], [272, 1], [125, 0]])
+
+    events = []
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(keyPairs(events) == [[125, 1], [125, 0]])
+}
+
+@Test @MainActor func commandHideAndMinimizeUseDesktopBindings() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: true, desktop: .gnome) }
+
+    // Cmd-M in a terminal must minimize the window, not send Control-M,
+    // and repeats while held.
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x2E, down: true)
+    input.keyByMac(0x2E, down: true, repeating: true)
+    input.keyByMac(0x2E, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[125, 1], [35, 1], [35, 0], [125, 0],
+                                 [125, 1], [35, 1], [35, 0], [125, 0]])
+
+    // Cmd-H on Plasma minimizes with Meta-PageDown.
+    events = []
+    input.shortcuts = { KeyShortcuts(terminal: false, desktop: .plasma) }
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x04, down: true)
+    input.keyByMac(0x04, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[125, 1], [109, 1], [109, 0], [125, 0]])
+}
+
+@Test @MainActor func commandSpaceTapsSuperWithoutKeyZero() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x31, down: true)
+    input.keyByMac(0x31, down: true, repeating: true)
+    input.keyByMac(0x31, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[125, 1], [125, 0]])
+}
+
+@Test @MainActor func screenshotKeysUseNativeGnomeActionsAndClipboardControl() {
+    var events = [Proto.Event]()
+    var shots = [(ScreenshotTarget, Bool)]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false, desktop: .gnome) }
+    input.screenshot = { shots.append(($0, $1)) }
+
+    // Cmd-Shift-3: full screen through Shift-Print.
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.key(Evdev.leftShift, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x14, down: true)
+    input.keyByMac(0x14, down: false)
+    input.commandKey(0x37, down: false)
+    input.key(Evdev.leftShift, down: false)
+    #expect(keyPairs(events) == [[42, 1], [99, 1], [99, 0], [42, 0]])
+    #expect(shots.isEmpty)
+
+    // Cmd-Shift-4: the screenshot UI through Print, releasing Shift first.
+    events = []
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.key(Evdev.leftShift, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x15, down: true)
+    input.keyByMac(0x15, down: false)
+    input.commandKey(0x37, down: false)
+    input.key(Evdev.leftShift, down: false)
+    #expect(keyPairs(events) == [[42, 1], [42, 0], [99, 1], [99, 0], [42, 1], [42, 0]])
+
+    // Control-Cmd-Shift-3 in a terminal: physical Control never reaches the
+    // guest as Left Control, and its release does not tap Super.
+    events = []
+    input.shortcuts = { KeyShortcuts(terminal: true, desktop: .gnome) }
+    input.trackModifiers(shift: true, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: true)
+    input.key(Evdev.leftShift, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x14, down: true)
+    input.keyByMac(0x14, down: false)
+    input.commandKey(0x37, down: false)
+    input.key(Evdev.leftShift, down: false)
+    input.controlKey(0x3B, down: false, terminal: true)
+    #expect(keyPairs(events) == [[42, 1], [99, 1], [99, 0], [42, 0]])
+    #expect(shots.isEmpty)
+}
+
+@Test @MainActor func plasmaScreenshotAsksSpectacleAndConsumesClipboardControl() {
+    var events = [Proto.Event]()
+    var shots = [(ScreenshotTarget, Bool)]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false, desktop: .plasma) }
+    input.screenshot = { shots.append(($0, $1)) }
+
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x15, down: true)
+    input.keyByMac(0x15, down: true, repeating: true)
+    input.keyByMac(0x15, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(shots.map { $0.0 } == [.area])
+    #expect(shots.map { $0.1 } == [false])
+    #expect(events.isEmpty)
+
+    shots = []
+    events = []
+    input.trackModifiers(shift: true, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x14, down: true)
+    input.keyByMac(0x14, down: false)
+    input.commandKey(0x37, down: false)
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(shots.map { $0.0 } == [.full])
+    #expect(shots.map { $0.1 } == [true])
+    #expect(events.isEmpty)
+
+    shots = []
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x17, down: true)
+    input.keyByMac(0x17, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(shots.map { $0.0 } == [.ui])
+    #expect(shots.map { $0.1 } == [false])
+}
+
+@Test @MainActor func shortcutsRepeatOnlyWhileTheirModifiersStayHeld() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    // Cmd-Left repeats Home, then stops when Command releases with Left held.
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x7B, down: true)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    #expect(keyPairs(events) == [[102, 1], [102, 0], [102, 1], [102, 0]])
+    input.commandKey(0x37, down: false)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    input.keyByMac(0x7B, down: false)
+    #expect(keyPairs(events) == [[102, 1], [102, 0], [102, 1], [102, 0]])
+
+    // Releasing Shift stops Cmd-Shift-Left instead of repeating Cmd-Left.
+    events = []
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.key(Evdev.leftShift, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x7B, down: true)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    #expect(keyPairs(events) == [[42, 1], [102, 1], [102, 0], [102, 1], [102, 0]])
+    input.trackModifiers(shift: false, control: false, option: false)
+    input.key(Evdev.leftShift, down: false)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    input.keyByMac(0x7B, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[42, 1], [102, 1], [102, 0], [102, 1], [102, 0], [42, 0]])
+
+    // A Command fallback (Cmd-V) repeats through macOS repeats by tapping V,
+    // and releasing Command stops it without leaving V repeating unmodified.
+    events = []
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x09, down: true)
+    input.keyByMac(0x09, down: true, repeating: true)
+    #expect(keyPairs(events) == [[97, 1], [47, 1], [47, 0], [47, 1], [47, 0]])
+    input.commandKey(0x37, down: false)
+    input.keyByMac(0x09, down: true, repeating: true)
+    input.keyByMac(0x09, down: false)
+    #expect(keyPairs(events) == [[97, 1], [47, 1], [47, 0], [47, 1], [47, 0], [97, 0]])
+
+    // Option fallback taps Alt-A while Option is held, then stops on release.
+    events = []
+    input.trackModifiers(shift: false, control: false, option: true)
+    input.optionKey(0x3A, down: true)
+    input.keyByMac(0x00, down: true)
+    input.keyByMac(0x00, down: true, repeating: true)
+    #expect(keyPairs(events) == [[56, 1], [30, 1], [30, 0], [30, 1], [30, 0]])
+    input.optionKey(0x3A, down: false)
+    input.keyByMac(0x00, down: true, repeating: true)
+    input.keyByMac(0x00, down: false)
+    #expect(keyPairs(events) == [[56, 1], [30, 1], [30, 0], [30, 1], [30, 0], [56, 0]])
+
+    // A held Shift-arrow repeats on macOS repeats and stops when Shift lifts.
+    events = []
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.key(Evdev.leftShift, down: true)
+    input.keyByMac(0x7B, down: true)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    #expect(keyPairs(events) == [[42, 1], [105, 1], [105, 0], [105, 1], [105, 0]])
+    input.trackModifiers(shift: false, control: false, option: false)
+    input.key(Evdev.leftShift, down: false)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    input.keyByMac(0x7B, down: false)
+    #expect(keyPairs(events) == [[42, 1], [105, 1], [105, 0], [105, 1], [105, 0], [42, 0]])
+}
+
+@Test @MainActor func optionAndControlMappingsRepeatUntilModifierReleases() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    // Option-Left repeats and Option its tap suppression stays intact.
+    input.trackModifiers(shift: false, control: false, option: true)
+    input.optionKey(0x3A, down: true)
+    input.keyByMac(0x7B, down: true)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    #expect(keyPairs(events) == [[29, 1], [105, 1], [105, 0], [29, 0],
+                                 [29, 1], [105, 1], [105, 0], [29, 0]])
+    input.optionKey(0x3A, down: false)
+    input.keyByMac(0x7B, down: true, repeating: true)
+    input.keyByMac(0x7B, down: false)
+    #expect(keyPairs(events) == [[29, 1], [105, 1], [105, 0], [29, 0],
+                                 [29, 1], [105, 1], [105, 0], [29, 0]])
+
+    // Control-A repeats the Emacs Home mapping until Control releases.
+    events = []
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.keyByMac(0x00, down: true)
+    input.keyByMac(0x00, down: true, repeating: true)
+    input.controlKey(0x3B, down: false, terminal: false)
+    input.keyByMac(0x00, down: true, repeating: true)
+    input.keyByMac(0x00, down: false)
+    #expect(keyPairs(events) == [[125, 1], [125, 0], [102, 1], [102, 0], [125, 1],
+                                 [125, 0], [102, 1], [102, 0], [125, 1],
+                                 [125, 0]])
+}
+
+@Test @MainActor func commandReleaseEndsSwitcherAndSwallowsHeldKey() {
     var events = [Proto.Event]()
     let input = InputTranslator(scanout: 0) { _, e in events += e }
     input.shortcuts = { KeyShortcuts(terminal: false) }
 
     input.commandKey(0x37, down: true)
     input.keyByMac(0x30, down: true)
-    #expect(keyPairs(events) == [[56, 1], [15, 1]])
-    input.keyByMac(0x30, down: false)
-    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0]])
+    input.keyByMac(0x30, down: true, repeating: true)
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0], [15, 1], [15, 0]])
+    input.optionKey(0x3A, down: true)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0], [15, 1], [15, 0]])
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0], [15, 1], [15, 0], [56, 0]])
 
     events = []
+    input.keyByMac(0x30, down: true, repeating: true)
+    input.keyByMac(0x30, down: false)
+    #expect(keyPairs(events).isEmpty)
+
+    events = []
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x35, down: true)
+    input.keyByMac(0x35, down: false)
+    input.keyByMac(0x30, down: true, repeating: true)
+    input.keyByMac(0x30, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0], [1, 1], [1, 0], [56, 0]])
+}
+
+@Test @MainActor func commandTabTapsCycleUntilCommandReleases() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x30, down: true, repeating: true)
+    input.keyByMac(0x30, down: false)
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0], [15, 1], [15, 0]])
+
     input.keyByMac(0x30, down: true)
     input.keyByMac(0x30, down: false)
-    #expect(keyPairs(events) == [[15, 1], [15, 0]])
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0], [15, 1], [15, 0],
+                                 [15, 1], [15, 0]])
     input.commandKey(0x37, down: false)
-    #expect(keyPairs(events) == [[15, 1], [15, 0], [56, 0]])
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0], [15, 1], [15, 0],
+                                 [15, 1], [15, 0], [56, 0]])
 }
 
 @Test @MainActor func terminalCopyAndKonsolePtyxisFix() {

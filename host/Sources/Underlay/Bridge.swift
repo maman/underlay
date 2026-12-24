@@ -29,16 +29,26 @@ enum Bridge {
         send(Proto.frame(.bridge, p))
     }
 
-    /// Extracts the focused app class from an `active-app` bridge payload
-    /// without building the general string-field array.
-    static func activeApp(_ payload: Data) -> String? {
-        guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n else { return nil }
+    /// Extracts the first NUL-terminated field from an `active-app` or
+    /// `desktop` bridge payload without building the general string array.
+    private static func field(_ payload: Data, topic: String) -> String? {
+        let t = Array(topic.utf8)
+        guard !t.isEmpty, let n = payload.first.map(Int.init), n == t.count,
+              payload.count >= 1 + n else { return nil }
         let topicStart = payload.startIndex + 1
         let topicEnd = topicStart + n
-        guard payload[topicStart..<topicEnd].elementsEqual("active-app".utf8) else { return nil }
+        guard payload[topicStart..<topicEnd].elementsEqual(t) else { return nil }
         let body = payload[topicEnd...]
         let end = body.firstIndex(of: 0) ?? body.endIndex
         return String(decoding: body[body.startIndex..<end], as: UTF8.self)
+    }
+
+    static func activeApp(_ payload: Data) -> String? {
+        field(payload, topic: "active-app")
+    }
+
+    static func desktop(_ payload: Data) -> String? {
+        field(payload, topic: "desktop")
     }
 
     /// A bridge frame's payload, on the control socket's thread.
@@ -46,6 +56,11 @@ enum Bridge {
         if let app = activeApp(payload) {
             if traceBridge { NSLog("Underlay: bridge: active-app %@", app) }
             CommandKeys.active(app)
+            return
+        }
+        if let d = desktop(payload) {
+            if traceBridge { NSLog("Underlay: bridge: desktop %@", d) }
+            CommandKeys.setDesktop(d)
             return
         }
         guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n,

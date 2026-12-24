@@ -20,14 +20,17 @@
 //!   uses, so it holds for any desktop, a disk brought from elsewhere too.
 //!
 //! - keeps the default sink's volume and mute the same as the Mac's output
-//!   (see `volume`).
+//!   (see `volume`);
+//! - runs Mac screenshot chords on Plasma through Spectacle (see
+//!   `screenshot`).
 //!
 //! All travel as [`Bridge`] messages, which the host only carries to the
-//! app: `notice` (application, summary, body) and `media-cmd` (play, pause,
-//! playpause, next, previous, stop) go up; `media` (state, title, artist,
-//! album, length and position in microseconds, the Mac application's name)
-//! and `focus` (yes, no) come down; `volume` (percent, muted `yes` or `no`)
-//! goes both ways.
+//! app: `notice` (application, summary, body), `media-cmd` (play, pause,
+//! playpause, next, previous, stop), `active-app` (app class) and `desktop`
+//! (gnome or plasma) go up; `media` (state, title, artist, album, length
+//! and position in microseconds, the Mac application's name), `focus` (yes,
+//! no) and `screenshot` (capture mode and file or clipboard) come down;
+//! `volume` (percent, muted `yes` or `no`) goes both ways.
 
 use crate::sessions::Login;
 use std::collections::HashMap;
@@ -60,6 +63,8 @@ struct Inner {
     /// The focused app frame the helper last reported, for a host that
     /// connects after the helper did.
     active_app: Vec<u8>,
+    /// The desktop name frame the helper last reported.
+    desktop: Vec<u8>,
     host: Option<File>,
 }
 
@@ -114,16 +119,21 @@ impl Desks {
     /// The host, while connected; `ready` asks the app for what it has.
     pub fn set_host(&self, host: Option<File>) {
         let latest;
+        let desktop;
         {
             let mut inner = self.0.lock().unwrap();
             inner.host = host;
             latest = inner.active_app.clone();
+            desktop = inner.desktop.clone();
             if inner.host.is_none() {
                 return;
             }
         }
         self.to_host(Bridge::new("ready", Vec::new()));
         self.to_host(Bridge::new("mesa", crate::mesa::version()));
+        if !desktop.is_empty() {
+            self.to_host_raw(&desktop);
+        }
         if !latest.is_empty() {
             self.to_host_raw(&latest);
         }
@@ -194,16 +204,21 @@ impl Desks {
         write_host(&mut inner, &out)
     }
 
-    /// Forwards one already-encoded active-app frame unchanged, bypassing
-    /// decode and re-encode on the focus hot path.
-    fn forward_active_app(&self, pid: u32, frame: &[u8]) -> bool {
+    /// Forwards one already-encoded active-app or desktop frame unchanged,
+    /// bypassing decode and re-encode on the focus hot path.
+    fn forward_app_state(&self, pid: u32, topic: &str, frame: &[u8]) -> bool {
         let mut inner = self.0.lock().unwrap();
         if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
             return false;
         }
         let ok = write_host(&mut inner, frame);
-        inner.active_app.clear();
-        inner.active_app.extend_from_slice(frame);
+        let cached = if topic == "desktop" {
+            &mut inner.desktop
+        } else {
+            &mut inner.active_app
+        };
+        cached.clear();
+        cached.extend_from_slice(frame);
         ok
     }
 
@@ -255,12 +270,17 @@ impl Desks {
             let pw = libc::getpwuid(uid);
             if pw.is_null() { uid } else { (*pw).pw_gid }
         };
-        let mut child = Command::new("/proc/self/exe")
+        let mut command = Command::new("/proc/self/exe");
+        command
             .arg("desk")
             .env_clear()
             .env("PATH", "/usr/bin")
             .env("XDG_RUNTIME_DIR", &runtime)
-            .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={runtime}/bus"))
+            .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={runtime}/bus"));
+        if let Some(wayland) = wayland_display(&runtime) {
+            command.env("WAYLAND_DISPLAY", wayland);
+        }
+        let mut child = command
             .uid(uid)
             .gid(gid)
             .stdin(Stdio::piped())
@@ -280,11 +300,11 @@ impl Desks {
                 buf.extend_from_slice(&chunk[..n]);
                 loop {
                     if let Some((topic, data, len)) = underlay_proto::agent::parse_bridge_frame(&buf)
-                        && topic == "active-app"
+                        && matches!(topic, "active-app" | "desktop")
                         && data.len() <= 512
                         && std::str::from_utf8(data).is_ok()
                     {
-                        me.forward_active_app(pid, &buf[..len]);
+                        me.forward_app_state(pid, topic, &buf[..len]);
                         buf.drain(..len);
                         continue;
                     }
@@ -309,6 +329,17 @@ impl Desks {
         });
         Ok(Helper { child, stdin })
     }
+}
+
+fn wayland_display(runtime: &str) -> Option<String> {
+    let mut names: Vec<String> = std::fs::read_dir(runtime)
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("wayland-") && !n.ends_with(".lock"))
+        .collect();
+    names.sort();
+    names.into_iter().next()
 }
 
 // The helper, as the session's user.
@@ -539,13 +570,25 @@ fn write_stdout(bytes: &[u8]) {
     }
 }
 
-/// The active-app fast path: one stack buffer, one raw write, no heap.
-pub(crate) fn say_active_app(class: &str) {
-    const MAX: usize = underlay_proto::HEADER_LEN + 1 + "active-app".len() + 512;
+/// A small bridge frame for a single string field, on the stack so status
+/// updates do not allocate.
+fn say_field(topic: &str, value: &str) {
+    const MAX: usize = underlay_proto::HEADER_LEN + 1 + 32 + 512;
     let mut frame = [0u8; MAX];
-    if let Some(n) = underlay_proto::agent::encode_bridge_frame("active-app", class.as_bytes(), &mut frame) {
+    if let Some(n) = underlay_proto::agent::encode_bridge_frame(topic, value.as_bytes(), &mut frame) {
         write_stdout(&frame[..n]);
     }
+}
+
+/// The active-app fast path: one stack buffer, one raw write, no heap.
+pub(crate) fn say_active_app(class: &str) {
+    say_field("active-app", class);
+}
+
+/// The desktop the session runs, for the host's desktop-specific shortcut
+/// translations.
+pub(crate) fn say_desktop(desktop: &str) {
+    say_field("desktop", desktop);
 }
 
 /// Hears each `Notify` call on the session bus and passes it up.
@@ -706,6 +749,10 @@ fn player() -> zbus::Result<()> {
                 if let Some(level) = Level::from(&b) {
                     volume.set(level);
                 }
+                continue;
+            }
+            if b.topic == "screenshot" {
+                crate::screenshot::run(&b);
                 continue;
             }
             if b.topic != "media" {

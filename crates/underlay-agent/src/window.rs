@@ -1,13 +1,14 @@
-//! The focused app of the active desktop, for the Mac's Command-key
-//! translation. `underlay-agent desk` runs as the session's user and owns
-//! `org.underlay.Window` on the session bus; the desktops Underlay sets up
-//! push their focused window to it:
+//! The focused app and desktop of the active session, for the Mac's
+//! Command-key translation. `underlay-agent desk` runs as the session's
+//! user and owns `org.underlay.Window` on the session bus; the desktops
+//! Underlay sets up push their focused window to it:
 //!
 //! - KWin through a small script loaded with its D-Bus scripting interface;
 //! - GNOME Shell through the built-in `underlay-focus` extension.
 //!
-//! The class goes to the host as the `active-app` bridge topic. It is only
-//! an app identifier, never a window title or anything typed.
+//! The class goes to the host as the `active-app` bridge topic, and which
+//! desktop runs as `desktop`. It is only an app identifier and a desktop
+//! name, never a window title or anything typed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -93,16 +94,34 @@ fn owned(conn: &Connection, name: &str) -> bool {
 struct Desktops {
     kwin_initial: bool,
     gnome_enabled: bool,
+    reported: Option<&'static str>,
     warned_kwin: bool,
     warned_gnome: bool,
 }
 
 impl Desktops {
     fn ensure(&mut self, conn: &Connection) {
-        if owned(conn, "org.kde.KWin") {
+        let kwin = owned(conn, "org.kde.KWin");
+        let shell = owned(conn, "org.gnome.Shell");
+        let extensions = owned(conn, "org.gnome.Shell.Extensions");
+        let gnome = shell || extensions;
+        let desktop = if kwin {
+            Some("plasma")
+        } else if gnome {
+            Some("gnome")
+        } else {
+            None
+        };
+        if let Some(desktop) = desktop
+            && self.reported != Some(desktop)
+        {
+            crate::desk::say_desktop(desktop);
+            self.reported = Some(desktop);
+        }
+        if kwin {
             self.kwin(conn);
         }
-        if owned(conn, "org.gnome.Shell.Extensions") && !self.gnome_enabled {
+        if extensions && !self.gnome_enabled {
             match conn.call_method(
                 Some("org.gnome.Shell.Extensions"),
                 "/org/gnome/Shell/Extensions",

@@ -8,27 +8,46 @@ import Foundation
 struct KeyShortcuts {
     var terminal: Bool
     var sigintProne: Bool
+    var konsole: Bool
     var ghostty: Bool
     var rex: Bool
     var kwi: Bool
+    var desktop: CommandKeys.Desktop
 
     init() {
         let current = CommandKeys.current()
         terminal = current.terminal
         sigintProne = current.sigintProne
+        konsole = current.konsole
         ghostty = current.ghostty
         rex = current.rex
         kwi = current.kwi
+        desktop = current.desktop
     }
 
-    init(terminal: Bool, sigintProne: Bool = false, appClass: String = "") {
+    init(terminal: Bool, sigintProne: Bool = false, appClass: String = "",
+         desktop: CommandKeys.Desktop = .unknown) {
         self.terminal = terminal
         self.sigintProne = sigintProne
         let s = CommandKeys.normalized(appClass)
+        konsole = terminal && CommandKeys.classifyKonsole(s)
         ghostty = terminal && CommandKeys.classifyGhostty(s)
         rex = terminal && CommandKeys.classifyRex(s)
         kwi = terminal && CommandKeys.classifyKwi(s)
+        self.desktop = desktop
     }
+}
+
+/// A Mac screenshot chord's capture mode.
+enum ScreenshotTarget: String {
+    case full, area, ui
+}
+
+/// A Command-Shift-3/4/5 chord: either native desktop keys or a request for
+/// the guest's desktop screenshot tool (Plasma's Spectacle).
+enum ScreenshotAction: Equatable {
+    case keys([KeyChord])
+    case guest(ScreenshotTarget, clipboard: Bool)
 }
 
 /// A key with the modifiers it should be emitted with.
@@ -38,12 +57,21 @@ struct KeyChord: Equatable {
     var alt = false
     var shift = false
     var meta = false
+
+    /// Super alone, for Spotlight-style launchers. Code 0 emits no key.
+    static let metaTap = KeyChord(code: 0, meta: true)
 }
 
 enum CommandKeys {
+    enum Desktop: Equatable {
+        case unknown, gnome, plasma
+    }
+
     struct State {
+        var desktop: Desktop = .unknown
         var terminal = false
         var sigintProne = false
+        var konsole = false
         var ghostty = false
         var rex = false
         var kwi = false
@@ -70,19 +98,33 @@ enum CommandKeys {
     static func active(_ raw: String) {
         let s = normalized(raw)
         let terminal = classifyTerminal(s)
-        let next: State
-        if terminal {
-            next = State(
-                terminal: true,
-                sigintProne: classifySigint(s),
-                ghostty: classifyGhostty(s),
-                rex: classifyRex(s),
-                kwi: classifyKwi(s))
-        } else {
-            next = State()
+        let sigint = terminal && classifySigint(s)
+        let konsole = terminal && classifyKonsole(s)
+        let ghostty = terminal && classifyGhostty(s)
+        let rex = terminal && classifyRex(s)
+        let kwi = terminal && classifyKwi(s)
+        stateLock.lock()
+        state = State(
+            desktop: state.desktop,
+            terminal: terminal,
+            sigintProne: sigint,
+            konsole: konsole,
+            ghostty: ghostty,
+            rex: rex,
+            kwi: kwi)
+        stateLock.unlock()
+    }
+
+    /// The desktop the guest session runs, from its `desktop` bridge topic.
+    static func setDesktop(_ raw: String) {
+        let desktop: Desktop
+        switch normalized(raw) {
+        case "gnome": desktop = .gnome
+        case "plasma": desktop = .plasma
+        default: desktop = .unknown
         }
         stateLock.lock()
-        state = next
+        state.desktop = desktop
         stateLock.unlock()
     }
 
@@ -171,6 +213,10 @@ enum CommandKeys {
         classifySigint(normalized(appClass))
     }
 
+    static func classifyKonsole(_ s: String) -> Bool {
+        containsBytes(s, konsoleBytes)
+    }
+
     /// Explicit Command chords. Everything not listed is emitted as Right
     /// Control plus the key, which is what Linux apps expect as Ctrl.
     static func commandChords(linux code: UInt16, shift: Bool, option: Bool,
@@ -178,7 +224,15 @@ enum CommandKeys {
         guard !control else { return nil }
         if !option {
             if code == Evdev.space {
-                return [KeyChord(code: Evdev.space, shift: shift, meta: true)]
+                return [.metaTap]
+            }
+            if !shift, (code == Evdev.keyH || code == Evdev.keyM) {
+                // Linux has no hide-application action; both Mac hide and
+                // minimize become the desktop's minimize-window shortcut.
+                switch state.desktop {
+                case .plasma: return [KeyChord(code: Evdev.pageDown, meta: true)]
+                case .gnome, .unknown: return [KeyChord(code: Evdev.keyH, meta: true)]
+                }
             }
             // Rex and Ghostty have their own Linux split, pane and session keys.
             if state.rex {
@@ -216,11 +270,11 @@ enum CommandKeys {
             if state.kwi, code == Evdev.keyK, !shift {
                 return [KeyChord(code: Evdev.keyL, ctrl: true)]
             }
+            if state.konsole, code == Evdev.keyK, !shift {
+                return [KeyChord(code: Evdev.keyK, ctrl: true, shift: true)]
+            }
             if shift {
                 switch code {
-                case Evdev.key3: return [KeyChord(code: Evdev.printScreen, shift: true)]
-                case Evdev.key4: return [KeyChord(code: Evdev.printScreen, alt: true)]
-                case Evdev.key5: return [KeyChord(code: Evdev.printScreen)]
                 case Evdev.leftBrace: return [KeyChord(code: Evdev.pageUp, ctrl: true)]
                 case Evdev.rightBrace: return [KeyChord(code: Evdev.pageDown, ctrl: true)]
                 default: break
@@ -258,6 +312,8 @@ enum CommandKeys {
                     return [KeyChord(code: code, ctrl: true)]
                 case Evdev.keyEqual:
                     return [KeyChord(code: code, ctrl: true, shift: true)]
+                case Evdev.keyK where !shift:
+                    return [KeyChord(code: Evdev.keyL, ctrl: true)]
                 default: break
                 }
             }
@@ -270,6 +326,32 @@ enum CommandKeys {
             }
         }
         return nil
+    }
+
+    /// Mac screenshot chords: Shift-Command-3/4/5 capture the screen, an
+    /// area or open the screenshot UI; Control redirects the capture to the
+    /// clipboard. GNOME's Print/Shift-Print keys already put every capture on
+    /// the clipboard. Plasma needs Spectacle's command line for clipboard-only
+    /// captures and for its UI without an immediate shot.
+    static func screenshotAction(linux code: UInt16, shift: Bool, option: Bool,
+                                 control: Bool, state: KeyShortcuts) -> ScreenshotAction? {
+        guard shift, !option else { return nil }
+        let target: ScreenshotTarget
+        switch code {
+        case Evdev.key3: target = .full
+        case Evdev.key4: target = .area
+        case Evdev.key5: target = .ui
+        default: return nil
+        }
+        switch state.desktop {
+        case .plasma:
+            return .guest(target, clipboard: control)
+        case .gnome, .unknown:
+            switch target {
+            case .full: return .keys([KeyChord(code: Evdev.printScreen, shift: true)])
+            case .area, .ui: return .keys([KeyChord(code: Evdev.printScreen)])
+            }
+        }
     }
 
     /// Command-Tab and Command-` hold Alt on the guest until Command is

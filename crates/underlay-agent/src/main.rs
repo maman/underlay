@@ -53,6 +53,8 @@ mod power;
 #[cfg(target_os = "linux")]
 mod prefs;
 #[cfg(target_os = "linux")]
+mod screenshot;
+#[cfg(target_os = "linux")]
 mod scroll;
 #[cfg(target_os = "linux")]
 mod sessions;
