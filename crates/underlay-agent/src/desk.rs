@@ -265,10 +265,19 @@ impl Desks {
     fn spawn(&self, uid: u32) -> std::io::Result<Helper> {
         let runtime = format!("/run/user/{uid}");
         // SAFETY: getpwuid returns a pointer into static storage or null;
-        // only gid is read from it, before any other call could reuse it.
-        let gid = unsafe {
+        // its fields are copied before any other call could reuse it.
+        let (gid, home) = unsafe {
             let pw = libc::getpwuid(uid);
-            if pw.is_null() { uid } else { (*pw).pw_gid }
+            if pw.is_null() {
+                (uid, None)
+            } else {
+                let home = if (*pw).pw_dir.is_null() {
+                    None
+                } else {
+                    Some(std::ffi::CStr::from_ptr((*pw).pw_dir).to_string_lossy().into_owned())
+                };
+                ((*pw).pw_gid, home)
+            }
         };
         let mut command = Command::new("/proc/self/exe");
         command
@@ -277,6 +286,9 @@ impl Desks {
             .env("PATH", "/usr/bin")
             .env("XDG_RUNTIME_DIR", &runtime)
             .env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={runtime}/bus"));
+        if let Some(home) = home {
+            command.env("HOME", home);
+        }
         if let Some(wayland) = wayland_display(&runtime) {
             command.env("WAYLAND_DISPLAY", wayland);
         }
