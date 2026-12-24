@@ -1,6 +1,7 @@
 # System-wide Plasma defaults (/etc/xdg/kdeglobals): the Mac's SF Pro and
-# SF Mono, which 50-mac-system-font.conf resolves to the Mac's own system
-# fonts; without them Qt falls back to the usual sans-serif and monospace.
+# SF Mono, which 50-mac-system-font.conf gives to the Mac's own system
+# fonts, with bold window titles; without them Qt falls back to the usual
+# sans-serif and monospace.
 # Fonts chosen in System Settings are written to ~/.config/kdeglobals and
 # take precedence.
 [General]
@@ -11,4 +12,4 @@ smallestReadableFont=SF Pro,8,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
 toolBarFont=SF Pro,9,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
 
 [WM]
-activeFont=SF Pro,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+activeFont=SF Pro,10,-1,5,700,0,0,0,0,0,0,0,0,0,0,1
