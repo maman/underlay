@@ -2,6 +2,10 @@
 //! run Spectacle with the background and clipboard options the desktop's
 //! keybindings do not have. GNOME's own Print keys are sent by the host.
 //!
+//! The desk helper inherits `underlay-agent.service`'s `ProtectHome=read-only`
+//! mount, so Spectacle is launched through the user's systemd manager, which
+//! runs in the desktop session with a writable home for its config and files.
+//!
 //! Topics from the host are `screenshot` with two fields: `full`, `area` or
 //! `ui`, and `file` or `clipboard`.
 
@@ -32,25 +36,40 @@ pub(crate) fn args(fields: &[&str]) -> Option<Vec<&'static str>> {
     Some(args)
 }
 
-pub(crate) fn run(b: &Bridge) {
-    let fields = b.fields();
-    let Some(args) = args(&fields) else { return };
-    let mut command = Command::new("spectacle");
+fn run_command(args: &[&'static str]) -> Command {
+    let mut command = Command::new("systemd-run");
+    command.args([
+        "--user",
+        "--quiet",
+        "--no-block",
+        "--collect",
+        "--setenv=XDG_CURRENT_DESKTOP=KDE",
+        "--setenv=XDG_SESSION_TYPE=wayland",
+        "--setenv=QT_QPA_PLATFORM=wayland",
+    ]);
+    if let Ok(display) = std::env::var("WAYLAND_DISPLAY") {
+        command.arg(format!("--setenv=WAYLAND_DISPLAY={display}"));
+    }
     command
+        .arg("--")
+        .arg("spectacle")
         .args(args)
-        .env("XDG_CURRENT_DESKTOP", "KDE")
-        .env("XDG_SESSION_TYPE", "wayland")
-        .env("QT_QPA_PLATFORM", "wayland")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    match command.spawn() {
+    command
+}
+
+pub(crate) fn run(b: &Bridge) {
+    let fields = b.fields();
+    let Some(args) = args(&fields) else { return };
+    match run_command(&args).spawn() {
         Ok(mut child) => {
             let _ = std::thread::Builder::new().name("screenshot".into()).spawn(move || {
                 let _ = child.wait();
             });
         }
-        Err(e) => eprintln!("screenshot: spectacle: {e}"),
+        Err(e) => eprintln!("screenshot: systemd-run: {e}"),
     }
 }
 
@@ -60,6 +79,17 @@ mod tests {
 
     fn a(fields: &[&str]) -> Option<Vec<&'static str>> {
         args(fields)
+    }
+
+    #[test]
+    fn runs_spectacle_in_the_users_systemd_manager() {
+        let command = run_command(&["-b", "-n", "-r"]);
+        assert_eq!(command.get_program(), "systemd-run");
+        let args: Vec<_> = command.get_args().map(|a| a.to_str().unwrap()).collect();
+        assert!(args.starts_with(&["--user", "--quiet", "--no-block", "--collect"]));
+        assert!(args.contains(&"--setenv=XDG_CURRENT_DESKTOP=KDE"));
+        assert!(args.contains(&"--setenv=QT_QPA_PLATFORM=wayland"));
+        assert!(args.ends_with(&["--", "spectacle", "-b", "-n", "-r"]));
     }
 
     #[test]

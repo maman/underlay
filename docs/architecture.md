@@ -286,8 +286,11 @@ Command-Shift-3/4/5 capture the whole screen, an area or open the
 screenshot UI; adding Control copies the screenshot to the clipboard.
 GNOME uses its native Shift-Print and Print bindings (which also copy
 every capture).
-Plasma asks the desk helper to run Spectacle in the background for full or
-regional captures, with `-c` for clipboard-only results, or open its UI.
+Plasma asks the desk helper to run Spectacle through the user's systemd
+manager, since the agent service's `ProtectHome=read-only` mount otherwise
+blocks Spectacle from writing its config; it captures the full screen or a
+region in the background, with `-c` for clipboard-only results, or opens
+its UI.
 Outside terminals physical Control keeps macOS Emacs A, E, B, F, N, P, K
 and D. The guest's desk helper reports the focused app class over the
 `active-app` bridge topic and the session's desktop over `desktop`; it
