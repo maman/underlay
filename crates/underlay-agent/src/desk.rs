@@ -57,6 +57,9 @@ struct Inner {
     started: Option<Instant>,
     /// The latest of each topic from the Mac, for helpers that start later.
     latest: HashMap<String, Bridge>,
+    /// The focused app frame the helper last reported, for a host that
+    /// connects after the helper did.
+    active_app: Vec<u8>,
     host: Option<File>,
 }
 
@@ -75,6 +78,18 @@ impl Inner {
             self.started = None;
             self.login = login;
         }
+    }
+}
+
+fn write_host(inner: &mut Inner, bytes: &[u8]) -> bool {
+    match inner.host.as_mut().map(|h| h.write_all(bytes)) {
+        Some(Ok(())) => true,
+        Some(Err(e)) => {
+            eprintln!("desk: to the host: {e}");
+            inner.host = None;
+            false
+        }
+        None => false,
     }
 }
 
@@ -98,12 +113,19 @@ impl Desks {
 
     /// The host, while connected; `ready` asks the app for what it has.
     pub fn set_host(&self, host: Option<File>) {
-        let mut inner = self.0.lock().unwrap();
-        inner.host = host;
-        if inner.host.is_some() {
-            drop(inner);
-            self.to_host(Bridge::new("ready", Vec::new()));
-            self.to_host(Bridge::new("mesa", crate::mesa::version()));
+        let latest;
+        {
+            let mut inner = self.0.lock().unwrap();
+            inner.host = host;
+            latest = inner.active_app.clone();
+            if inner.host.is_none() {
+                return;
+            }
+        }
+        self.to_host(Bridge::new("ready", Vec::new()));
+        self.to_host(Bridge::new("mesa", crate::mesa::version()));
+        if !latest.is_empty() {
+            self.to_host_raw(&latest);
         }
     }
 
@@ -148,11 +170,16 @@ impl Desks {
     }
 
     fn forward(&self, helper: Option<u32>, b: Bridge) -> bool {
+        let active = helper.is_some() && b.topic == "active-app";
         let mut out = Vec::new();
         Msg::Bridge(b.clone()).encode(&mut out);
         let mut inner = self.0.lock().unwrap();
         if let Some(pid) = helper {
-            inner.refresh();
+            // The two-second scan drops the helper when the active login
+            // changes. Keep logind off the focus hot path.
+            if !active {
+                inner.refresh();
+            }
             if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
                 return false;
             }
@@ -160,15 +187,29 @@ impl Desks {
                 inner.latest.insert(b.topic.clone(), b);
             }
         }
-        match inner.host.as_mut().map(|h| h.write_all(&out)) {
-            Some(Ok(())) => true,
-            Some(Err(e)) => {
-                eprintln!("desk: to the host: {e}");
-                inner.host = None;
-                false
-            }
-            None => false,
+        if active {
+            inner.active_app.clear();
+            inner.active_app.extend_from_slice(&out);
         }
+        write_host(&mut inner, &out)
+    }
+
+    /// Forwards one already-encoded active-app frame unchanged, bypassing
+    /// decode and re-encode on the focus hot path.
+    fn forward_active_app(&self, pid: u32, frame: &[u8]) -> bool {
+        let mut inner = self.0.lock().unwrap();
+        if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
+            return false;
+        }
+        let ok = write_host(&mut inner, frame);
+        inner.active_app.clear();
+        inner.active_app.extend_from_slice(frame);
+        ok
+    }
+
+    fn to_host_raw(&self, frame: &[u8]) -> bool {
+        let mut inner = self.0.lock().unwrap();
+        write_host(&mut inner, frame)
     }
 
     fn scan(&self) {
@@ -238,6 +279,15 @@ impl Desks {
                 }
                 buf.extend_from_slice(&chunk[..n]);
                 loop {
+                    if let Some((topic, data, len)) = underlay_proto::agent::parse_bridge_frame(&buf)
+                        && topic == "active-app"
+                        && data.len() <= 512
+                        && std::str::from_utf8(data).is_ok()
+                    {
+                        me.forward_active_app(pid, &buf[..len]);
+                        buf.drain(..len);
+                        continue;
+                    }
                     match Msg::decode(&buf) {
                         Ok((m, len)) => {
                             buf.drain(..len);
@@ -458,13 +508,43 @@ impl Player {
     }
 }
 
-fn say(b: Bridge) {
+pub(crate) fn say(b: Bridge) {
     let mut out = Vec::new();
     Msg::Bridge(b).encode(&mut out);
-    let mut stdout = std::io::stdout().lock();
-    if stdout.write_all(&out).and_then(|()| stdout.flush()).is_err() {
-        // The agent is gone; so is the reason to run.
-        std::process::exit(0);
+    write_stdout(&out);
+}
+
+/// Writes the helper's binary frame to fd 1 without the extra copy through
+/// Rust's buffered stdout, still holding the stdout lock so frames never
+/// interleave.
+fn write_stdout(bytes: &[u8]) {
+    use std::os::fd::AsRawFd;
+    let stdout = std::io::stdout();
+    let _guard = stdout.lock();
+    let fd = stdout.as_raw_fd();
+    let mut off = 0;
+    while off < bytes.len() {
+        // SAFETY: bytes is valid for its length; fd 1 stays open for the helper.
+        let n = unsafe { libc::write(fd, bytes[off..].as_ptr().cast(), bytes.len() - off) };
+        if n < 0 {
+            if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                continue;
+            }
+            std::process::exit(0);
+        }
+        if n == 0 {
+            std::process::exit(0);
+        }
+        off += n as usize;
+    }
+}
+
+/// The active-app fast path: one stack buffer, one raw write, no heap.
+pub(crate) fn say_active_app(class: &str) {
+    const MAX: usize = underlay_proto::HEADER_LEN + 1 + "active-app".len() + 512;
+    let mut frame = [0u8; MAX];
+    if let Some(n) = underlay_proto::agent::encode_bridge_frame("active-app", class.as_bytes(), &mut frame) {
+        write_stdout(&frame[..n]);
     }
 }
 
@@ -657,6 +737,7 @@ pub fn main() -> ! {
             eprintln!("desk: notices: {e}");
         }
     });
+    crate::window::start();
     let code = match player() {
         Ok(()) => 0,
         Err(e) => {

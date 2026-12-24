@@ -69,6 +69,8 @@ mod usb;
 #[cfg(target_os = "linux")]
 mod volume;
 #[cfg(target_os = "linux")]
+mod window;
+#[cfg(target_os = "linux")]
 mod xselection;
 #[cfg(target_os = "linux")]
 mod suspend;

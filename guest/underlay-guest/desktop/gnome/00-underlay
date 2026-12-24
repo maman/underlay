@@ -12,6 +12,11 @@ experimental-features=['scale-monitor-framebuffer']
 [org/gnome/desktop/session]
 idle-delay=uint32 0
 
+# Underlay's focus reporter for Command-key shortcuts; the desk helper
+# enables it again when a session starts.
+[org/gnome/shell]
+enabled-extensions=['underlay-focus@underlay.local']
+
 [org/gnome/settings-daemon/plugins/power]
 sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'

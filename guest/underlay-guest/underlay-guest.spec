@@ -7,7 +7,7 @@
 
 Name: underlay-guest
 Version: 1
-Release: 48%{?dist}
+Release: 49%{?dist}
 Summary: Settings and first-boot tools for Linux running under Underlay
 License: GPL-3.0-only AND MIT AND BSD-3-Clause AND SGI-B-2.0
 URL: https://github.com/seg6/underlay
@@ -82,6 +82,9 @@ install -d %{buildroot}/etc/fonts/conf.d
 ln -s ../../../usr/share/fontconfig/conf.avail/50-apple-color-emoji.conf %{buildroot}/etc/fonts/conf.d/50-apple-color-emoji.conf
 install -Dm644 50-mac-system-font.conf %{buildroot}/usr/share/fontconfig/conf.avail/50-mac-system-font.conf
 ln -s ../../../usr/share/fontconfig/conf.avail/50-mac-system-font.conf %{buildroot}/etc/fonts/conf.d/50-mac-system-font.conf
+ext=underlay-focus@underlay.local
+install -Dm644 gnome-extensions/$ext/metadata.json %{buildroot}/usr/share/gnome-shell/extensions/$ext/metadata.json
+install -Dm644 gnome-extensions/$ext/extension.js %{buildroot}/usr/share/gnome-shell/extensions/$ext/extension.js
 install -Dm644 kdeglobals %{buildroot}/etc/xdg/kdeglobals
 install -Dm755 setup-desktop %{buildroot}/usr/lib/underlay/setup-desktop
 install -Dm755 underlay-login-pam %{buildroot}/usr/lib/underlay/underlay-login-pam
@@ -110,6 +113,8 @@ install -Dm644 underlay-session.sh %{buildroot}/etc/profile.d/underlay-session.s
 /etc/fonts/conf.d/50-apple-color-emoji.conf
 /usr/share/fontconfig/conf.avail/50-mac-system-font.conf
 /etc/fonts/conf.d/50-mac-system-font.conf
+/usr/share/gnome-shell/extensions/underlay-focus@underlay.local/metadata.json
+/usr/share/gnome-shell/extensions/underlay-focus@underlay.local/extension.js
 /etc/xdg/kdeglobals
 /usr/lib/underlay/setup-desktop
 /usr/lib/underlay/underlay-login-pam

@@ -251,6 +251,65 @@ impl Msg {
     }
 }
 
+/// Encodes one [`Msg::Bridge`] frame straight into `out`, avoiding the
+/// intermediate buffers of [`Msg::encode`]. Returns the frame's length.
+pub fn encode_bridge_frame(topic: &str, data: &[u8], out: &mut [u8]) -> Option<usize> {
+    let topic = topic.as_bytes();
+    if topic.is_empty()
+        || topic.len() > Bridge::MAX_TOPIC
+        || !topic
+            .iter()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'-')
+    {
+        return None;
+    }
+    let payload = 1 + topic.len() + data.len();
+    if payload > MAX_PAYLOAD {
+        return None;
+    }
+    let total = HEADER_LEN + payload;
+    if out.len() < total {
+        return None;
+    }
+    out[0..4].copy_from_slice(&(payload as u32).to_le_bytes());
+    out[4..6].copy_from_slice(&BRIDGE.to_le_bytes());
+    out[6..8].fill(0);
+    out[HEADER_LEN] = topic.len() as u8;
+    out[HEADER_LEN + 1..HEADER_LEN + 1 + topic.len()].copy_from_slice(topic);
+    out[HEADER_LEN + 1 + topic.len()..total].copy_from_slice(data);
+    Some(total)
+}
+
+/// Reads a complete [`Msg::Bridge`] at the front of `buf` without allocating,
+/// returning its topic, data and full frame length.
+pub fn parse_bridge_frame(buf: &[u8]) -> Option<(&str, &[u8], usize)> {
+    if buf.len() < HEADER_LEN {
+        return None;
+    }
+    let len = u32::from_le_bytes(buf[0..4].try_into().ok()?) as usize;
+    if len > MAX_PAYLOAD || len < 1 || buf.len() < HEADER_LEN + len {
+        return None;
+    }
+    let kind = u16::from_le_bytes([buf[4], buf[5]]);
+    if kind != BRIDGE {
+        return None;
+    }
+    let p = &buf[HEADER_LEN..HEADER_LEN + len];
+    let (&topic_len, rest) = p.split_first()?;
+    let topic_len = topic_len as usize;
+    if topic_len == 0 || topic_len > Bridge::MAX_TOPIC || rest.len() < topic_len {
+        return None;
+    }
+    let topic = std::str::from_utf8(&rest[..topic_len]).ok()?;
+    if !topic
+        .bytes()
+        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+    {
+        return None;
+    }
+    Some((topic, &rest[topic_len..], HEADER_LEN + len))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,6 +365,23 @@ mod tests {
             assert_eq!(Msg::decode(&buf), Ok((m, buf.len() - 2)));
             assert_eq!(Msg::decode(&buf[..buf.len() - 3]), Err(Error::Short));
         }
+    }
+
+    #[test]
+    fn bridge_fast_frame_matches_full_codec() {
+        let mut out = [0u8; 128];
+        let n = encode_bridge_frame("active-app", b"org.kde.konsole", &mut out).unwrap();
+        let mut expected = Vec::new();
+        Msg::Bridge(Bridge::new("active-app", b"org.kde.konsole".to_vec())).encode(&mut expected);
+        assert_eq!(&out[..n], expected.as_slice());
+        assert_eq!(
+            Msg::decode(&out[..n]),
+            Ok((Msg::Bridge(Bridge::new("active-app", b"org.kde.konsole".to_vec())), n))
+        );
+        let (topic, data, total) = parse_bridge_frame(&out[..n]).unwrap();
+        assert_eq!((topic, data, total), ("active-app", b"org.kde.konsole".as_slice(), n));
+        assert_eq!(parse_bridge_frame(&out[..n - 1]), None);
+        assert!(encode_bridge_frame("Bad", b"", &mut out).is_none());
     }
 
     #[test]

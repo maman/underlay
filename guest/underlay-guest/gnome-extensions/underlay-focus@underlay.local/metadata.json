@@ -1,0 +1,6 @@
+{
+  "uuid": "underlay-focus@underlay.local",
+  "name": "Underlay Focus",
+  "description": "Tells Underlay which app has focus so Command-key shortcuts reach Linux apps correctly.",
+  "shell-version": ["45", "46", "47", "48", "49", "50", "51", "52"]
+}

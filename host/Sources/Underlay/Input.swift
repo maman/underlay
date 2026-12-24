@@ -13,6 +13,21 @@ enum Evdev {
     static let absMtTouchMajor: UInt16 = 0x30, absMtTouchMinor: UInt16 = 0x31
     static let absMtTrackingID: UInt16 = 0x39
     static let btnTouch: UInt16 = 0x14a
+    static let leftCtrl: UInt16 = 29, leftShift: UInt16 = 42, leftAlt: UInt16 = 56
+    static let leftMeta: UInt16 = 125, rightCtrl: UInt16 = 97, rightMeta: UInt16 = 126
+    static let esc: UInt16 = 1, backspace: UInt16 = 14, tab: UInt16 = 15, enter: UInt16 = 28, space: UInt16 = 57
+    static let home: UInt16 = 102, end: UInt16 = 107
+    static let pageUp: UInt16 = 104, pageDown: UInt16 = 109
+    static let leftArrow: UInt16 = 105, rightArrow: UInt16 = 106
+    static let upArrow: UInt16 = 103, downArrow: UInt16 = 108
+    static let insert: UInt16 = 110, deleteForward: UInt16 = 111, printScreen: UInt16 = 99
+    static let grave: UInt16 = 41, leftBrace: UInt16 = 26, rightBrace: UInt16 = 27
+    static let keyMinus: UInt16 = 12, keyEqual: UInt16 = 13, keyDot: UInt16 = 52
+    static let key3: UInt16 = 4, key4: UInt16 = 5, key5: UInt16 = 7
+    static let keyA: UInt16 = 30, keyB: UInt16 = 48, keyC: UInt16 = 46, keyD: UInt16 = 32
+    static let keyE: UInt16 = 18, keyF: UInt16 = 33, keyI: UInt16 = 23, keyK: UInt16 = 37, keyL: UInt16 = 38
+    static let keyN: UInt16 = 49, keyO: UInt16 = 24, keyP: UInt16 = 25, keyQ: UInt16 = 16, keyS: UInt16 = 31
+    static let keyT: UInt16 = 20, keyU: UInt16 = 22, keyV: UInt16 = 47, keyW: UInt16 = 17, keyZ: UInt16 = 44
     static let report = Proto.Event(type: syn, code: 0, value: 0)
 
     /// The tool key telling a touchpad's driver how many fingers are down.
@@ -114,6 +129,27 @@ final class InputTranslator {
     /// Keys the guest has seen go down and not up.
     private var pointerButtons = Set<UInt16>()
     private var pressed = Set<UInt16>()
+    /// Focused-app state, for tests or the current guest report.
+    var shortcuts: () -> KeyShortcuts = { KeyShortcuts() }
+    /// Physical modifier keys currently down, as AppKit last reported.
+    private var shiftDown = false
+    private var controlDown = false
+    private var optionDown = false
+    /// Command is held back until a key decides whether it is an explicit
+    /// mapping or the virtual Right Control key.
+    private var commandKeys = Set<UInt16>()
+    private var commandSide: UInt16?
+    private var commandRightCtrlSent = false
+    /// Option is held back so Option-arrow and Option-delete mappings do not
+    /// leak an Alt modifier.
+    private var optionKeys = Set<UInt16>()
+    private var optionSide: UInt16?
+    private var optionAltSent = false
+    private var optionUsed = false
+    /// Physical Control keys currently down, and the Linux code each sent.
+    private var controlSent: [UInt16: UInt16] = [:]
+    /// Keys whose press we translated; their release is swallowed too.
+    private var swallowed = Set<UInt16>()
 
     init(scanout: Int, send: @escaping (UInt8, [Proto.Event]) -> Void) {
         self.scanout = scanout
@@ -138,16 +174,158 @@ final class InputTranslator {
             pointer(pointerButtons.sorted().map { .init(type: Evdev.key, code: $0, value: 0) })
             pointerButtons.removeAll()
         }
+        commandKeys.removeAll()
+        commandSide = nil
+        commandRightCtrlSent = false
+        optionKeys.removeAll()
+        optionSide = nil
+        optionAltSent = false
+        optionUsed = false
+        controlSent.removeAll()
+        swallowed.removeAll()
+        trackModifiers(shift: false, control: false, option: false)
+    }
+
+    /// Physical modifier state, as the last flagsChanged event reported.
+    func trackModifiers(shift: Bool, control: Bool, option: Bool) {
+        shiftDown = shift
+        controlDown = control
+        optionDown = option
     }
     private func pointer(_ events: [Proto.Event]) { send(Proto.pointer(scanout), events + [Evdev.report]) }
 
     func key(_ e: NSEvent, down: Bool) {
         guard !e.isARepeat else { return }
-        guard let code = Evdev.keys[e.keyCode] else {
-            if InputTranslator.log { NSLog("input: no Linux key for macOS key 0x%02x", e.keyCode) }
+        keyByMac(e.keyCode, down: down)
+    }
+
+    /// A key by its macOS code, with Mac-style Command shortcuts.
+    func keyByMac(_ macCode: UInt16, down: Bool) {
+        if !down, swallowed.remove(macCode) != nil { return }
+        if down { swallowed.remove(macCode) }
+        guard let code = Evdev.keys[macCode] else {
+            if InputTranslator.log { NSLog("input: no Linux key for macOS key 0x%02x", macCode) }
+            return
+        }
+        let state = shortcuts()
+        if !commandKeys.isEmpty {
+            if down,
+               let chords = CommandKeys.commandChords(
+                    linux: code, shift: shiftDown, option: optionDown,
+                    control: controlDown, state: state) {
+                if !optionKeys.isEmpty { optionUsed = true }
+                swallowed.insert(macCode)
+                Touch.shared.presence()
+                send(chords)
+                return
+            }
+            if down {
+                flushOption()
+                if !commandRightCtrlSent {
+                    commandRightCtrlSent = true
+                    keyboard([keyEvent(Evdev.rightCtrl, 1)])
+                }
+            }
+            key(code, down: down)
+            return
+        }
+        if !optionKeys.isEmpty {
+            if down {
+                if let chords = CommandKeys.optionChords(
+                    linux: code, shift: shiftDown, control: controlDown,
+                    terminal: state.terminal) {
+                    optionUsed = true
+                    swallowed.insert(macCode)
+                    Touch.shared.presence()
+                    send(chords)
+                    return
+                }
+                flushOption()
+            }
+            key(code, down: down)
+            return
+        }
+        if down, controlDown, !optionDown, !shiftDown,
+           let chords = CommandKeys.controlChords(linux: code, terminal: state.terminal) {
+            swallowed.insert(macCode)
+            Touch.shared.presence()
+            send(chords)
             return
         }
         key(code, down: down)
+    }
+
+    private func keyEvent(_ code: UInt16, _ value: Int32) -> Proto.Event {
+        .init(type: Evdev.key, code: code, value: value)
+    }
+
+    private func optionAltCode() -> UInt16? {
+        guard let side = optionSide else { return nil }
+        return Evdev.keys[side]
+    }
+
+    private func flushOption() {
+        guard !optionKeys.isEmpty, !optionAltSent, let alt = optionAltCode() else { return }
+        optionAltSent = true
+        optionUsed = true
+        keyboard([keyEvent(alt, 1)])
+    }
+
+    /// Sends one or more keys with exactly these modifiers, releasing and
+    /// restoring any guest modifiers that are physically held right now.
+    private func send(_ chords: [KeyChord]) {
+        guard !chords.isEmpty else { return }
+        let restoreRightCtrl = commandRightCtrlSent
+        if restoreRightCtrl {
+            commandRightCtrlSent = false
+            keyboard([keyEvent(Evdev.rightCtrl, 0)])
+        }
+        let physicalAltHeld = optionAltSent
+        let altCode = optionAltCode()
+        let wantsAlt = chords.contains { $0.alt }
+        if physicalAltHeld && !wantsAlt, let alt = altCode {
+            optionAltSent = false
+            keyboard([keyEvent(alt, 0)])
+        }
+        let physicalShiftHeld = shiftDown
+        let wantsShift = chords.contains { $0.shift }
+        if physicalShiftHeld && !wantsShift {
+            keyboard([keyEvent(Evdev.leftShift, 0)])
+        }
+        let physicalMeta = controlDown
+            ? controlSent.values.filter { $0 == Evdev.leftMeta || $0 == Evdev.rightMeta }
+            : []
+        let wantsMeta = chords.contains { $0.meta }
+        if !physicalMeta.isEmpty && !wantsMeta {
+            for code in physicalMeta { keyboard([keyEvent(code, 0)]) }
+        }
+        var events: [Proto.Event] = []
+        for chord in chords {
+            var mods: [UInt16] = []
+            if chord.meta && physicalMeta.isEmpty { mods.append(Evdev.leftMeta) }
+            if chord.ctrl { mods.append(Evdev.leftCtrl) }
+            if chord.alt && !optionAltSent { mods.append(Evdev.leftAlt) }
+            if chord.shift && !physicalShiftHeld { mods.append(Evdev.leftShift) }
+            for mod in mods { events.append(keyEvent(mod, 1)) }
+            events.append(keyEvent(chord.code, 1))
+            events.append(keyEvent(chord.code, 0))
+            for mod in mods.reversed() { events.append(keyEvent(mod, 0)) }
+        }
+        keyboard(events)
+        if physicalShiftHeld && !wantsShift {
+            keyboard([keyEvent(Evdev.leftShift, 1)])
+        }
+        if physicalAltHeld && !wantsAlt, let alt = altCode {
+            optionAltSent = true
+            keyboard([keyEvent(alt, 1)])
+        }
+        if !physicalMeta.isEmpty && !wantsMeta {
+            for code in physicalMeta { keyboard([keyEvent(code, 1)]) }
+        }
+        if restoreRightCtrl, !commandKeys.isEmpty {
+            commandRightCtrlSent = true
+            keyboard([keyEvent(Evdev.rightCtrl, 1)])
+        }
     }
 
     /// A key by its Linux code; the guest repeats held keys itself.
@@ -173,13 +351,111 @@ final class InputTranslator {
         } else {
             down = e.modifierFlags.contains(flag)
         }
+        trackModifiers(shift: e.modifierFlags.contains(.shift),
+                       control: e.modifierFlags.contains(.control),
+                       option: e.modifierFlags.contains(.option))
         if e.keyCode == 0x39 {
             // Caps Lock reports its lock state; the guest wants a key press.
-            keyboard([.init(type: Evdev.key, code: code, value: 1), Evdev.report,
-                      .init(type: Evdev.key, code: code, value: 0)])
+            keyboard([keyEvent(code, 1), Evdev.report, keyEvent(code, 0)])
             return
         }
-        keyboard([.init(type: Evdev.key, code: code, value: down ? 1 : 0)])
+        let state = shortcuts()
+        switch flag {
+        case .command:
+            commandKey(e.keyCode, down: down)
+            return
+        case .option:
+            optionKey(e.keyCode, down: down)
+            return
+        case .control:
+            controlKey(e.keyCode, down: down, terminal: state.terminal)
+            return
+        case .shift:
+            keyboard([keyEvent(code, down ? 1 : 0)])
+            return
+        default:
+            break
+        }
+        keyboard([keyEvent(code, down ? 1 : 0)])
+    }
+
+    /// Command becomes Right Control unless a key has an explicit mapping.
+    func commandKey(_ key: UInt16, down: Bool) {
+        guard Evdev.keys[key] != nil else { return }
+        if down {
+            if commandKeys.isEmpty {
+                commandSide = key
+                commandRightCtrlSent = false
+            }
+            commandKeys.insert(key)
+            return
+        }
+        guard commandKeys.remove(key) != nil else { return }
+        guard commandSide == key else { return }
+        if commandRightCtrlSent {
+            commandRightCtrlSent = false
+            keyboard([keyEvent(Evdev.rightCtrl, 0)])
+        }
+        if let next = commandKeys.first {
+            commandSide = next
+            commandRightCtrlSent = false
+        } else {
+            commandSide = nil
+            commandRightCtrlSent = false
+        }
+    }
+
+    /// Option stays pending until a key decides between Alt and an explicit
+    /// Option-arrow or Option-delete mapping.
+    func optionKey(_ key: UInt16, down: Bool) {
+        guard Evdev.keys[key] != nil else { return }
+        if down {
+            if optionKeys.isEmpty {
+                optionSide = key
+                optionAltSent = false
+                optionUsed = false
+            }
+            optionKeys.insert(key)
+            return
+        }
+        guard optionKeys.remove(key) != nil else { return }
+        guard optionSide == key else { return }
+        if optionAltSent, let alt = optionAltCode() {
+            optionAltSent = false
+            keyboard([keyEvent(alt, 0)])
+        } else if !optionUsed, optionKeys.isEmpty, let alt = optionAltCode() {
+            keyboard([keyEvent(alt, 1)])
+            keyboard([keyEvent(alt, 0)])
+        }
+        if let next = optionKeys.first {
+            optionSide = next
+            optionAltSent = false
+            optionUsed = true
+        } else {
+            optionSide = nil
+            optionAltSent = false
+            optionUsed = false
+        }
+    }
+
+    /// Outside terminals physical Control plays Super's role; in terminals
+    /// it stays Left Control so Control-C can still interrupt.
+    func controlKey(_ key: UInt16, down: Bool, terminal: Bool) {
+        if down {
+            guard controlSent[key] == nil else { return }
+            let target: UInt16
+            if terminal {
+                target = Evdev.leftCtrl
+            } else if key == 0x3E {
+                target = Evdev.rightMeta
+            } else {
+                target = Evdev.leftMeta
+            }
+            controlSent[key] = target
+            keyboard([keyEvent(target, 1)])
+        } else if let target = controlSent.removeValue(forKey: key) {
+            keyboard([keyEvent(target, 0)])
+        }
     }
 
     func move(to p: NSPoint, in rect: NSRect) {

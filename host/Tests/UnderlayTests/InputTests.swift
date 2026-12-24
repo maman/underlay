@@ -100,3 +100,319 @@ private func contact(_ id: Int, _ x: Double) -> Contact {
     #expect(KeyTap.action(trusted: true, installed: true, enabled: false) == .install)
     #expect(KeyTap.action(trusted: false, installed: true, enabled: true) == .remove)
 }
+
+private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
+    events.filter { $0.type == Evdev.key }.map { [Int($0.code), Int($0.value)] }
+}
+
+@Test func bridgeFastPathParsesActiveApp() {
+    var payload = Data([10])
+    payload.append(contentsOf: "active-app".utf8)
+    payload.append(contentsOf: "org.kde.konsole\0ignored".utf8)
+    #expect(Bridge.activeApp(payload) == "org.kde.konsole")
+
+    var empty = Data([10])
+    empty.append(contentsOf: "active-app".utf8)
+    #expect(Bridge.activeApp(empty) == "")
+
+    var other = Data([5])
+    other.append(contentsOf: "other".utf8)
+    #expect(Bridge.activeApp(other) == nil)
+}
+
+@Test func commandKeysClassifyTerminalsAndMapping() {
+    #expect(CommandKeys.isTerminal("org.kde.konsole"))
+    #expect(CommandKeys.isTerminal("konsole"))
+    #expect(CommandKeys.isTerminal("org.kde.kwi"))
+    #expect(CommandKeys.isTerminal("kwi"))
+    #expect(CommandKeys.isTerminal("org.gnome.Console"))
+    #expect(CommandKeys.isTerminal("org.gnome.Ptyxis"))
+    #expect(CommandKeys.isTerminal("org.gnome.Ptyxis.Profile"))
+    #expect(CommandKeys.isTerminal("org.gnome.Terminal"))
+    #expect(CommandKeys.isTerminal("com.mitchellh.ghostty"))
+    #expect(CommandKeys.isTerminal("ghostty-debug"))
+    #expect(CommandKeys.isTerminal("rex-linux"))
+    #expect(CommandKeys.isTerminal("com.superlogical.Rex"))
+    #expect(!CommandKeys.isTerminal("kitty"))
+    #expect(!CommandKeys.isTerminal("xfce4-terminal"))
+    #expect(!CommandKeys.isTerminal("chromium"))
+    #expect(!CommandKeys.isTerminal("org.kde.dolphin"))
+    #expect(!CommandKeys.isTerminal(""))
+    #expect(CommandKeys.isSigintProne("org.kde.konsole"))
+    #expect(CommandKeys.isSigintProne("org.gnome.Ptyxis"))
+    #expect(!CommandKeys.isSigintProne("org.gnome.Console"))
+    #expect(!CommandKeys.isSigintProne("org.kde.kwi"))
+    #expect(!CommandKeys.isSigintProne("com.mitchellh.ghostty"))
+    #expect(!CommandKeys.isSigintProne("rex-linux"))
+
+    let gui = KeyShortcuts(terminal: false)
+    let term = KeyShortcuts(terminal: true)
+    let safeTerm = KeyShortcuts(terminal: true, sigintProne: true)
+
+    #expect(CommandKeys.commandChords(linux: Evdev.keyC, shift: false, option: false,
+                                      control: false, state: gui) == nil)
+    #expect(CommandKeys.commandChords(linux: Evdev.leftArrow, shift: false, option: false,
+                                      control: false, state: gui) == [KeyChord(code: Evdev.home)])
+    #expect(CommandKeys.commandChords(linux: Evdev.upArrow, shift: true, option: false,
+                                      control: false, state: gui)
+        == [KeyChord(code: Evdev.home, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.space, shift: false, option: false,
+                                      control: false, state: gui)
+        == [KeyChord(code: Evdev.space, meta: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.leftBrace, shift: true, option: false,
+                                      control: false, state: gui)
+        == [KeyChord(code: Evdev.pageUp, ctrl: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.tab, shift: false, option: false,
+                                      control: false, state: gui)
+        == [KeyChord(code: Evdev.tab, alt: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyC, shift: false, option: false,
+                                      control: false, state: term)
+        == [KeyChord(code: Evdev.keyC, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyC, shift: false, option: false,
+                                      control: false, state: safeTerm)
+        == [KeyChord(code: Evdev.insert, ctrl: true)])
+    #expect(CommandKeys.optionChords(linux: Evdev.leftArrow, shift: true, control: false, terminal: false)
+        == [KeyChord(code: Evdev.leftArrow, ctrl: true, shift: true)])
+    #expect(CommandKeys.optionChords(linux: Evdev.backspace, shift: false, control: false, terminal: true)
+        == [KeyChord(code: Evdev.keyW, ctrl: true)])
+    #expect(CommandKeys.optionChords(linux: Evdev.deleteForward, shift: false, control: false, terminal: true)
+        == [KeyChord(code: Evdev.esc), KeyChord(code: Evdev.keyD)])
+    #expect(CommandKeys.controlChords(linux: Evdev.keyA, terminal: false) == [KeyChord(code: Evdev.home)])
+    #expect(CommandKeys.controlChords(linux: Evdev.keyK, terminal: false)
+        == [KeyChord(code: Evdev.end, shift: true), KeyChord(code: Evdev.backspace)])
+    #expect(CommandKeys.controlChords(linux: Evdev.keyA, terminal: true) == nil)
+}
+
+@Test func ghosttyAndRexTerminalOverrides() {
+    let ghostty = KeyShortcuts(terminal: true, appClass: "com.mitchellh.ghostty")
+    let rex = KeyShortcuts(terminal: true, appClass: "rex-linux")
+    let kwi = KeyShortcuts(terminal: true, appClass: "org.kde.kwi")
+    let plain = KeyShortcuts(terminal: true, appClass: "org.kde.konsole")
+
+    #expect(CommandKeys.commandChords(linux: Evdev.keyK, shift: false, option: false,
+                                      control: false, state: kwi)
+        == [KeyChord(code: Evdev.keyL, ctrl: true)])
+
+    #expect(CommandKeys.commandChords(linux: Evdev.keyEqual, shift: false, option: false,
+                                      control: false, state: ghostty)
+        == [KeyChord(code: Evdev.keyEqual, ctrl: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyEqual, shift: false, option: false,
+                                      control: false, state: plain)
+        == [KeyChord(code: Evdev.keyEqual, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyD, shift: false, option: false,
+                                      control: false, state: ghostty)
+        == [KeyChord(code: Evdev.keyO, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyD, shift: true, option: false,
+                                      control: false, state: ghostty)
+        == [KeyChord(code: Evdev.keyE, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyK, shift: false, option: false,
+                                      control: false, state: ghostty)
+        == [KeyChord(code: Evdev.keyL, ctrl: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyI, shift: false, option: true,
+                                      control: false, state: ghostty)
+        == [KeyChord(code: Evdev.keyI, ctrl: true, shift: true)])
+
+    #expect(CommandKeys.commandChords(linux: Evdev.keyD, shift: false, option: false,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.keyD, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyD, shift: true, option: false,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.keyE, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyEqual, shift: false, option: false,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.keyEqual, ctrl: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyK, shift: false, option: false,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.keyK, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.keyP, shift: false, option: false,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.keyP, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.leftBrace, shift: true, option: false,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.leftBrace, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.enter, shift: true, option: false,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.keyZ, ctrl: true, shift: true)])
+    #expect(CommandKeys.commandChords(linux: Evdev.leftArrow, shift: false, option: true,
+                                      control: false, state: rex)
+        == [KeyChord(code: Evdev.leftArrow, ctrl: true, shift: true)])
+}
+
+@Test @MainActor func commandUsesVirtualRightControl() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x08, down: true)
+    input.keyByMac(0x08, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[97, 1], [46, 1], [46, 0], [97, 0]])
+
+    events = []
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x31, down: true)
+    input.keyByMac(0x31, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[125, 1], [57, 1], [57, 0], [125, 0]])
+}
+
+@Test @MainActor func commandNavigationMapsArrowsAndSelection() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    func chord(_ mac: UInt16, expected: [[Int]]) {
+        events = []
+        input.commandKey(0x37, down: true)
+        input.keyByMac(mac, down: true)
+        input.keyByMac(mac, down: false)
+        input.commandKey(0x37, down: false)
+        #expect(keyPairs(events) == expected)
+    }
+
+    chord(0x7B, expected: [[102, 1], [102, 0]])                              // Cmd-Left: Home
+    chord(0x7C, expected: [[107, 1], [107, 0]])                              // Cmd-Right: End
+    chord(0x7E, expected: [[29, 1], [102, 1], [102, 0], [29, 0]])            // Cmd-Up: Ctrl-Home
+    chord(0x7D, expected: [[29, 1], [107, 1], [107, 0], [29, 0]])            // Cmd-Down: Ctrl-End
+    chord(0x30, expected: [[56, 1], [15, 1], [15, 0], [56, 0]])              // Cmd-Tab: Alt-Tab
+    chord(0x32, expected: [[56, 1], [41, 1], [41, 0], [56, 0]])              // Cmd-`: Alt-`
+    chord(0x33, expected: [[29, 1], [42, 1], [14, 1], [14, 0], [42, 0], [29, 0]]) // Cmd-Backspace
+    chord(0x2F, expected: [[1, 1], [1, 0]])                                  // Cmd-. : Escape
+
+    events = []
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.key(Evdev.leftShift, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x21, down: true)                                         // Shift-Cmd-[
+    input.keyByMac(0x21, down: false)
+    input.commandKey(0x37, down: false)
+    input.key(Evdev.leftShift, down: false)
+    #expect(keyPairs(events) == [[42, 1], [42, 0], [29, 1], [104, 1], [104, 0], [29, 0], [42, 1], [42, 0]])
+}
+
+@Test @MainActor func terminalCopyAndKonsolePtyxisFix() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+
+    input.shortcuts = { KeyShortcuts(terminal: true) }
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x08, down: true)
+    input.keyByMac(0x08, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[29, 1], [42, 1], [46, 1], [46, 0], [42, 0], [29, 0]])
+
+    events = []
+    input.shortcuts = { KeyShortcuts(terminal: true, sigintProne: true) }
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x08, down: true)
+    input.keyByMac(0x08, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[29, 1], [110, 1], [110, 0], [29, 0]])
+
+    events = []
+    input.shortcuts = { KeyShortcuts(terminal: true) }
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: true)
+    input.keyByMac(0x08, down: true)
+    input.keyByMac(0x08, down: false)
+    input.controlKey(0x3B, down: false, terminal: true)
+    #expect(keyPairs(events) == [[29, 1], [46, 1], [46, 0], [29, 0]])
+}
+
+@Test @MainActor func rightControlKeepsCommandControlDistinctAndMapsEmacs() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    // GUI physical Control is Super, so Command-Control-C keeps both.
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x08, down: true)
+    input.keyByMac(0x08, down: false)
+    input.commandKey(0x37, down: false)
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(keyPairs(events) == [[125, 1], [97, 1], [46, 1], [46, 0], [97, 0], [125, 0]])
+
+    // Physical Control-A in a GUI app is Emacs beginning-of-line.
+    events = []
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.keyByMac(0x00, down: true)
+    input.keyByMac(0x00, down: false)
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(keyPairs(events) == [[125, 1], [125, 0], [102, 1], [102, 0], [125, 1], [125, 0]])
+}
+
+@Test @MainActor func ghosttyInspectorDoesNotEmitOptionTap() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: true, appClass: "com.mitchellh.ghostty") }
+
+    input.trackModifiers(shift: false, control: false, option: true)
+    input.optionKey(0x3A, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x22, down: true)                                         // Option-Cmd-I
+    input.keyByMac(0x22, down: false)
+    input.commandKey(0x37, down: false)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[29, 1], [42, 1], [23, 1], [23, 0], [42, 0], [29, 0]])
+}
+
+@Test @MainActor func optionNavigationAndDeletionDoNotLeakAlt() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    input.trackModifiers(shift: false, control: false, option: true)
+    input.optionKey(0x3A, down: true)
+    input.keyByMac(0x7B, down: true)
+    input.keyByMac(0x7B, down: false)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[29, 1], [105, 1], [105, 0], [29, 0]])
+
+    events = []
+    input.shortcuts = { KeyShortcuts(terminal: true) }
+    input.optionKey(0x3A, down: true)
+    input.keyByMac(0x33, down: true)                                         // Option-Backspace
+    input.keyByMac(0x33, down: false)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[29, 1], [17, 1], [17, 0], [29, 0]])
+
+    events = []
+    input.optionKey(0x3A, down: true)
+    input.keyByMac(0x75, down: true)                                         // Option-Delete
+    input.keyByMac(0x75, down: false)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[1, 1], [1, 0], [32, 1], [32, 0]])
+}
+
+@Test @MainActor func commandCombinationsKeepOptionAndControlRoles() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    // Cmd-Option-I: Option is Alt and Command is Right Control.
+    input.trackModifiers(shift: false, control: false, option: true)
+    input.optionKey(0x3A, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x22, down: true)
+    input.keyByMac(0x22, down: false)
+    input.commandKey(0x37, down: false)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[56, 1], [97, 1], [23, 1], [23, 0], [97, 0], [56, 0]])
+
+    // Cmd-Ctrl-Option-C also translates; physical Control is Super.
+    events = []
+    input.trackModifiers(shift: false, control: true, option: true)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.optionKey(0x3A, down: true)
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x08, down: true)
+    input.keyByMac(0x08, down: false)
+    input.commandKey(0x37, down: false)
+    input.optionKey(0x3A, down: false)
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(keyPairs(events) == [[125, 1], [56, 1], [97, 1], [46, 1], [46, 0], [97, 0], [56, 0], [125, 0]])
+}

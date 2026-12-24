@@ -16,28 +16,49 @@ enum Bridge {
     // A replacement agent can answer on the same VM control socket.
     private(set) static var agentConnection: UInt64 = 0
     static var setupReply: (([String]) -> Void)?
+    private static let traceBridge = ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil
 
     static func post(_ topic: String, _ fields: [String]) {
         var p = Data([UInt8(topic.utf8.count)])
         p.append(contentsOf: topic.utf8)
         p.append(contentsOf: fields.joined(separator: "\0").utf8)
         guard p.count <= Proto.maxPayload else { return }
-        if !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic,
-           ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil {
+        if !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic, traceBridge {
             NSLog("Underlay: bridge out: %@ %@", topic, fields.joined(separator: " | "))
         }
         send(Proto.frame(.bridge, p))
     }
 
+    /// Extracts the focused app class from an `active-app` bridge payload
+    /// without building the general string-field array.
+    static func activeApp(_ payload: Data) -> String? {
+        guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n else { return nil }
+        let topicStart = payload.startIndex + 1
+        let topicEnd = topicStart + n
+        guard payload[topicStart..<topicEnd].elementsEqual("active-app".utf8) else { return nil }
+        let body = payload[topicEnd...]
+        let end = body.firstIndex(of: 0) ?? body.endIndex
+        return String(decoding: body[body.startIndex..<end], as: UTF8.self)
+    }
+
     /// A bridge frame's payload, on the control socket's thread.
     static func receive(_ payload: Data, from control: Control) {
+        if let app = activeApp(payload) {
+            if traceBridge { NSLog("Underlay: bridge: active-app %@", app) }
+            CommandKeys.active(app)
+            return
+        }
         guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n,
               let topic = String(data: payload.dropFirst().prefix(n), encoding: .utf8),
               let text = String(data: payload.dropFirst(1 + n), encoding: .utf8) else { return }
         let fields = text.components(separatedBy: "\0")
-        if !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic,
-           ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil {
+        if !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic, traceBridge {
             NSLog("Underlay: bridge: %@ %@", topic, fields.joined(separator: " | "))
+        }
+        if topic == "ready" {
+            // Keep the reset ordered before any following active-app update
+            // that the fast path applies on this same socket thread.
+            CommandKeys.reset()
         }
         DispatchQueue.main.async {
             guard control === current else { return }

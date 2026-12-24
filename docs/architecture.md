@@ -250,6 +250,31 @@ Accessibility permission, an event tap also captures system shortcuts
 such as Command-Tab, Command-Space and Mission Control, and delivers them
 to the guest. Without the permission, macOS keeps those shortcuts.
 
+Mac-style Command shortcuts use Toshy's Right-Control model: Command is
+virtualized as Right Control, and physical Control becomes Super outside
+terminals while staying Left Control in a terminal. Unmapped Command
+chords therefore reach an app as Right Control plus the key, which Linux
+treats as Control. In a terminal,
+Command is a separate Control key; its copy, paste, tab, window and
+navigation chords map to terminal actions while physical Control-C
+stays Control-C and interrupts. Konsole and Ptyxis use Control-Insert
+for Command-C because an unhandled Control-Shift-C with no selection
+falls through as SIGINT. Ghostty and Rex keep their Linux split, pane and
+font-size chords; Kwi is treated as a KDE terminal, with Command-K
+clearing like Ghostty. Shift, Option and Control compose with Command;
+Option plus Left, Right, Backspace or Delete gives word navigation or
+deletion. Command-Left/Right/Up/Down become Home, End, Control-Home and
+Control-End with Shift extending the selection; Command-Backspace,
+Tab, backtick, Shift-brackets and Shift-3/4/5 map to their matching
+actions. Outside terminals physical Control keeps macOS Emacs A, E, B,
+F, N, P, K and D. The guest's desk helper reports the focused app class
+over the `active-app` bridge topic; it reads KWin through a KWin
+scripting script and GNOME through the `underlay-focus` Shell extension.
+Both skip duplicate classes, the helper writes a stack-encoded binary
+frame, the agent forwards it unchanged, and the app updates its mapping
+state on the control thread without a main-queue hop. No per-app
+configuration lives in the guest.
+
 Media keys are sent as the XF86 keys a Linux laptop's keyboard produces.
 Brightness and keyboard backlight keys remain with macOS.
 
