@@ -150,6 +150,9 @@ final class InputTranslator {
     private var controlSent: [UInt16: UInt16] = [:]
     /// Keys whose press we translated; their release is swallowed too.
     private var swallowed = Set<UInt16>()
+    /// Switcher keys down while Command holds Alt, by macOS key code.
+    private var switcherKeys: [UInt16: UInt16] = [:]
+    private var switcherAltHeld = false
 
     init(scanout: Int, send: @escaping (UInt8, [Proto.Event]) -> Void) {
         self.scanout = scanout
@@ -183,6 +186,8 @@ final class InputTranslator {
         optionUsed = false
         controlSent.removeAll()
         swallowed.removeAll()
+        switcherKeys.removeAll()
+        switcherAltHeld = false
         trackModifiers(shift: false, control: false, option: false)
     }
 
@@ -201,6 +206,10 @@ final class InputTranslator {
 
     /// A key by its macOS code, with Mac-style Command shortcuts.
     func keyByMac(_ macCode: UInt16, down: Bool) {
+        if !down, let code = switcherKeys.removeValue(forKey: macCode) {
+            key(code, down: false)
+            return
+        }
         if !down, swallowed.remove(macCode) != nil { return }
         if down { swallowed.remove(macCode) }
         guard let code = Evdev.keys[macCode] else {
@@ -209,6 +218,13 @@ final class InputTranslator {
         }
         let state = shortcuts()
         if !commandKeys.isEmpty {
+            if down, CommandKeys.switcherKey(code, option: optionDown, control: controlDown) {
+                beginSwitcher()
+                switcherKeys[macCode] = code
+                key(code, down: true)
+                return
+            }
+            if down, switcherAltHeld { endSwitcher() }
             if down,
                let chords = CommandKeys.commandChords(
                     linux: code, shift: shiftDown, option: optionDown,
@@ -269,6 +285,22 @@ final class InputTranslator {
         optionAltSent = true
         optionUsed = true
         keyboard([keyEvent(alt, 1)])
+    }
+
+    private func beginSwitcher() {
+        if commandRightCtrlSent {
+            commandRightCtrlSent = false
+            keyboard([keyEvent(Evdev.rightCtrl, 0)])
+        }
+        guard !switcherAltHeld else { return }
+        switcherAltHeld = true
+        keyboard([keyEvent(Evdev.leftAlt, 1)])
+    }
+
+    private func endSwitcher() {
+        guard switcherAltHeld else { return }
+        switcherAltHeld = false
+        keyboard([keyEvent(Evdev.leftAlt, 0)])
     }
 
     /// Sends one or more keys with exactly these modifiers, releasing and
@@ -402,6 +434,7 @@ final class InputTranslator {
         } else {
             commandSide = nil
             commandRightCtrlSent = false
+            endSwitcher()
         }
     }
 

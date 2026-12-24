@@ -162,9 +162,12 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(CommandKeys.commandChords(linux: Evdev.leftBrace, shift: true, option: false,
                                       control: false, state: gui)
         == [KeyChord(code: Evdev.pageUp, ctrl: true)])
+    #expect(CommandKeys.switcherKey(Evdev.tab, option: false, control: false))
+    #expect(CommandKeys.switcherKey(Evdev.grave, option: false, control: false))
+    #expect(!CommandKeys.switcherKey(Evdev.tab, option: true, control: false))
+    #expect(!CommandKeys.switcherKey(Evdev.tab, option: false, control: true))
     #expect(CommandKeys.commandChords(linux: Evdev.tab, shift: false, option: false,
-                                      control: false, state: gui)
-        == [KeyChord(code: Evdev.tab, alt: true)])
+                                      control: false, state: gui) == nil)
     #expect(CommandKeys.commandChords(linux: Evdev.keyC, shift: false, option: false,
                                       control: false, state: term)
         == [KeyChord(code: Evdev.keyC, ctrl: true, shift: true)])
@@ -289,6 +292,25 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     input.commandKey(0x37, down: false)
     input.key(Evdev.leftShift, down: false)
     #expect(keyPairs(events) == [[42, 1], [42, 0], [29, 1], [104, 1], [104, 0], [29, 0], [42, 1], [42, 0]])
+}
+
+@Test @MainActor func commandTabHoldsAltUntilCommandReleases() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    input.commandKey(0x37, down: true)
+    input.keyByMac(0x30, down: true)
+    #expect(keyPairs(events) == [[56, 1], [15, 1]])
+    input.keyByMac(0x30, down: false)
+    #expect(keyPairs(events) == [[56, 1], [15, 1], [15, 0]])
+
+    events = []
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x30, down: false)
+    #expect(keyPairs(events) == [[15, 1], [15, 0]])
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[15, 1], [15, 0], [56, 0]])
 }
 
 @Test @MainActor func terminalCopyAndKonsolePtyxisFix() {

@@ -231,8 +231,6 @@ enum CommandKeys {
             case Evdev.rightArrow: return [KeyChord(code: Evdev.end, shift: shift)]
             case Evdev.upArrow: return [KeyChord(code: Evdev.home, ctrl: true, shift: shift)]
             case Evdev.downArrow: return [KeyChord(code: Evdev.end, ctrl: true, shift: shift)]
-            case Evdev.tab: return [KeyChord(code: Evdev.tab, alt: true, shift: shift)]
-            case Evdev.grave: return [KeyChord(code: Evdev.grave, alt: true, shift: shift)]
             case Evdev.backspace:
                 return state.terminal
                     ? [KeyChord(code: Evdev.keyU, ctrl: true)]
@@ -272,6 +270,12 @@ enum CommandKeys {
             }
         }
         return nil
+    }
+
+    /// Command-Tab and Command-` hold Alt on the guest until Command is
+    /// released, so Linux's app switcher stays open while Tab cycles.
+    static func switcherKey(_ code: UInt16, option: Bool, control: Bool) -> Bool {
+        !option && !control && (code == Evdev.tab || code == Evdev.grave)
     }
 
     /// Option chords that replace Alt with the Linux editing action.

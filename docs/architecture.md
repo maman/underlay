@@ -266,7 +266,9 @@ Option plus Left, Right, Backspace or Delete gives word navigation or
 deletion. Command-Left/Right/Up/Down become Home, End, Control-Home and
 Control-End with Shift extending the selection; Command-Backspace,
 Tab, backtick, Shift-brackets and Shift-3/4/5 map to their matching
-actions. Outside terminals physical Control keeps macOS Emacs A, E, B,
+actions. Command-Tab and Command-` hold Alt until Command is released,
+so Linux's switcher stays open while Tab cycles. Outside terminals
+physical Control keeps macOS Emacs A, E, B,
 F, N, P, K and D. The guest's desk helper reports the focused app class
 over the `active-app` bridge topic; it reads KWin through a KWin
 scripting script and GNOME through the `underlay-focus` Shell extension.
