@@ -1,9 +1,16 @@
 import AppKit
+import CoreGraphics
 import Testing
 @testable import Underlay
 
 private func contact(_ id: Int, _ x: Double) -> Contact {
     Contact(id: id, x: x, y: 0.5, major: 10, minor: 6)
+}
+
+private func mouseEvent(_ type: CGEventType, _ button: CGMouseButton) throws -> NSEvent {
+    let cg = try #require(CGEvent(mouseEventSource: nil, mouseType: type,
+                                  mouseCursorPosition: .zero, mouseButton: button))
+    return try #require(NSEvent(cgEvent: cg))
 }
 
 @Test @MainActor func inputStalledRawFrameReleasesDragAndFallsBackToAppKit() {
@@ -392,6 +399,66 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     input.controlKey(0x3B, down: true, terminal: false)
     input.controlKey(0x3B, down: false, terminal: false)
     #expect(keyPairs(events) == [[125, 1], [125, 0]])
+}
+
+@Test @MainActor func pointerClicksCarryCommandShiftOptionAndControlModifiers() throws {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+    let rightDown = try mouseEvent(.rightMouseDown, .right)
+    let rightUp = try mouseEvent(.rightMouseUp, .right)
+    let middleDown = try mouseEvent(.otherMouseDown, .center)
+    let middleUp = try mouseEvent(.otherMouseUp, .center)
+
+    // Cmd-Shift-right click sends Shift + RightControl + right button.
+    input.trackModifiers(shift: true, control: false, option: false)
+    input.key(Evdev.leftShift, down: true)
+    input.commandKey(0x37, down: true)
+    input.button(rightDown, down: true)
+    input.button(rightUp, down: false)
+    input.commandKey(0x37, down: false)
+    input.key(Evdev.leftShift, down: false)
+    #expect(keyPairs(events) == [[42, 1], [97, 1], [273, 1], [273, 0], [97, 0], [42, 0]])
+
+    // Cmd-Option-middle click sends Alt + RightControl + middle button.
+    events = []
+    input.trackModifiers(shift: false, control: false, option: true)
+    input.optionKey(0x3A, down: true)
+    input.commandKey(0x37, down: true)
+    input.button(middleDown, down: true)
+    input.button(middleUp, down: false)
+    input.commandKey(0x37, down: false)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[56, 1], [97, 1], [274, 1], [274, 0], [97, 0], [56, 0]])
+
+    // Option alone still flushes Alt for another right click.
+    events = []
+    input.trackModifiers(shift: false, control: false, option: true)
+    input.optionKey(0x3A, down: true)
+    input.button(rightDown, down: true)
+    input.button(rightUp, down: false)
+    input.optionKey(0x3A, down: false)
+    #expect(keyPairs(events) == [[56, 1], [273, 1], [273, 0], [56, 0]])
+}
+
+@Test @MainActor func commandClickSendsRightControlForCtrlClick() throws {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+    let down = try #require(NSEvent.mouseEvent(with: .leftMouseDown, location: .zero, modifierFlags: [.command],
+                                               timestamp: 0, windowNumber: 0, context: nil,
+                                               eventNumber: 1, clickCount: 1, pressure: 1))
+    let up = try #require(NSEvent.mouseEvent(with: .leftMouseUp, location: .zero, modifierFlags: [.command],
+                                             timestamp: 0, windowNumber: 0, context: nil,
+                                             eventNumber: 1, clickCount: 1, pressure: 1))
+
+    input.commandKey(0x37, down: true)
+    input.button(down, down: true)
+    input.button(up, down: false)
+    input.button(down, down: true)
+    input.button(up, down: false)
+    input.commandKey(0x37, down: false)
+    #expect(keyPairs(events) == [[97, 1], [272, 1], [272, 0], [272, 1], [272, 0], [97, 0]])
 }
 
 @Test @MainActor func commandHideAndMinimizeUseDesktopBindings() {

@@ -149,6 +149,7 @@ final class ScreenView: NSView {
 
     private func button(_ e: NSEvent, down: Bool) {
         if capture.on {
+            if down { input.pointerInteraction() }
             capture.button(e, down: down)
         } else {
             if down { move(e) }
@@ -170,14 +171,44 @@ final class ScreenView: NSView {
     override func otherMouseDown(with e: NSEvent) { button(e, down: true) }
     override func otherMouseUp(with e: NSEvent) { button(e, down: false) }
     override func scrollWheel(with e: NSEvent) {
-        if capture.on { capture.scroll(e) } else { input.scroll(e) }
+        if capture.on {
+            input.pointerInteraction()
+            capture.scroll(e)
+        } else {
+            input.scroll(e)
+        }
     }
 
-    override func touchesBegan(with e: NSEvent) { if capture.on { capture.touches(e, in: self) } }
-    override func touchesMoved(with e: NSEvent) { if capture.on { capture.touches(e, in: self) } }
-    override func touchesEnded(with e: NSEvent) { if capture.on { capture.touches(e, in: self) } }
-    override func touchesCancelled(with e: NSEvent) { if capture.on { capture.touches(e, in: self) } }
-    override func pressureChange(with e: NSEvent) { if capture.on { capture.pressure(e) } }
+    override func touchesBegan(with e: NSEvent) {
+        if capture.on {
+            input.pointerInteraction()
+            capture.touches(e, in: self)
+        }
+    }
+    override func touchesMoved(with e: NSEvent) {
+        if capture.on {
+            input.pointerInteraction()
+            capture.touches(e, in: self)
+        }
+    }
+    override func touchesEnded(with e: NSEvent) {
+        if capture.on {
+            input.pointerInteraction()
+            capture.touches(e, in: self)
+        }
+    }
+    override func touchesCancelled(with e: NSEvent) {
+        if capture.on {
+            input.pointerInteraction()
+            capture.touches(e, in: self)
+        }
+    }
+    override func pressureChange(with e: NSEvent) {
+        if capture.on {
+            input.pointerInteraction()
+            capture.pressure(e)
+        }
+    }
 
     // Key equivalents (Cmd+…) belong to the guest, not to a menu.
     override func performKeyEquivalent(with e: NSEvent) -> Bool {

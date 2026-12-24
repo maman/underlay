@@ -664,6 +664,18 @@ final class InputTranslator {
         }
     }
 
+    /// A pointer interaction can use Command as Ctrl: Command-click opens a
+    /// link in a new tab. Flush pending physical modifiers and send held
+    /// Command as virtual Right Control before the pointer event reaches the
+    /// guest, for every mouse button and trackpad touch.
+    func pointerInteraction() {
+        flushControl()
+        flushOption()
+        guard !commandKeys.isEmpty, !commandRightCtrlSent else { return }
+        commandRightCtrlSent = true
+        keyboard([keyEvent(Evdev.rightCtrl, 1)])
+    }
+
     func move(to p: NSPoint, in rect: NSRect) {
         guard rect.width > 0, rect.height > 0 else { return }
         let fx = min(max((p.x - rect.minX) / rect.width, 0), 1)
@@ -676,7 +688,7 @@ final class InputTranslator {
     /// make the guest take it for a joystick).
     func button(_ e: NSEvent, down: Bool) {
         guard e.buttonNumber <= 2, let code = Evdev.button(e.buttonNumber) else { return }
-        if down { flushControl() }
+        if down { pointerInteraction() }
         if down { pointerButtons.insert(code) } else if pointerButtons.remove(code) == nil { return }
         pointer([.init(type: Evdev.key, code: code, value: down ? 1 : 0)])
     }
@@ -684,7 +696,7 @@ final class InputTranslator {
     func scroll(_ e: NSEvent) {
         let events = wheel.events(e)
         if !events.isEmpty {
-            flushControl()
+            pointerInteraction()
             pointer(events)
         }
     }

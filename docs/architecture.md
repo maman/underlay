@@ -277,7 +277,12 @@ cancels it. Command-Space taps Super for GNOME's overview or Plasma's
 launcher.
 Command-H and Command-M minimize the focused window through GNOME's
 Super-H or Plasma's Meta-PageDown, since Linux has no hide-application
-action. Command-Shift-3/4/5 capture the whole screen, an area or open the
+action. Command, Option and physical Control used with any left, right or
+middle click, scroll, or trackpad touch first send Right Control, Alt and
+Super (Left Control in terminals), so Command-click is Ctrl-click (for
+example, opening a link in a new tab), Option-click is Alt-click, and all
+buttons compose with Shift.
+Command-Shift-3/4/5 capture the whole screen, an area or open the
 screenshot UI; adding Control copies the screenshot to the clipboard.
 GNOME uses its native Shift-Print and Print bindings (which also copy
 every capture).
