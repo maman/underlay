@@ -904,3 +904,24 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     input.controlKey(0x3B, down: false, terminal: false)
     #expect(keyPairs(events) == [[125, 1], [56, 1], [97, 1], [46, 1], [46, 0], [97, 0], [56, 0], [125, 0]])
 }
+
+@Test func scrollingPreservesTheExistingMachinePreference() throws {
+    let suite = UUID().uuidString
+    let defaults = try #require(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    #expect(Config.ScrollSource.read(defaults) == .mac)
+    defaults.set(false, forKey: "followScrolling")
+    #expect(Config.ScrollSource.read(defaults) == .linux)
+    defaults.set("custom", forKey: "scrollSource")
+    #expect(Config.ScrollSource.read(defaults) == .custom)
+}
+
+@Test @MainActor func macMotionScalesAcrossDisplaysWithoutMovingTheRawMouse() {
+    var mac = [Proto.Event]()
+    let capture = PointerCapture(trackpad: nil, mouse: MouseInput { _ in Issue.record("raw motion") },
+                                 mouseMac: MouseInput { mac += $0 })
+    capture.macStyle = true
+    capture.motionScale = { CGSize(width: 0.5, height: 2) }
+    capture.moved(dx: 4, dy: -3)
+    #expect(mac.filter { $0.type == Evdev.rel }.map(\.value) == [2, -6])
+}

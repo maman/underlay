@@ -46,6 +46,9 @@ final class SettingsModel: ObservableObject {
     @Published var commandInstalled = Bundled.commandInstalled
     @Published var commandFailure: String?
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
+    @Published var scrollSource = Config.scrollSource {
+        didSet { Config.scrollSource = scrollSource; onPrefs() }
+    }
     @Published var naturalTrackpad: Bool {
         didSet {
             guard naturalTrackpad != Config.naturalTrackpad else { return }
@@ -692,10 +695,21 @@ private struct DevicesSegment: View {
             }
             Separator()
             Section {
-                Row("Trackpad and mouse", note: "When Behave like the Mac is off, raw input is passed to Linux.") {
-                    Check(title: "Trackpad: natural scrolling", isOn: $model.naturalTrackpad, note: "Trackpad content follows your fingers.")
-                    Check(title: "Mouse: natural scrolling", isOn: $model.naturalMouse, note: "Wheel content follows the wheel. Off is standard scrolling.")
-                    Check(title: "Behave like the Mac", isOn: $model.macStylePointers, note: "Acceleration and momentum scrolling come from macOS. KDE Plasma only.")
+                Row("Mouse and trackpad") {
+                    Check(title: "Use Mac pointer acceleration", isOn: $model.macStylePointers,
+                          note: "Use macOS motion and momentum scrolling in full screen. Works best with KDE Plasma.")
+                }
+                Row("Scroll direction") {
+                    Picker("", selection: $model.scrollSource) {
+                        Text("Match the Mac").tag(Config.ScrollSource.mac)
+                        Text("Set in Linux").tag(Config.ScrollSource.linux)
+                        Text("Customize").tag(Config.ScrollSource.custom)
+                    }
+                    .labelsHidden().fixedSize()
+                    if model.scrollSource == .custom {
+                        Check(title: "Natural scrolling on the trackpad", isOn: $model.naturalTrackpad)
+                        Check(title: "Natural scrolling with a mouse", isOn: $model.naturalMouse)
+                    }
                 }
             }
         }

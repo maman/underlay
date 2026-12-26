@@ -23,7 +23,7 @@ image, builds the disk with Underlay's direct-boot kernel and boots it.
 |---|---|
 | Display | A Wayland desktop at the panel's native resolution and 120 Hz, paced by the Mac's vsync. External displays are supported. |
 | Graphics | Vulkan 1.4 on the Mac's GPU through Venus and KosmicKrisp, and OpenGL 4.6 through Zink. |
-| Input | Every key reaches Linux, including system shortcuts and media keys. The trackpad is passed through as a multitouch touchpad, so scrolling, tapping and gestures are handled by libinput. With *Behave like the Mac*, macOS acceleration applies. |
+| Input | Every key reaches Linux, including system shortcuts and media keys. The trackpad is passed through as a multitouch touchpad, so scrolling, tapping and gestures are handled by libinput. With *Use Mac pointer acceleration*, macOS acceleration applies. |
 | Boot | A login prompt in under a second. |
 | Hardware | Sound, the microphone, the camera, networking, the battery, the lid, sleep, the clock and the time zone. |
 | Storage | A sparse disk image that grows on demand. Optional LUKS encryption unlocked by the Mac's keychain after Touch ID, or by a passphrase. |

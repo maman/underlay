@@ -128,8 +128,6 @@ extension App: NSMenuDelegate {
             let s = SettingsWindow()
             s.model.onPrefs = { [weak self] in
                 guard let self else { return }
-                self.capture.naturalTrackpad = Config.naturalTrackpad
-                self.capture.naturalMouse = Config.naturalMouse
                 self.prefs.resend()
                 Bridge.postScrollDirection()
             }
