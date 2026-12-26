@@ -69,7 +69,10 @@ fi
 
 # Hide Noto Color Emoji whenever the converted Apple font exists (see
 # 50-apple-color-emoji.conf), and show it again once that font is gone.
-hide=/var/lib/underlay/hide-noto-color-emoji.conf
+# The file sits beside the font, where Flatpak sandboxes see it too;
+# releases before 50 kept it in /var/lib/underlay.
+hide=${dst%/*}/hide-noto-color-emoji.conf
+rm -f /var/lib/underlay/hide-noto-color-emoji.conf
 if [ -f "$dst" ]; then
     if [ ! -f "$hide" ]; then
         if ! { mkdir -p "${hide%/*}" &&
@@ -121,6 +124,19 @@ if [ "$have_fonts" = 1 ] || [ "$changed" = 1 ]; then
             echo "Could not refresh the fontconfig cache" >&2
             failed=1
         fi
+    fi
+fi
+
+# Flatpak applications read their runtime's fontconfig, not the guest's,
+# and see /usr/share/fonts at /run/host/fonts. Point them all at
+# /usr/share/fonts/underlay/fonts.conf, which adds the rules above to the
+# runtime's own; leave a FONTCONFIG_FILE someone else set alone.
+if [ -f /usr/share/fonts/underlay/fonts.conf ] && command -v flatpak >/dev/null 2>&1; then
+    want=/run/host/fonts/underlay/fonts.conf
+    have=$(flatpak override --system --show 2>/dev/null | sed -n 's/^FONTCONFIG_FILE=//p')
+    if [ -z "$have" ] && ! flatpak override --system --env=FONTCONFIG_FILE="$want"; then
+        echo "Could not give Flatpak applications the font settings" >&2
+        failed=1
     fi
 fi
 exit "$failed"

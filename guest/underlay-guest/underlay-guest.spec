@@ -7,7 +7,7 @@
 
 Name: underlay-guest
 Version: 1
-Release: 50%{?dist}
+Release: 51%{?dist}
 Summary: Settings and first-boot tools for Linux running under Underlay
 License: GPL-3.0-only AND MIT AND BSD-3-Clause AND SGI-B-2.0
 URL: https://github.com/seg6/underlay
@@ -82,6 +82,10 @@ install -d %{buildroot}/etc/fonts/conf.d
 ln -s ../../../usr/share/fontconfig/conf.avail/50-apple-color-emoji.conf %{buildroot}/etc/fonts/conf.d/50-apple-color-emoji.conf
 install -Dm644 50-mac-system-font.conf %{buildroot}/usr/share/fontconfig/conf.avail/50-mac-system-font.conf
 ln -s ../../../usr/share/fontconfig/conf.avail/50-mac-system-font.conf %{buildroot}/etc/fonts/conf.d/50-mac-system-font.conf
+# Flatpak applications see /usr/share/fonts at /run/host/fonts; mount-fonts
+# points them at this copy of the font settings.
+install -Dm644 flatpak-fonts.conf %{buildroot}/usr/share/fonts/underlay/fonts.conf
+install -Dm644 -t %{buildroot}/usr/share/fonts/underlay 50-mac-system-font.conf 50-apple-color-emoji.conf
 ext=underlay-focus@underlay.local
 install -Dm644 gnome-extensions/$ext/metadata.json %{buildroot}/usr/share/gnome-shell/extensions/$ext/metadata.json
 install -Dm644 gnome-extensions/$ext/extension.js %{buildroot}/usr/share/gnome-shell/extensions/$ext/extension.js
@@ -113,6 +117,7 @@ install -Dm644 underlay-session.sh %{buildroot}/etc/profile.d/underlay-session.s
 /etc/fonts/conf.d/50-apple-color-emoji.conf
 /usr/share/fontconfig/conf.avail/50-mac-system-font.conf
 /etc/fonts/conf.d/50-mac-system-font.conf
+/usr/share/fonts/underlay
 /usr/share/gnome-shell/extensions/underlay-focus@underlay.local/metadata.json
 /usr/share/gnome-shell/extensions/underlay-focus@underlay.local/extension.js
 /etc/xdg/kdeglobals
@@ -120,3 +125,11 @@ install -Dm644 underlay-session.sh %{buildroot}/etc/profile.d/underlay-session.s
 /usr/lib/underlay/underlay-login-pam
 /etc/profile.d/underlay-session.sh
 /usr/share/underlay/desktop
+
+%postun
+# Removing the package removes the file Flatpak applications are pointed at.
+if [ "$1" = 0 ] && command -v flatpak >/dev/null 2>&1 &&
+   flatpak override --system --show 2>/dev/null |
+       grep -qx 'FONTCONFIG_FILE=/run/host/fonts/underlay/fonts.conf'; then
+    flatpak override --system --unset-env=FONTCONFIG_FILE || :
+fi

@@ -529,7 +529,7 @@ common emoji family names, keeping the installed color and monochrome
 fonts as fallbacks and leaving the default text families alone. Konsole
 and other Qt applications request Noto Color Emoji by name, which Qt
 resolves without fontconfig's preferences, so while the converted font
-exists `mount-fonts` also writes `/var/lib/underlay/hide-noto-color-emoji.conf`,
+exists `mount-fonts` also writes `hide-noto-color-emoji.conf` beside it,
 which that configuration includes to hide Noto Color Emoji.
 macOS names its system fonts with a leading dot (`.SF NS`, `.SF NS Rounded`,
 `.SF NS Mono`), so `50-mac-system-font.conf` adds `SF Pro`,
@@ -555,6 +555,17 @@ cache once for each version of these rules. `/etc/xdg/kdeglobals` names
 SF Pro and SF Mono as Plasma's default fonts, below any choice saved in
 `~/.config/kdeglobals`. Fonts added or replaced on the Mac therefore
 appear in Linux at the next boot.
+
+Flatpak applications read their runtime's `/etc/fonts`, not the guest's,
+though they see the guest's `/usr/share/fonts` at `/run/host/fonts`. The
+package therefore installs copies of both font rule files in
+`/usr/share/fonts/underlay`, with a `fonts.conf` that runs them in the
+same place as on the guest: after the runtime's rules that add a generic
+family to a request, and before its defaults. `mount-fonts` points every
+Flatpak application at that file through `FONTCONFIG_FILE` in Flatpak's
+system-wide overrides, unless another value is already set there. The rules
+find the Mac's fonts by `/fonts/macos/` in their path so they hold under
+either prefix.
 
 ## Host and guest integration
 

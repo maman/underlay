@@ -34,6 +34,15 @@ echo "$*" >> fc-calls
 [ ! -f fail-fc-cache ] || exit 1
 MOCK
 chmod +x bin/fc-cache
+cat > bin/flatpak <<'MOCK'
+#!/bin/sh
+echo "$*" >> flatpak-calls
+case $* in
+    'override --system --show') [ ! -f overrides ] || cat overrides ;;
+    'override --system --env=FONTCONFIG_FILE='*) echo "${3#--env=}" > overrides ;;
+esac
+MOCK
+chmod +x bin/flatpak
 cat > mocks <<'MOCK'
 mountpoint() { [[ -n ${MOUNTED:-} && $2 == "$MOUNTED" ]]; }
 findmnt() { printf '%s\n' "${MOUNT_SOURCE:-}"; }
@@ -42,14 +51,20 @@ MOCK
 export PATH="$PWD/bin:$PATH"
 run() { BASH_ENV="$PWD/mocks" bash mount-fonts; }
 
+# Releases before 50 hid Noto Color Emoji from /var/lib/underlay.
+mkdir -p state && touch state/hide-noto-color-emoji.conf
 run
+[[ ! -e state/hide-noto-color-emoji.conf ]]
 [[ $(cat mount-attempts) == $'-t virtiofs -o nodev,nosuid,ro underlay-fonts-system ./fonts/macos/system\n-t virtiofs -o nodev,nosuid,ro underlay-fonts-local ./fonts/macos/local\n-t virtiofs -o nodev,nosuid,ro underlay-fonts-user ./fonts/macos/user' ]]
 [[ $(cat agent-calls) == 'apple-emoji ./fonts/macos/system/Apple Color Emoji.ttc ./fonts/apple-color-emoji/AppleColorEmoji.ttf.tmp.'* ]]
 [[ $(cat fonts/apple-color-emoji/AppleColorEmoji.ttf) == $'converted:emoji-v1' ]]
 [[ $(cat state/apple-emoji-source) == "$(stat -c '%s %Y' 'fonts/macos/system/Apple Color Emoji.ttc')" ]]
 # The first boot rescans the Mac's fonts for the scan rules.
 [[ $(cat fc-calls) == $'-sf ./fonts/macos\n-s' ]]
-grep -q '<string>Noto Color Emoji</string>' state/hide-noto-color-emoji.conf
+grep -q '<string>Noto Color Emoji</string>' fonts/apple-color-emoji/hide-noto-color-emoji.conf
+
+# Without the Flatpak copy of the font settings, Flatpak is left alone.
+[[ ! -e flatpak-calls ]]
 
 # A later boot mounts the shares again but reuses the converted font.
 run
@@ -95,12 +110,12 @@ run
 [[ $(wc -l < fc-calls) -eq $fc_before && $(wc -l < agent-calls) -eq $agent_before ]]
 [[ $(wc -l < mount-attempts) -eq $attempts_before ]]
 # The converted font from an earlier boot still hides Noto Color Emoji.
-[[ -f state/hide-noto-color-emoji.conf ]]
+[[ -f fonts/apple-color-emoji/hide-noto-color-emoji.conf ]]
 # Without it, Noto Color Emoji appears again.
 mv fonts/apple-color-emoji/AppleColorEmoji.ttf converted.saved
 mv "fonts/macos/system/Apple Color Emoji.ttc" source.saved
 run
-[[ ! -e state/hide-noto-color-emoji.conf ]]
+[[ ! -e fonts/apple-color-emoji/hide-noto-color-emoji.conf ]]
 mv converted.saved fonts/apple-color-emoji/AppleColorEmoji.ttf
 mv source.saved "fonts/macos/system/Apple Color Emoji.ttc"
 rmdir devices
@@ -119,5 +134,16 @@ attempts_before=$(wc -l < mount-attempts)
 if run; then echo "symlink accepted"; exit 1; fi
 [[ $(wc -l < mount-attempts) -eq $((attempts_before + 2)) ]]
 rm fonts/macos/user
+
+# Flatpak applications are pointed at the font settings once.
+mkdir -p fonts/underlay && touch fonts/underlay/fonts.conf
+run
+[[ $(cat overrides) == 'FONTCONFIG_FILE=/run/host/fonts/underlay/fonts.conf' ]]
+run
+[[ $(grep -c -- --env= flatpak-calls) -eq 1 ]]
+# A FONTCONFIG_FILE set by someone else stays.
+echo 'FONTCONFIG_FILE=/elsewhere.conf' > overrides
+run
+[[ $(cat overrides) == 'FONTCONFIG_FILE=/elsewhere.conf' && $(grep -c -- --env= flatpak-calls) -eq 1 ]]
 
 echo "mount-fonts tests passed"
