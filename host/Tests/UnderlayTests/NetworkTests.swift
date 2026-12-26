@@ -21,3 +21,33 @@ import Testing
     #expect(status == 0)
     #expect(LAN.interfaces(in: dir.path) == ["en4": path])
 }
+
+@Test func machinesWithoutABridgeSettingStayShared() throws {
+    // A fork machine.json from before bridging, and one an upstream build
+    // wrote with its external bridge: neither selects the bundled bridge.
+    for json in [#"{"id":"linux","name":"Linux","cpus":0,"memoryMiB":0,"diskGiB":0,"shares":[],"created":0}"#,
+                 #"{"id":"linux","name":"Linux","cpus":0,"memoryMiB":0,"diskGiB":0,"bridgeInterface":"en0","shares":[],"created":0}"#] {
+        let machine = try JSONDecoder().decode(Machine.self, from: Data(json.utf8))
+        #expect(machine.nativeBridgeInterface == nil)
+    }
+    var bridged = Machine(id: "linux", name: "Linux")
+    bridged.nativeBridgeInterface = "en1"
+    let saved = try JSONEncoder().encode(bridged)
+    #expect(try JSONDecoder().decode(Machine.self, from: saved) == bridged)
+}
+
+@MainActor @Test func changingTheBridgeRequiresRestart() {
+    let model = SettingsModel()
+    model.booted = model.machine
+    #expect(!model.needsRestart)
+    model.booted?.nativeBridgeInterface = "en9"
+    #expect(model.needsRestart)
+}
+
+@Test func interfaceLabelsKeepReadableNamesAndIdentifiers() {
+    let names = ["en0": "Wi-Fi", "en4": "Ethernet Adapter (en4)", "en5": "  "]
+    #expect(LAN.label(for: "en0", names: names) == "Wi-Fi (en0)")
+    #expect(LAN.label(for: "en4", names: names) == "Ethernet Adapter (en4)")
+    #expect(LAN.label(for: "en5", names: names) == "en5")
+    #expect(LAN.label(for: "en9", names: names) == "en9")
+}

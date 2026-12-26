@@ -13,6 +13,7 @@ struct MachineSettings: Equatable {
     var cpus = Bundled.cpus
     var memoryMiB = Bundled.memoryMiB
     var diskBytes = Bundled.diskBytes
+    var nativeBridgeInterface = Machines.current.nativeBridgeInterface
     var shares = Config.shares
 }
 
@@ -22,6 +23,13 @@ final class SettingsModel: ObservableObject {
     @Published var cpus: Double { didSet { Machines.update { $0.cpus = Int(cpus) } } }
     @Published var memoryGB: Double { didSet { Machines.update { $0.memoryMiB = Int(memoryGB) * 1024 } } }
     @Published var diskGB: Int { didSet { Machines.update { $0.diskGiB = diskGB } } }
+    /// The Mac interface Linux is bridged to; nil shares the Mac's network.
+    @Published var nativeBridgeInterface = Machines.current.nativeBridgeInterface {
+        didSet { Machines.update { $0.nativeBridgeInterface = nativeBridgeInterface } }
+    }
+    /// What can be bridged to, by BSD name, and what macOS calls each.
+    @Published var hostInterfaces = LAN.hostInterfaces
+    @Published var interfaceNames = LAN.interfaceNames
     @Published var shares: [SharedFolder] { didSet { Config.shares = shares; liveShares?.update(shares) } }
     var liveShares: LiveShares?
     @Published var clipToLinux: Bool { didSet { Config.clipboardToLinux = clipToLinux } }
@@ -135,7 +143,7 @@ final class SettingsModel: ObservableObject {
 
     var machine: MachineSettings {
         MachineSettings(cpus: Int(cpus), memoryMiB: Int(memoryGB) * 1024, diskBytes: UInt64(diskGB) << 30,
-                        shares: shares)
+                        nativeBridgeInterface: nativeBridgeInterface, shares: shares)
     }
 
     var needsRestart: Bool { booted.map { $0 != machine } ?? false }
@@ -147,6 +155,12 @@ final class SettingsModel: ObservableObject {
         Touch.shared.refreshEnrollment()
         if touchID != Touch.shared.enabled { touchID = Touch.shared.enabled }
         if tab == 6 { refreshDisplays() }
+        if tab == 0 {
+            let interfaces = LAN.hostInterfaces
+            if interfaces != hostInterfaces { hostInterfaces = interfaces }
+            let names = LAN.interfaceNames
+            if names != interfaceNames { interfaceNames = names }
+        }
         let keys = Permissions.keys
         if keys != keysAllowed { keysAllowed = keys }
         let mic = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -342,6 +356,23 @@ private struct MachineTab: View {
                         Text("\(model.diskGB) GB").monospacedDigit()
                         Stepper("Disk", value: $model.diskGB, in: model.minDiskGB...4096, step: 16).labelsHidden()
                     }
+                }
+            }
+            Separator()
+            Section {
+                Row("Network", note: model.nativeBridgeInterface == nil
+                    ? "Linux reaches the network through the Mac and cannot be reached from it."
+                    : "Linux is visible on the local network. Port forwarding is off.") {
+                    Picker("Network", selection: $model.nativeBridgeInterface) {
+                        Text("Shared with macOS").tag(String?.none)
+                        ForEach(model.hostInterfaces, id: \.self) { nic in
+                            Text("Bridged via \(LAN.label(for: nic, names: model.interfaceNames))").tag(Optional(nic))
+                        }
+                        if let nic = model.nativeBridgeInterface, !model.hostInterfaces.contains(nic) {
+                            Text("\(LAN.label(for: nic, names: model.interfaceNames)) unavailable").tag(Optional(nic))
+                        }
+                    }
+                    .labelsHidden().fixedSize()
                 }
             }
             Separator()
@@ -549,8 +580,13 @@ private struct GeneralSegment: View {
                     USBSection(socket: model.booted != nil ? Bundled.usbSocket : nil)
                 }
                 Row("Network") {
-                    Check(title: "Servers in Linux answer at localhost on the Mac", isOn: $model.forwardPorts,
-                          note: "A program listening on a port in Linux (1024 and up) is reached at localhost and the same port on this Mac, and from nowhere else. Applies at the next start of Linux.")
+                    Check(title: "Servers in Linux answer at localhost on the Mac",
+                          isOn: Binding(get: { model.forwardPorts && model.nativeBridgeInterface == nil },
+                                        set: { model.forwardPorts = $0 }),
+                          note: model.nativeBridgeInterface == nil
+                              ? "A program listening on a port in Linux (1024 and up) is reached at localhost and the same port on this Mac, and from nowhere else. Applies at the next start of Linux."
+                              : "Off while Linux is bridged to the local network (Machine). Reach its servers at its own address.")
+                        .disabled(model.nativeBridgeInterface != nil)
                 }
             }
             RestartNote(model: model)

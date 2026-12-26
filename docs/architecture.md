@@ -586,6 +586,36 @@ A program that listens only on the guest's loopback address is reached
 through a relay port that the agent opens. A port that is already in use
 on the Mac is left alone.
 
+Agent protocol 10 waits for the VMM to request `forward-v1` before it
+opens relays. When gvproxy restarts, the VMM replays its last snapshot
+on a separate worker. The agent sends a datagram to the private gateway
+to register an otherwise idle guest.
+
+In **Settings → Machine**, set **Network** to **Bridged via** a host
+interface to connect Linux directly to that LAN without sudo. Interfaces
+show their macOS names and BSD identifiers, such as **Wi-Fi (en0)**.
+Shared with macOS stays the default. Underlay's `underlay-netd` helper,
+inspired by [HanaLima](https://github.com/izawa/HanaLima), is signed with
+the virtualization entitlement. It uses macOS vmnet and a private, per-run
+socket; the LAN's DHCP server assigns the guest its address. The bridged
+NIC replaces gvproxy's, so Linux still has one wired device; its MAC is
+derived from the disk's path and differs from the shared network's.
+Support depends on the macOS version and network adapter; upstream reports
+rootless bridged mode tested on macOS 27.0.1. Some Wi-Fi networks do not
+permit additional guest addresses. If the bridge cannot start, check
+`network.log` in the Underlay logs. If traffic is slow, check `underlayd.log`
+for bridge disconnections or guest queue saturation.
+
+Bridging bypasses gvproxy. Linux gets its own LAN address, services
+listening on that interface are reachable from the LAN and localhost
+forwarding is off. The VMM waits for agent protocol 10 before connecting
+the guest to the LAN. Network changes take effect after restarting Linux.
+`underlayd --bridge-socket` also accepts an administrator's
+[socket_vmnet bridge](https://github.com/lima-vm/socket_vmnet), but the
+app does not offer one. macOS vmnet can interact with other virtualization
+software's networks; see the upstream
+[vmnet bridge conflict report](https://github.com/izawa/HanaLima/blob/main/docs/feedback/vmnet-bridge100-conflict.md).
+
 ### The `underlay` command
 
 `underlay` runs a command in the running guest from the Mac's terminal.

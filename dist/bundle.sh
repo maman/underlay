@@ -1,10 +1,10 @@
 #!/bin/bash
-# Assembles Underlay.app: the app, underlayd, gvproxy and the underlay
-# command as helpers, the vendored libraries with every non-system library
-# they load, the Vulkan driver's manifest, the Fedora image builder (kernel,
-# both initramfs images, kernel modules and tools in the guest kit) and
-# Metal shader sources to compile at start. Signed ad hoc; a release signs
-# again with a Developer ID.
+# Assembles Underlay.app: the app, underlayd, gvproxy, the vmnet bridge
+# helper (underlay-netd) and the underlay command as helpers, the vendored
+# libraries with every non-system library they load, the Vulkan driver's
+# manifest, the Fedora image builder (kernel, both initramfs images, kernel
+# modules and tools in the guest kit) and Metal shader sources to compile at
+# start. Signed ad hoc; a release signs again with a Developer ID.
 #
 #   dist/bundle.sh [-k Image -b builder.img -u unlock.img -p packages-dir]
 #                  [-s shaders-dir] [-o target/Underlay.app]
@@ -36,6 +36,7 @@ mkdir -p "$c/MacOS" "$c/Helpers" "$c/Frameworks" "$c/Resources/vulkan"
 cp "$root/host/.build/release/underlay-usb" "$c/Helpers/"
 cp "$root/host/.build/release/Underlay" "$c/MacOS/Underlay"
 cp "$root/target/release/underlayd" "$root/target/release/underlay" "$prefix/bin/gvproxy" "$c/Helpers/"
+cp "$root/host/.build/release/underlay-netd" "$c/Helpers/"
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$root/Cargo.toml" | head -1)
 cat > "$c/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -242,6 +243,7 @@ for f in "$c"/Frameworks/*.dylib "$c/Helpers/gvproxy" "$c/Helpers/underlay" "$c/
     codesign "${sign[@]}" "$f"
 done
 codesign "${sign[@]}" --entitlements "$root/dist/underlayd.entitlements" "$c/Helpers/underlayd"
+codesign "${sign[@]}" --entitlements "$root/dist/underlay-netd.entitlements" "$c/Helpers/underlay-netd"
 codesign "${sign[@]}" --entitlements "$root/dist/underlay.entitlements" "$app"
 if [ -n "$kernel" ]; then
     python3 "$root/dist/verify-bundle.py" "$app"

@@ -30,7 +30,7 @@ image, builds the disk with Underlay's direct-boot kernel and boots it.
 | Shared folders | Selected Mac folders appear in Linux under `/mnt/mac`. |
 | Fonts | The Mac's fonts appear in Linux, with Apple Color Emoji preferred and the Mac's own emoji font converted for Linux at boot. |
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
-| Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
+| Networking | A server that listens in Linux is reachable at `localhost` on the Mac, or Linux can [bridge to the LAN](docs/architecture.md#port-forwarding) without sudo. |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
 | Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
 

@@ -20,6 +20,9 @@ struct Machine: Codable, Equatable, Identifiable {
     /// 0: the app's default for this Mac.
     var cpus = 0
     var memoryMiB = 0
+    /// The Mac interface the bundled vmnet bridge joins (underlay-netd);
+    /// nil shares the Mac's network through gvproxy.
+    var nativeBridgeInterface: String?
     var diskGiB = 0
     var shares: [SharedFolder] = []
     /// Whether Linux may use the Mac's camera. Optional so a machine.json

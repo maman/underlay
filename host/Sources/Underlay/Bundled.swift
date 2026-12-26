@@ -3,6 +3,7 @@
 // network comes from the bundled gvproxy.
 //
 //   Contents/Helpers/underlayd, gvproxy
+//   Contents/Helpers/underlay-netd        an opt-in vmnet bridge to the LAN
 //   Contents/Helpers/underlay             the command for the Mac's terminal
 //                                         (crates/underlay-cli)
 //   Contents/Frameworks/*.dylib
@@ -34,6 +35,7 @@ enum Bundled {
     static weak var usbProcess: Process?
     static var usbHelper: URL { contents.appendingPathComponent("Helpers/underlay-usb") }
     static var gvproxy: URL { contents.appendingPathComponent("Helpers/gvproxy") }
+    static var bridgeHelper: URL { contents.appendingPathComponent("Helpers/underlay-netd") }
     static var command: URL { contents.appendingPathComponent("Helpers/underlay") }
     static var icd: URL { contents.appendingPathComponent("Resources/vulkan/kosmickrisp_icd.json") }
     static var kit: URL { contents.appendingPathComponent("Resources/kit") }
@@ -156,16 +158,22 @@ enum Bundled {
         }
     }
 
-    /// Starts gvproxy listening at `net.sock` in a directory of the app's
-    /// own. The same path each time, so a restarted gvproxy is found by the
-    /// VM's network device again. No port forwards unless asked for: nothing
-    /// on the Mac reaches into the guest.
-    static func startNetwork() throws -> (Process, URL) {
+    /// The network's socket, `net.sock` in a directory of the app's own:
+    /// the same path each time, so a restarted helper is found by the VM's
+    /// network device again.
+    static func networkPath() throws -> URL {
         sweepStale()
         let dir = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent("underlay-\(getpid())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
                                                 attributes: [.posixPermissions: 0o700])
-        let sock = dir.appendingPathComponent("net.sock")
+        return dir.appendingPathComponent("net.sock")
+    }
+
+    /// Starts gvproxy listening at the network's socket. No port forwards
+    /// unless asked for: nothing on the Mac reaches into the guest.
+    static func startNetwork() throws -> (Process, URL) {
+        let sock = try networkPath()
+        let dir = sock.deletingLastPathComponent()
         unlink(sock.path)
         let p = Process()
         p.executableURL = gvproxy
@@ -185,6 +193,42 @@ enum Bundled {
         guard p.isRunning, FileManager.default.fileExists(atPath: sock.path) else {
             throw NSError(domain: "Underlay", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "gvproxy did not start"])
+        }
+        return (p, sock)
+    }
+
+    /// Starts the bundled vmnet bridge (underlay-netd) on the Mac's
+    /// `interface`, listening at the network's socket. The guest then has
+    /// an address on the local network and no forwarded ports.
+    static func startBridge(_ interface: String) throws -> (Process, URL) {
+        guard LAN.hostInterfaces.contains(interface) else {
+            throw NSError(domain: "Underlay", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The interface \(interface) is unavailable for bridging."
+            ])
+        }
+        let sock = try networkPath()
+        let log = consoleLog.deletingLastPathComponent().appendingPathComponent("network.log")
+        try FileManager.default.createDirectory(at: log.deletingLastPathComponent(), withIntermediateDirectories: true)
+        FileManager.default.createFile(atPath: log.path, contents: nil)
+        let output = try FileHandle(forWritingTo: log)
+        defer { try? output.close() }
+        try output.truncate(atOffset: 0)
+        let p = Process()
+        p.executableURL = bridgeHelper
+        p.arguments = ["--socket", sock.path, "--interface", interface]
+        p.standardOutput = output
+        p.standardError = output
+        unlink(sock.path)
+        try p.run()
+        for _ in 0..<1750 where !FileManager.default.fileExists(atPath: sock.path) {
+            guard p.isRunning else { break }
+            usleep(20_000)
+        }
+        guard p.isRunning, FileManager.default.fileExists(atPath: sock.path) else {
+            if p.isRunning { p.terminate() }
+            throw NSError(domain: "Underlay", code: 1, userInfo: [
+                NSLocalizedDescriptionKey: "The bridge helper did not start. See \(log.path)."
+            ])
         }
         return (p, sock)
     }
@@ -247,10 +291,12 @@ enum Bundled {
         return (String(cString: buf) as NSString).lastPathComponent == "gvproxy"
     }
 
-    static func underlaydArguments(net: URL) -> [String] {
+    /// With `bridge`, the guest's network is that bridge's socket in place
+    /// of gvproxy's, and there is no gvproxy API to forward ports through.
+    static func underlaydArguments(net: URL, bridge: String? = nil) -> [String] {
         try? FileManager.default.createDirectory(at: consoleLog.deletingLastPathComponent(),
                                                  withIntermediateDirectories: true)
-        var args = ["--disk", disk.path, "--net", net.path, "--icd", icd.path, "--console", consoleLog.path,
+        var args = ["--disk", disk.path, bridge == nil ? "--net" : "--bridge-socket", bridge ?? net.path, "--icd", icd.path, "--console", consoleLog.path,
                     "--cpus", String(cpus), "--memory", String(memoryMiB)]
         if Config.reclaimMemory { args.append("--reclaim-memory") }
         if nestedSupported { args.append("--nested") }
@@ -274,7 +320,7 @@ enum Bundled {
         usbSocket = socket.path.utf8.count < MemoryLayout.size(ofValue: sockaddr_un().sun_path) ? socket : nil
         if let usbSocket { args += ["--usb", usbSocket.path] }
         args += Camera.shared.arguments(in: dir)
-        if Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
+        if bridge == nil, Config.forwardPorts { args += ["--forward", dir.appendingPathComponent("api.sock").path] }
         if Config.openOnMac {
             args += ["--host-open"]
             if let apps = MacApps.write(to: dir.appendingPathComponent("apps")) { args += ["--mac-apps", apps.path] }

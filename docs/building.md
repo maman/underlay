@@ -181,7 +181,7 @@ dist/dmg.sh
 The bundle contains:
 
 - the app
-- `underlayd`, `gvproxy` and the `underlay` command as helpers
+- `underlayd`, `gvproxy`, `underlay-netd` and the `underlay` command as helpers
 - the vendored libraries and every non-system library they load, with
   install names rewritten to `@rpath`
 - the Vulkan driver manifest
@@ -297,6 +297,18 @@ the disk again to ensure the builder rejects a nonblank target, then boots
 `unlock.img` with the key and with the recovery passphrase, checks that
 the root mapping and UUID are right, checks disk growth and confirms no
 credential appeared on the console.
+
+The network helper's tests exercise Ethernet stream framing without
+creating a vmnet interface or changing the Mac's network:
+
+```sh
+swift test --package-path host --filter NetdTests
+cargo test --release -p underlayd --locked -- --ignored --test-threads=1
+```
+
+`tests/platform.py --check-kit --bridge` boots a guest on an isolated
+bridged network; see [first-run verification](first-run.md#verification)
+for physical checks.
 
 To check an upgrade, boot a disposable clone twice. The test verifies
 the kit version and running agent on each boot, checks that a file
