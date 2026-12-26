@@ -87,7 +87,7 @@ struct USBSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let socket {
-                Text("Eject mounted volumes first. Run the command as an administrator in Terminal. Linux has exclusive access until you press Control-C. USB audio and video aren’t supported.")
+                Text("Unmount Mac volumes first. Review and run the command in Terminal. Eject Linux volumes before pressing Control-C to release the device. USB audio and video aren’t supported.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let failure {
                     Text(failure).foregroundStyle(.secondary)

@@ -37,6 +37,7 @@ image, builds the disk with Underlay's direct-boot kernel and boots it.
 ### Known limitations
 
 - The camera reaches Linux at 1280×720 and at most 30 frames per second.
+- [USB sharing](docs/peripherals.md) is available through the USB Devices menu and a Terminal command. USB audio and video transfers are unsupported.
 - Video decoding is not hardware accelerated.
 
 ## Requirements

@@ -25,7 +25,10 @@ extension App: NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        guard menu === statusItem?.menu else { return }
+        guard menu === statusItem?.menu else {
+            if menu.supermenu === statusItem?.menu { updateUSBMenu(menu) }
+            return
+        }
         menu.removeAllItems()
         let running = vm?.isRunning == true
         let state: String
@@ -61,6 +64,12 @@ extension App: NSMenuDelegate {
         }
         add("Restart Linux", #selector(menuRestart), "r", "arrow.clockwise")
         add("Shut Down and Quit", #selector(menuStop), "q", "power")
+        if options.bundled {
+            let usb = menu.addItem(withTitle: "USB Devices", action: nil, keyEquivalent: "")
+            usb.image = NSImage(systemSymbolName: "cable.connector", accessibilityDescription: nil)
+            usb.submenu = NSMenu()
+            usb.submenu?.delegate = self
+        }
         menu.addItem(.separator())
         add("Settings…", #selector(menuSettings), ",", "gearshape")
         if options.bundled { add("Show Logs", #selector(menuLogs), "", "doc.text") }
@@ -78,6 +87,79 @@ extension App: NSMenuDelegate {
     @objc func menuRestart() { restartGuest() }
     @objc func menuStop() { stop() }
     @objc func menuSettings() { showSettings() }
+
+    private func updateUSBMenu(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard let boot = USBAttachments.Boot.current else {
+            menu.addItem(withTitle: "Start Linux to share USB devices", action: nil, keyEquivalent: "")
+            return
+        }
+        let loading = menu.addItem(withTitle: "Looking for USB Devices…", action: nil, keyEquivalent: "")
+        Task { @MainActor in
+            let attached = await USBAttachments.attached(in: boot)
+            let choices = try? await Task.detached { try USBChoice.scan() }.value
+            guard loading.menu === menu else { return }
+            guard USBAttachments.Boot.current == boot else {
+                loading.title = "Machine changed. Reopen USB Devices."
+                return
+            }
+            menu.removeItem(loading)
+            populateUSBMenu(menu, boot: boot, choices: choices, attached: attached)
+        }
+    }
+
+    private func populateUSBMenu(_ menu: NSMenu, boot: USBAttachments.Boot, choices: [USBChoice]?,
+                                 attached: [String: Set<pid_t>]) {
+        if USBAttachments.shared.busy {
+            menu.addItem(withTitle: "Updating USB devices…", action: nil, keyEquivalent: "")
+        }
+        if choices?.isEmpty != false {
+            menu.addItem(withTitle: choices == nil ? "Couldn’t List USB Devices" : "No External USB Devices",
+                         action: nil, keyEquivalent: "")
+        }
+        for choice in choices ?? [] {
+            // Vendor, product and port distinguish identical products.
+            let identity = choice.id.prefix(18)
+            let item = menu.addItem(withTitle: "\(choice.name) (\(identity))",
+                                    action: #selector(menuToggleDevice(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = USBMenuSelection(boot: boot, choice: choice)
+            item.state = attached[choice.id] == nil ? .off : .on
+        }
+        if !attached.isEmpty {
+            menu.addItem(.separator())
+            let all = menu.addItem(withTitle: "Take Back All Devices…",
+                                   action: #selector(menuDetachDevices(_:)), keyEquivalent: "")
+            all.target = self
+            all.representedObject = boot
+        }
+    }
+
+    private struct USBMenuSelection {
+        let boot: USBAttachments.Boot
+        let choice: USBChoice
+    }
+
+    @objc func menuDetachDevices(_ item: NSMenuItem) {
+        guard let boot = item.representedObject as? USBAttachments.Boot,
+              USBAttachments.Boot.current == boot else { return }
+        Task { await USBAttachments.shared.detach(in: boot, app: self) }
+    }
+
+    @objc func menuToggleDevice(_ item: NSMenuItem) {
+        guard let selected = item.representedObject as? USBMenuSelection,
+              USBAttachments.Boot.current == selected.boot else { return }
+        let detach = item.state == .on
+        Task { @MainActor in
+            let attachments = USBAttachments.shared
+            if detach {
+                await attachments.detach(selected.choice.id, in: selected.boot, app: self)
+            } else if await USBAttachments.attached(in: selected.boot)[selected.choice.id] == nil {
+                await attachments.copyCommand(selected.choice, in: selected.boot, app: self)
+            }
+        }
+    }
+
     @objc func menuLogs() { showLogs() }
     @objc func menuHUD() { toggleHUD() }
 
