@@ -67,6 +67,13 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
 
     await_guest("test -r /mnt/mac/read/input && mountpoint -q /mnt/mac/write")
     guest("test ! -d /sys/firmware/efi")
+    names = guest("cat /sys/class/input/input*/name").stdout.splitlines()
+    # This fork's underlayd: a keyboard, an absolute pointer per display
+    # (two here) and one relative mouse; no touchpad without --touchpad.
+    for name in ("Underlay Keyboard", "Underlay Pointer 0", "Underlay Pointer 1", "Underlay Mouse"):
+        if names.count(name) != 1:
+            raise RuntimeError(f"Expected one {name} device, got {names}")
+    print("Keyboard, one pointer per display and the mouse verified", flush=True)
     actual = guest('. /etc/os-release; echo "$ID"').stdout.strip()
     if actual != args.distro and not (args.distro == "arch" and actual == "archarm"):
         raise RuntimeError(f"Expected {args.distro}, booted {actual}")
@@ -187,6 +194,9 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
         print("Guest KVM present", flush=True)
         if args.kvm_probe:
             print(guest("install -m755 /mnt/mac/read/kvm-probe /run/kvm-probe; /run/kvm-probe").stdout.strip(), flush=True)
+    if args.native_bridge:
+        await_guest("grep -Eq '^[^[:space:]]+[[:space:]]+00000000[[:space:]]' /proc/net/route")
+        print("Native vmnet bridge acquired a guest default route", flush=True)
     if lan:
         lan.verify(guest, await_guest, conn, bridge)
     if proxy:
@@ -245,6 +255,24 @@ def boot(args, reclaim, disk, cmdline, baseline):
         if args.kvm_probe:
             shutil.copyfile(args.kvm_probe, work / "read/kvm-probe")
         lan = None
+        if args.native_bridge:
+            helper = subprocess.Popen([args.native_helper, "--socket", work / "vmnet.sock",
+                                       "--interface", args.native_bridge])
+            def stop_helper():
+                helper.terminate()
+                try:
+                    helper.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    helper.kill()
+                    helper.wait()
+                    raise
+            cleanup.callback(stop_helper)
+            deadline = time.monotonic() + 35
+            while not (work / "vmnet.sock").exists():
+                if helper.poll() is not None or time.monotonic() >= deadline:
+                    raise RuntimeError("The vmnet helper did not start")
+                time.sleep(0.05)
+            cmd += ["--bridge-socket", work / "vmnet.sock"]
         if args.bridge:
             from bridge import Bridge
             lan = Bridge(work / "bridge.sock")
@@ -295,6 +323,8 @@ if __name__ == "__main__":
     parser.add_argument("--gamepads", action="store_true", help="exercise virtual pads on a guest with Python 3")
     parser.add_argument("--agent", type=Path, help="exercise a replacement Linux agent in the temporary guest")
     network = parser.add_mutually_exclusive_group()
+    network.add_argument("--native-bridge", metavar="INTERFACE", help="connect the temporary guest to the LAN via vmnet")
+    parser.add_argument("--native-helper", type=Path, default=BIN / "underlay-netd", help="signed vmnet helper")
     network.add_argument("--bridge", action="store_true", help="test DHCP, DNS, restart and localhost isolation over a private Unix socket")
     network.add_argument("--network", action="store_true", help="restart a temporary gvproxy and test port replay")
     parser.add_argument("--nested", action="store_true", help="start Linux at EL2 and verify KVM")
