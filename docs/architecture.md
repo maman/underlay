@@ -534,7 +534,8 @@ which that configuration includes to hide Noto Color Emoji.
 macOS names its system fonts with a leading dot (`.SF NS`, `.SF NS Rounded`,
 `.SF NS Mono`), so `50-mac-system-font.conf` adds `SF Pro`,
 `SF Pro Text`, `SF Pro Display`, `-apple-system`, `BlinkMacSystemFont`,
-`SF Pro Rounded` and `SF Mono` to their family names when fontconfig scans
+`SF Pro Rounded` and `SF Mono`, and `New York` and `ui-serif` for
+`.New York`, to their family names when fontconfig scans
 them. Aliases are not enough: Chromium-based browsers only accept a font
 whose own family names include the requested one, and otherwise move on
 to the next font in a page's stack. The same file corrects the Mac's
@@ -547,9 +548,10 @@ of normal-width requests for Helvetica Neue and Futura, whose heaviest
 faces are condensed, and moves condensed requests to their condensed
 faces, so both a black request and `font-stretch` pick the face CSS
 does; and sets the weights that older fonts such as Kailasa leave
-unusable. It also prefers SF Pro for `sans-serif`
-and SF Mono for `monospace`, and marks `.SF NS` sans-serif when
-fontconfig scans it, since fontconfig ranks a font's generic family
+unusable. It also prefers SF Pro for `sans-serif`,
+Times for `serif` and SF Mono for `monospace`, as browsers on macOS do,
+and marks `.SF NS` sans-serif and `.New York` serif when fontconfig scans
+them, since fontconfig ranks a font's generic family
 above weakly preferred names; `mount-fonts` rebuilds the Mac fonts'
 cache once for each version of these rules. `/etc/xdg/kdeglobals` names
 SF Pro and SF Mono as Plasma's default fonts, below any choice saved in
