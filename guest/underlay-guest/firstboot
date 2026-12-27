@@ -4,9 +4,9 @@
 # asks for it on its first run and the agent hands it over in
 # /run/underlay/account (see account.rs in underlay-agent); without one,
 # from an app that did not ask, it is asked for on the console. With the
-# account the app may name a desktop, which is set up here and now, on
-# this console (see setup-desktop). The time
-# zone is the Mac's, which the agent sets. Does nothing if an account
+# account the app may name a desktop (KDE Plasma or none for the console),
+# which is set up here and now, on this console (see setup-desktop). The
+# time zone is the Mac's, which the agent sets. Does nothing if an account
 # already exists (a development image, say).
 set -u
 done=/var/lib/underlay/user-created
@@ -94,7 +94,7 @@ autologin=0
 if [[ -r /proc/cmdline ]]; then
     read -ra args < /proc/cmdline
     for arg in "${args[@]}"; do
-        if [[ $arg =~ ^underlay[.]setup=(gnome|plasma|hyprland|none)-([01])$ ]]; then
+        if [[ $arg =~ ^underlay[.]setup=(plasma|none)-([01])$ ]]; then
             desktop=${BASH_REMATCH[1]}
             autologin=${BASH_REMATCH[2]}
             if [[ $desktop == none ]]; then desktop=; fi

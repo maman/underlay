@@ -58,13 +58,13 @@ expect_failure() {
     [[ ! -e $policy ]]
 }
 
-expect_failure ubuntu busy gnome
+expect_failure ubuntu busy plasma
 [[ ! -s calls ]]
-expect_failure ubuntu offline gnome
+expect_failure ubuntu offline plasma
 [[ $(grep -c ' update$' calls) == 3 && $(grep -c ' install ' calls) == 0 ]]
 expect_failure ubuntu failed plasma
 grep -q kubuntu-desktop calls
-expect_failure ubuntu interrupted gnome
+expect_failure ubuntu interrupted plasma
 grep -q daemon-reload calls
 
 # Simulate a hard reset. A policy left on disk allows ordinary service
@@ -72,14 +72,14 @@ grep -q daemon-reload calls
 cp saved "$policy"
 "./$policy"
 touch var/lib/dpkg/updates/0000
-run_setup ubuntu retry gnome
+run_setup ubuntu retry plasma
 [[ ! -e $policy && $(grep -c ' update$' calls) == 2 ]]
 grep -q '^dpkg .*--configure -a' calls
-grep -q ubuntu-desktop-minimal calls
+grep -q kubuntu-desktop calls
 run_setup ubuntu broken plasma
 grep -q -- '--fix-broken --no-remove' calls
-expect_failure ubuntu unrepairable gnome
-[[ $(grep -c ubuntu-desktop-minimal calls) == 0 ]]
+expect_failure ubuntu unrepairable plasma
+[[ $(grep -c kubuntu-desktop calls) == 0 ]]
 rm var/lib/dpkg/updates/0000
 run_setup debian unpacked plasma
 grep -q '^dpkg .*--configure -a' calls
@@ -88,19 +88,19 @@ rm "$source_file"
 # Neither existing service policies nor third-party sources belong to us.
 echo custom > owner
 ln -s ../../owner "$policy"
-run_setup ubuntu admin gnome
+run_setup ubuntu admin plasma
 [[ -L $policy && $(cat "$policy") == custom ]]
 rm "$policy"
 echo custom > etc/apt/sources.list.d/backports.list
-run_setup debian configured gnome
+run_setup debian configured plasma
 [[ ! -f $source_file && $(grep -c ' update$' calls) == 1 ]]
-grep -q gnome-core calls
+grep -q kde-plasma-desktop calls
 grep -q -- '-t trixie-backports' calls
 expect_failure debian mesa plasma
 [[ $(grep -c ' update$' calls) == 2 ]]
 grep -q kde-plasma-desktop calls
 grep -q trixie-backports "$source_file"
 [[ $(cat etc/apt/sources.list.d/backports.list) == custom ]]
-run_setup debian current gnome sid
+run_setup debian current plasma sid
 [[ $(grep -c trixie-backports calls) == 0 ]]
 echo "apt desktop setup tests passed"

@@ -13,7 +13,7 @@ final class LoginEnrollment {
 
     init() {
         alert.messageText = "Save your Linux login password"
-        alert.informativeText = "Save it in this Mac’s Keychain for GNOME or Plasma automatic login. " +
+        alert.informativeText = "Save it in this Mac’s Keychain for Plasma automatic login. " +
             "Underlay releases it only after Touch ID unlocks the encrypted disk. " +
             "Linux root can read it, so use a Linux-only password."
         alert.addButton(withTitle: "Save Password")

@@ -4,8 +4,8 @@
 # plain console instead, empty that file or make ~/.config/underlay/console.
 #
 # UNDERLAY_SESSION marks a login that has started it: a session may run a
-# login shell of its own to read the profile (GNOME's does), which comes
-# through here again.
+# login shell of its own to read the profile, which comes through here
+# again.
 if [ -z "${UNDERLAY_SESSION:-}${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && [ "${XDG_VTNR:-}" = 1 ] &&
    [ "$(id -u)" != 0 ] && [ -s /etc/underlay/session ] && [ ! -e "$HOME/.config/underlay/console" ]; then
     read -r _underlay_session < /etc/underlay/session

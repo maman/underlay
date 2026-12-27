@@ -330,7 +330,7 @@ mod tests {
                 name: "ada".into(),
                 password: "pw".into(),
                 autologin: false,
-                desktop: crate::Desktop::Hyprland,
+                desktop: crate::Desktop::Plasma,
                 host: "box".into(),
             }),
             Msg::Prefs(Prefs {

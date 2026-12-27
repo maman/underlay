@@ -14,8 +14,9 @@ the panel's refresh rate. macOS keeps running underneath and provides the
 drivers, the GPU and power management, and it is one keystroke away.
 
 There is nothing to install besides the app. On first launch Underlay
-asks for an account and a desktop, downloads Fedora's signed aarch64 cloud
-image, builds the disk with Underlay's direct-boot kernel and boots it.
+asks for an account, downloads Fedora's signed aarch64 cloud image, builds
+the disk with Underlay's direct-boot kernel and boots it. It sets up KDE
+Plasma on first boot.
 
 ## Features
 
@@ -43,8 +44,8 @@ image, builds the disk with Underlay's direct-boot kernel and boots it.
 
 - A Mac with Apple silicon
 - macOS 26 or later
-- A network connection for the first run, which downloads between 1 and 3 GB
-  depending on the desktop chosen
+- A network connection for the first run, which downloads Fedora's cloud
+  image and KDE Plasma's packages
 
 ## Installation
 

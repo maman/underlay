@@ -11,8 +11,9 @@ use std::path::Path;
 use underlay_proto::Account;
 
 const DIR: &str = "/run/underlay";
-/// What firstboot reads: the name, `0` or `1` for autologin, the password,
-/// a line each.
+/// What firstboot reads: the name, `0` or `1` for autologin, the desktop
+/// (`plasma` or empty for the console), the password and the host, a line
+/// each.
 const ACCOUNT: &str = "/run/underlay/account";
 /// The agent has spoken to the host this boot; firstboot stops waiting for
 /// an account a moment after.

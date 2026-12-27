@@ -29,8 +29,8 @@ enum Bridge {
         send(Proto.frame(.bridge, p))
     }
 
-    /// Extracts the first NUL-terminated field from an `active-app` or
-    /// `desktop` bridge payload without building the general string array.
+    /// Extracts the first NUL-terminated field from an `active-app` bridge
+    /// payload without building the general string array.
     private static func field(_ payload: Data, topic: String) -> String? {
         let t = Array(topic.utf8)
         guard !t.isEmpty, let n = payload.first.map(Int.init), n == t.count,
@@ -47,20 +47,11 @@ enum Bridge {
         field(payload, topic: "active-app")
     }
 
-    static func desktop(_ payload: Data) -> String? {
-        field(payload, topic: "desktop")
-    }
-
     /// A bridge frame's payload, on the control socket's thread.
     static func receive(_ payload: Data, from control: Control) {
         if let app = activeApp(payload) {
             if traceBridge { NSLog("Underlay: bridge: active-app %@", app) }
             CommandKeys.active(app)
-            return
-        }
-        if let d = desktop(payload) {
-            if traceBridge { NSLog("Underlay: bridge: desktop %@", d) }
-            CommandKeys.setDesktop(d)
             return
         }
         guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n,
@@ -109,8 +100,7 @@ enum Bridge {
 /// has not, the agent's helper holds an idle inhibitor in each session, so
 /// time spent in macOS is not counted as idle there and Linux does not dim
 /// or lock behind it: the Mac's own idle timer and lock cover the machine.
-/// Through the desktops' common interfaces, so a disk brought from
-/// elsewhere is covered as much as one the app set up.
+/// Through Plasma's idle-inhibitor interface.
 final class Focus {
     static let shared = Focus()
     private var sent: Bool?

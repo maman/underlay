@@ -12,7 +12,6 @@ struct KeyShortcuts {
     var ghostty: Bool
     var rex: Bool
     var kwi: Bool
-    var desktop: CommandKeys.Desktop
 
     init() {
         let current = CommandKeys.current()
@@ -22,11 +21,9 @@ struct KeyShortcuts {
         ghostty = current.ghostty
         rex = current.rex
         kwi = current.kwi
-        desktop = current.desktop
     }
 
-    init(terminal: Bool, sigintProne: Bool = false, appClass: String = "",
-         desktop: CommandKeys.Desktop = .unknown) {
+    init(terminal: Bool, sigintProne: Bool = false, appClass: String = "") {
         self.terminal = terminal
         self.sigintProne = sigintProne
         let s = CommandKeys.normalized(appClass)
@@ -34,7 +31,6 @@ struct KeyShortcuts {
         ghostty = terminal && CommandKeys.classifyGhostty(s)
         rex = terminal && CommandKeys.classifyRex(s)
         kwi = terminal && CommandKeys.classifyKwi(s)
-        self.desktop = desktop
     }
 }
 
@@ -43,11 +39,10 @@ enum ScreenshotTarget: String {
     case full, area, ui
 }
 
-/// A Command-Shift-3/4/5 chord: either native desktop keys or a request for
-/// the guest's desktop screenshot tool (Plasma's Spectacle).
-enum ScreenshotAction: Equatable {
-    case keys([KeyChord])
-    case guest(ScreenshotTarget, clipboard: Bool)
+/// A Command-Shift-3/4/5 chord, sent to Plasma's Spectacle.
+struct ScreenshotAction: Equatable {
+    var target: ScreenshotTarget
+    var clipboard: Bool
 }
 
 /// A key with the modifiers it should be emitted with.
@@ -63,12 +58,7 @@ struct KeyChord: Equatable {
 }
 
 enum CommandKeys {
-    enum Desktop: Equatable {
-        case unknown, gnome, plasma
-    }
-
     struct State {
-        var desktop: Desktop = .unknown
         var terminal = false
         var sigintProne = false
         var konsole = false
@@ -104,27 +94,8 @@ enum CommandKeys {
         let rex = terminal && classifyRex(s)
         let kwi = terminal && classifyKwi(s)
         stateLock.lock()
-        state = State(
-            desktop: state.desktop,
-            terminal: terminal,
-            sigintProne: sigint,
-            konsole: konsole,
-            ghostty: ghostty,
-            rex: rex,
-            kwi: kwi)
-        stateLock.unlock()
-    }
-
-    /// The desktop the guest session runs, from its `desktop` bridge topic.
-    static func setDesktop(_ raw: String) {
-        let desktop: Desktop
-        switch normalized(raw) {
-        case "gnome": desktop = .gnome
-        case "plasma": desktop = .plasma
-        default: desktop = .unknown
-        }
-        stateLock.lock()
-        state.desktop = desktop
+        state = State(terminal: terminal, sigintProne: sigint, konsole: konsole,
+                      ghostty: ghostty, rex: rex, kwi: kwi)
         stateLock.unlock()
     }
 
@@ -228,11 +199,8 @@ enum CommandKeys {
             }
             if !shift, (code == Evdev.keyH || code == Evdev.keyM) {
                 // Linux has no hide-application action; both Mac hide and
-                // minimize become the desktop's minimize-window shortcut.
-                switch state.desktop {
-                case .plasma: return [KeyChord(code: Evdev.pageDown, meta: true)]
-                case .gnome, .unknown: return [KeyChord(code: Evdev.keyH, meta: true)]
-                }
+                // minimize become Plasma's minimize-window shortcut.
+                return [KeyChord(code: Evdev.pageDown, meta: true)]
             }
             // Rex and Ghostty have their own Linux split, pane and session keys.
             if state.rex {
@@ -329,12 +297,11 @@ enum CommandKeys {
     }
 
     /// Mac screenshot chords: Shift-Command-3/4/5 capture the screen, an
-    /// area or open the screenshot UI; Control redirects the capture to the
-    /// clipboard. GNOME's Print/Shift-Print keys already put every capture on
-    /// the clipboard. Plasma needs Spectacle's command line for clipboard-only
+    /// area or open Spectacle's UI; Control redirects the capture to the
+    /// clipboard. Plasma needs Spectacle's command line for clipboard-only
     /// captures and for its UI without an immediate shot.
     static func screenshotAction(linux code: UInt16, shift: Bool, option: Bool,
-                                 control: Bool, state: KeyShortcuts) -> ScreenshotAction? {
+                                 control: Bool) -> ScreenshotAction? {
         guard shift, !option else { return nil }
         let target: ScreenshotTarget
         switch code {
@@ -343,15 +310,7 @@ enum CommandKeys {
         case Evdev.key5: target = .ui
         default: return nil
         }
-        switch state.desktop {
-        case .plasma:
-            return .guest(target, clipboard: control)
-        case .gnome, .unknown:
-            switch target {
-            case .full: return .keys([KeyChord(code: Evdev.printScreen, shift: true)])
-            case .area, .ui: return .keys([KeyChord(code: Evdev.printScreen)])
-            }
-        }
+        return ScreenshotAction(target: target, clipboard: control)
     }
 
     /// Command-Tab and Command-` hold Alt on the guest until Command is

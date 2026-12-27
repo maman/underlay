@@ -3,14 +3,11 @@
 //! The time zone is the system's, set through systemd-timedated as
 //! `timedatectl set-timezone` would, so desktops hear of the change.
 //!
-//! Scrolling belongs to each compositor, which sets libinput's natural
-//! scrolling from its own configuration. Every two seconds the agent looks
-//! at the compositors running and sets theirs to the Mac's, trackpads and
-//! mice alike: Hyprland through its socket (checked each time, so a
-//! configuration reload does not undo it), sway through its IPC once per
-//! instance, KWin and GNOME through the session bus, as the session's user
-//! (`underlay-agent scroll`), once per session bus. Others keep their own
-//! setting.
+//! Scrolling belongs to KWin, which sets libinput's natural scrolling from
+//! its own configuration. Every two seconds the agent looks at the session
+//! buses and sets KWin's to the Mac's, trackpads and mice alike, through
+//! the session bus as the session's user (`underlay-agent scroll`), once
+//! per session bus.
 //!
 //! Plasma keeps a panel on the screen it was made on and hides it while
 //! that screen is away, which here is whenever a display goes to macOS:
@@ -24,9 +21,7 @@
 //! trackpad, passed through raw, keeps the desktop's own.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -36,20 +31,14 @@ use underlay_proto::Prefs;
 
 const SCAN: Duration = Duration::from_secs(2);
 const ZONEINFO: &str = "/usr/share/zoneinfo";
-/// Between tries at a session bus with no desktop we know, which may yet
-/// start one.
+/// Between tries at a session bus with no KWin yet, which may yet start.
 const ASK_AGAIN: Duration = Duration::from_secs(10);
 
 #[derive(Default)]
 struct Inner {
     prefs: Option<Prefs>,
-    /// sway sockets already told, with what.
-    sway: HashMap<PathBuf, Option<bool>>,
-    /// Hyprland sockets whose mouse is flat already.
-    hyprland: Vec<PathBuf>,
     /// Session buses already told, with what, by the socket's inode (a new
-    /// login makes a new one); or when one with no desktop we know was
-    /// last asked.
+    /// login makes a new one); or when one with no KWin was last asked.
     buses: HashMap<PathBuf, (u64, Option<bool>)>,
     asked: HashMap<PathBuf, Instant>,
     /// The connected outputs, and since when they are these.
@@ -87,23 +76,6 @@ impl Follow {
     fn scroll(&self) {
         let mut inner = self.0.lock().unwrap();
         let natural = inner.prefs.as_ref().and_then(|p| p.natural_scroll);
-        let hyprland = hyprland_sockets();
-        inner.hyprland.retain(|s| hyprland.contains(s));
-        for sock in hyprland {
-            if let Some(natural) = natural {
-                hyprland_scroll(&sock, natural);
-            }
-            if !inner.hyprland.contains(&sock) && hyprland_flat_mouse(&sock) {
-                inner.hyprland.push(sock);
-            }
-        }
-        let sway = sway_sockets();
-        inner.sway.retain(|s, _| sway.contains(s));
-        for sock in sway {
-            if inner.sway.get(&sock) != Some(&natural) && sway_scroll(&sock, natural) {
-                inner.sway.insert(sock, natural);
-            }
-        }
         for (bus, uid, inode) in session_buses() {
             if inner.buses.get(&bus) == Some(&(inode, natural))
                 || inner.asked.get(&bus).is_some_and(|t| t.elapsed() < ASK_AGAIN)
@@ -184,29 +156,6 @@ fn set_timezone(tz: &str) {
     }
 }
 
-/// Each running Hyprland's request socket, `/run/user/UID/hypr/SIG/`.
-fn hyprland_sockets() -> Vec<PathBuf> {
-    let mut out = Vec::new();
-    for user in read_dir("/run/user") {
-        for inst in read_dir(user.join("hypr")) {
-            let sock = inst.join(".socket.sock");
-            if sock.exists() {
-                out.push(sock);
-            }
-        }
-    }
-    out
-}
-
-/// Each running sway's IPC socket, `/run/user/UID/sway-ipc.UID.PID.sock`.
-fn sway_sockets() -> Vec<PathBuf> {
-    read_dir("/run/user")
-        .into_iter()
-        .flat_map(read_dir)
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("sway-ipc.")))
-        .collect()
-}
-
 /// Each user's session bus, `/run/user/UID/bus`, with the user and the
 /// socket's inode.
 fn session_buses() -> Vec<(PathBuf, u32, u64)> {
@@ -221,8 +170,8 @@ fn session_buses() -> Vec<(PathBuf, u32, u64)> {
         .collect()
 }
 
-/// KWin and GNOME, told as the session's user; false when the session has
-/// neither (yet), or could not be asked.
+/// KWin, told as the session's user; false when the session has no KWin
+/// (yet), or could not be asked.
 fn bus_scroll(bus: &Path, uid: u32, natural: Option<bool>) -> bool {
     let natural = match natural {
         Some(true) => "true",
@@ -261,74 +210,4 @@ fn as_user(bus: &Path, uid: u32, args: &[&str]) -> Option<i32> {
 
 fn read_dir(dir: impl AsRef<Path>) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map_or_else(|_| Vec::new(), |d| d.flatten().map(|e| e.path()).collect())
-}
-
-/// One request on a Hyprland socket, which answers and closes.
-fn hyprland(sock: &Path, req: &str) -> Option<String> {
-    let mut s = UnixStream::connect(sock).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(1))).ok()?;
-    s.write_all(req.as_bytes()).ok()?;
-    let mut out = String::new();
-    s.read_to_string(&mut out).ok()?;
-    Some(out)
-}
-
-fn hyprland_scroll(sock: &Path, natural: bool) {
-    // "bool: true" from Lua configuration, "int: 1" from the older.
-    let want = [format!("bool: {natural}"), format!("int: {}", natural as u8)];
-    let options = ["input:touchpad:natural_scroll", "input:natural_scroll"];
-    let set = |o: &str| {
-        hyprland(sock, &format!("getoption {o}")).is_some_and(|r| r.lines().next().is_some_and(|l| want.iter().any(|w| w == l)))
-    };
-    if options.iter().all(|o| set(o)) {
-        return;
-    }
-    // Lua configuration (0.55 and later) takes eval; the older keyword.
-    let lua = format!("eval hl.config({{ input = {{ natural_scroll = {natural}, touchpad = {{ natural_scroll = {natural} }} }} }})");
-    if hyprland(sock, &lua).as_deref() != Some("ok") {
-        for o in options {
-            hyprland(sock, &format!("keyword {o} {natural}"));
-        }
-    }
-    eprintln!("natural scrolling {natural} in Hyprland at {}", sock.display());
-}
-
-/// Hyprland's name for Underlay Mouse: lower case, spaces as dashes.
-const HYPRLAND_MOUSE: &str = "underlay-mouse";
-
-/// Once per Hyprland: a configuration reload sets the mouse back.
-fn hyprland_flat_mouse(sock: &Path) -> bool {
-    let lua = format!("eval hl.device({{ name = \"{HYPRLAND_MOUSE}\", accel_profile = \"flat\" }})");
-    let told = hyprland(sock, &lua).as_deref() == Some("ok")
-        || hyprland(sock, &format!("keyword device[{HYPRLAND_MOUSE}]:accel_profile flat")).as_deref() == Some("ok");
-    if told {
-        eprintln!("mouse flat in Hyprland at {}", sock.display());
-    }
-    told
-}
-
-/// sway's IPC: "i3-ipc", u32 length, u32 type, payload; RUN_COMMAND is 0.
-fn sway_scroll(sock: &Path, natural: Option<bool>) -> bool {
-    let mut cmd = "input type:pointer accel_profile flat".to_owned();
-    if let Some(natural) = natural {
-        let state = if natural { "enabled" } else { "disabled" };
-        cmd += &format!("; input type:touchpad natural_scroll {state}; input type:pointer natural_scroll {state}");
-    }
-    let mut msg = b"i3-ipc".to_vec();
-    msg.extend_from_slice(&(cmd.len() as u32).to_ne_bytes());
-    msg.extend_from_slice(&0u32.to_ne_bytes());
-    msg.extend_from_slice(cmd.as_bytes());
-    let told = UnixStream::connect(sock).and_then(|mut s| {
-        s.set_read_timeout(Some(Duration::from_secs(1)))?;
-        s.write_all(&msg)?;
-        let mut header = [0; 14];
-        s.read_exact(&mut header)
-    });
-    match told {
-        Ok(()) => {
-            eprintln!("natural scrolling {natural:?}, mouse flat, in sway at {}", sock.display());
-            true
-        }
-        Err(_) => false,
-    }
 }

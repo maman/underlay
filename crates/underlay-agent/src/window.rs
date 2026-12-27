@@ -1,14 +1,10 @@
-//! The focused app and desktop of the active session, for the Mac's
-//! Command-key translation. `underlay-agent desk` runs as the session's
-//! user and owns `org.underlay.Window` on the session bus; the desktops
-//! Underlay sets up push their focused window to it:
+//! The focused app of the active session, for the Mac's Command-key
+//! translation. `underlay-agent desk` runs as the session's user and owns
+//! `org.underlay.Window` on the session bus; KWin pushes its focused window
+//! to it through a small script loaded with its D-Bus scripting interface.
 //!
-//! - KWin through a small script loaded with its D-Bus scripting interface;
-//! - GNOME Shell through the built-in `underlay-focus` extension.
-//!
-//! The class goes to the host as the `active-app` bridge topic, and which
-//! desktop runs as `desktop`. It is only an app identifier and a desktop
-//! name, never a window title or anything typed.
+//! The class goes to the host as the `active-app` bridge topic. It is only
+//! an app identifier, never a window title or anything typed.
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -19,7 +15,6 @@ use zbus::interface;
 const SERVICE: &str = "org.underlay.Window";
 const PATH: &str = "/org/underlay/Window";
 const KWIN_SCRIPT: &str = "underlay-window";
-const GNOME_EXTENSION: &str = "underlay-focus@underlay.local";
 const RETRY: Duration = Duration::from_secs(5);
 
 static LAST: Mutex<Option<String>> = Mutex::new(None);
@@ -50,9 +45,9 @@ pub fn start() {
             }
         };
         eprintln!("window: reporting the focused app");
-        let mut desktop = Desktops::default();
+        let mut kwin = KWin::default();
         loop {
-            desktop.ensure(&conn);
+            kwin.ensure(&conn);
             std::thread::sleep(RETRY);
         }
     });
@@ -91,90 +86,47 @@ fn owned(conn: &Connection, name: &str) -> bool {
 }
 
 #[derive(Default)]
-struct Desktops {
-    kwin_initial: bool,
-    gnome_enabled: bool,
-    reported: Option<&'static str>,
-    warned_kwin: bool,
-    warned_gnome: bool,
+struct KWin {
+    loaded: bool,
+    warned: bool,
 }
 
-impl Desktops {
+impl KWin {
     fn ensure(&mut self, conn: &Connection) {
-        let kwin = owned(conn, "org.kde.KWin");
-        let shell = owned(conn, "org.gnome.Shell");
-        let extensions = owned(conn, "org.gnome.Shell.Extensions");
-        let gnome = shell || extensions;
-        let desktop = if kwin {
-            Some("plasma")
-        } else if gnome {
-            Some("gnome")
-        } else {
-            None
-        };
-        if let Some(desktop) = desktop
-            && self.reported != Some(desktop)
-        {
-            crate::desk::say_desktop(desktop);
-            self.reported = Some(desktop);
+        if !owned(conn, "org.kde.KWin") {
+            return;
         }
-        if kwin {
-            self.kwin(conn);
-        }
-        if extensions && !self.gnome_enabled {
-            match conn.call_method(
-                Some("org.gnome.Shell.Extensions"),
-                "/org/gnome/Shell/Extensions",
-                Some("org.gnome.Shell.Extensions"),
-                "EnableExtension",
-                &(GNOME_EXTENSION,),
-            ) {
-                Ok(_) => {
-                    self.gnome_enabled = true;
-                    eprintln!("window: GNOME focus reporting enabled");
-                }
-                Err(e) => {
-                    if !self.warned_gnome {
-                        eprintln!("window: enabling {GNOME_EXTENSION}: {e}");
-                        self.warned_gnome = true;
-                    }
-                }
-            }
-        }
-    }
-
-    fn kwin(&mut self, conn: &Connection) {
         match kwin_loaded(conn) {
             Ok(false) => {
-                self.kwin_initial = false;
+                self.loaded = false;
                 if let Err(e) = kwin_load(conn, &runtime().join("underlay-window-kwin.js"), true) {
-                    if !self.warned_kwin {
+                    if !self.warned {
                         eprintln!("window: loading the KWin script: {e}");
-                        self.warned_kwin = true;
+                        self.warned = true;
                     }
                     return;
                 }
-                self.kwin_initial = true;
+                self.loaded = true;
                 eprintln!("window: KWin focus reporting enabled");
             }
-            Ok(true) if !self.kwin_initial => {
+            Ok(true) if !self.loaded => {
                 // KWin already runs the script from an earlier helper. Ask it
                 // once for the window that is focused now.
                 match kwin_load(conn, &runtime().join("underlay-window-once.js"), false) {
-                    Ok(()) => self.kwin_initial = true,
+                    Ok(()) => self.loaded = true,
                     Err(e) => {
-                        if !self.warned_kwin {
+                        if !self.warned {
                             eprintln!("window: asking KWin for the focused window: {e}");
-                            self.warned_kwin = true;
+                            self.warned = true;
                         }
                     }
                 }
             }
             Ok(true) => {}
             Err(e) => {
-                if !self.warned_kwin {
+                if !self.warned {
                     eprintln!("window: reading KWin's script state: {e}");
-                    self.warned_kwin = true;
+                    self.warned = true;
                 }
             }
         }

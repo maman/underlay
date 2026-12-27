@@ -86,7 +86,7 @@ enum Suite {
     /// vkcube's cadence on screen.
     Gpu {
         /// Command that runs a command line in the guest, e.g.
-        /// "ssh -p 2222 root@127.0.0.1"; the guest needs a Hyprland session.
+        /// "ssh -p 2222 root@127.0.0.1"; the guest needs a Plasma session.
         #[arg(long)]
         guest: String,
         /// Seconds to record vkcube.
