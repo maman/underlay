@@ -150,7 +150,7 @@ User=$user
 Session=plasma.desktop
 Relogin=false
 CONF
-        /usr/lib/underlay/underlay-login-pam "$user" "$uid" plasma 1
+        /usr/lib/underlay/underlay-login-pam "$user" "$uid" 1
         test -f /etc/pam.d/plasmalogin-autologin
         test -f /etc/systemd/system/plasmalogin.service.d/50-underlay-login.conf
         systemctl --root=/ enable plasmalogin.service

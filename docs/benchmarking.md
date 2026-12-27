@@ -115,8 +115,8 @@ discarded.
 ./target/release/underlay-bench gpu --guest "ssh guest"
 ```
 
-`--guest` is a command that runs its arguments inside the guest. A
-Hyprland session must be running there.
+`--guest` is a command that runs its arguments inside the guest. A Plasma
+session must be running there.
 
 ### Camera
 

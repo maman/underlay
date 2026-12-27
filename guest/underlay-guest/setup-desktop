@@ -1,27 +1,28 @@
 #!/bin/bash
-# Sets a new guest up with a desktop, as the app's first run asked:
+# Sets a new guest up with KDE Plasma, as the app's first run asked:
 #
-#   setup-desktop hyprland|plasma|gnome USER
+#   setup-desktop plasma USER
 #
-# Installs what a laptop is expected to have whatever the desktop (a sound
-# server and rtkit, which gives its threads their priority, NetworkManager,
-# fonts, a browser), the desktop itself, and a starting configuration for
-# USER where the desktop's own defaults do not fit this machine. On Arch
-# the desktop is a small set of packages chosen here; elsewhere it is the
-# distribution's own choice of them (Fedora's groups, Ubuntu's and
-# Debian's desktop packages), and Hyprland is offered on Arch alone. Then the first console's
-# login starts the desktop (/etc/profile.d/underlay-session.sh), or for
-# GNOME its display manager does.
+# Installs what a laptop is expected to have (a sound server and rtkit,
+# which gives its threads their priority, NetworkManager, fonts, a
+# browser), KDE Plasma itself, and a starting configuration for USER where
+# Plasma's own defaults do not fit this machine. On Arch the desktop is a
+# small set of packages chosen here; elsewhere it is the distribution's own
+# choice of them (Fedora's group, Ubuntu's and Debian's desktop packages).
+# Then the first console's login starts Plasma
+# (/etc/profile.d/underlay-session.sh), or Plasma Login Manager does.
 #
 # Run by firstboot on the first console, where its progress shows; can be
-# run again by hand, as root, to finish a set-up the network interrupted
-# or to add a second desktop. A file USER already has is left alone.
+# run again by hand, as root, to finish a set-up the network interrupted.
+# A file USER already has is left alone.
 set -u
 desktop=${1:-}
 user=${2:-}
 share=/usr/share/underlay/desktop
 home=$(getent passwd "$user" | cut -d: -f6)
 [[ -n $home ]] || { echo "setup-desktop: no user $user" >&2; exit 2; }
+[[ $desktop == plasma ]] || { echo "setup-desktop: only KDE Plasma is supported" >&2; exit 2; }
+title="KDE Plasma"
 
 # The distribution decides the packages and how they are installed; the
 # rest is the same everywhere.
@@ -35,12 +36,6 @@ elif grep -qs -- "--autologin $user " /etc/systemd/system/getty@tty1.service.d/5
 elif [[ $desktop == plasma ]] && grep -qxF "User=$user" /etc/plasmalogin.conf.d/90-underlay-autologin.conf 2>/dev/null; then
     automatic=true
 fi
-case $desktop in
-    hyprland) title="Hyprland" ;;
-    plasma) title="KDE Plasma" ;;
-    gnome) title="GNOME" ;;
-    *) echo "setup-desktop: hyprland, plasma or gnome" >&2; exit 2 ;;
-esac
 
 # What a login on the first console runs to start Plasma: the helper that
 # gives it a session bus, wherever the distribution keeps it.
@@ -129,20 +124,9 @@ case $distro in
         mirror=arch-linux-repo.drzee.net
         packages=(pipewire pipewire-pulse pipewire-alsa wireplumber rtkit networkmanager
                   noto-fonts noto-fonts-emoji ttf-jetbrains-mono xdg-user-dirs chromium)
-        case $desktop in
-            hyprland)
-                packages+=(hyprland xdg-desktop-portal-hyprland xdg-desktop-portal-gtk kitty fuzzel waybar mako
-                           polkit-gnome grim slurp wl-clipboard brightnessctl nautilus libnotify) ;;
-            plasma)
-                packages+=(plasma-desktop plasma-nm plasma-pa kscreen konsole dolphin ark spectacle
-                           breeze-gtk kde-gtk-config xdg-desktop-portal-kde plasma-systemmonitor kwalletmanager)
-                "$automatic" || packages+=(plasma-login-manager) ;;
-            gnome)
-                # With its display manager: GNOME's shell starts only in a session
-                # logind knows as graphical, which a login on the console is not.
-                packages+=(gnome-shell gnome-session gdm gnome-control-center gnome-console nautilus gnome-keyring
-                           gnome-text-editor gnome-backgrounds xdg-desktop-portal-gnome xdg-user-dirs-gtk) ;;
-        esac
+        packages+=(plasma-desktop plasma-nm plasma-pa kscreen konsole dolphin ark spectacle
+                   breeze-gtk kde-gtk-config xdg-desktop-portal-kde plasma-systemmonitor kwalletmanager)
+        "$automatic" || packages+=(plasma-login-manager)
         install_packages() {
             # A single failed mirror request can waste the whole first
             # boot. Retry only the download, reusing verified packages.
@@ -166,39 +150,23 @@ case $distro in
         packages=(NetworkManager rtkit @fonts @multimedia @firefox systemd-pam)
         [[ -e /usr/share/underlay/custom-mesa ]] ||
             packages+=(mesa-libEGL mesa-libGL mesa-libgbm mesa-dri-drivers mesa-vulkan-drivers)
-        case $desktop in
-            gnome) packages+=(@gnome-desktop gdm) ;;
-            plasma) packages+=(@kde-desktop plasma-login-manager pam-kwallet) ;;
-            *) echo "setup-desktop: gnome or plasma on Fedora" >&2; exit 2 ;;
-        esac
+        packages+=(@kde-desktop plasma-login-manager pam-kwallet)
         # And the edition's name in place of the cloud image's, which is
         # what the desktop's own screens call the system. Not worth
         # failing over.
-        case $desktop in
-            gnome) edition=workstation ;;
-            plasma) edition=kde-desktop ;;
-        esac
+        edition=kde-desktop
         install_packages() {
             dnf -y install "${packages[@]}" || return 1
             dnf -y install --allowerasing "fedora-release-$edition" "fedora-release-identity-$edition" || true
         } ;;
     ubuntu)
         mirror=ports.ubuntu.com
-        packages=(mesa-vulkan-drivers rtkit)
-        case $desktop in
-            gnome) packages+=(ubuntu-desktop-minimal) ;;
-            plasma) packages+=(kubuntu-desktop) ;;
-            *) echo "setup-desktop: gnome or plasma on Ubuntu" >&2; exit 2 ;;
-        esac
+        packages=(mesa-vulkan-drivers rtkit kubuntu-desktop)
         install_packages() { apt_install "${packages[@]}"; } ;;
     debian)
         mirror=deb.debian.org
-        packages=(mesa-vulkan-drivers rtkit pipewire-audio network-manager fonts-noto-color-emoji firefox-esr)
-        case $desktop in
-            gnome) packages+=(gnome-core) ;;
-            plasma) packages+=(kde-plasma-desktop plasma-nm) ;;
-            *) echo "setup-desktop: gnome or plasma on Debian" >&2; exit 2 ;;
-        esac
+        packages=(mesa-vulkan-drivers rtkit pipewire-audio network-manager fonts-noto-color-emoji firefox-esr
+                  kde-plasma-desktop plasma-nm)
         install_packages() { apt_install "${packages[@]}"; } ;;
     *)
         echo "setup-desktop: no desktop set-up for $distro; install one with its own tools" >&2; exit 2 ;;
@@ -261,102 +229,55 @@ give() {
     done
 }
 
-# Where the display manager keeps its settings.
-gdm_conf=/etc/gdm/custom.conf
-[[ -d /etc/gdm3 ]] && gdm_conf=/etc/gdm3/custom.conf
-[[ -e /etc/gdm3/daemon.conf ]] && gdm_conf=/etc/gdm3/daemon.conf
-gdm_unit=gdm.service
-systemctl cat gdm3.service >/dev/null 2>&1 && gdm_unit=gdm3.service
-
-case $desktop in
-    hyprland)
-        command -v start-hyprland >/dev/null || exit 1
-        session="start-hyprland"
-        give hyprland/hyprland.lua .config/hypr/hyprland.lua
-        give hyprland/waybar.jsonc .config/waybar/config.jsonc
-        give hyprland/waybar.css .config/waybar/style.css
-        give hyprland/kitty.conf .config/kitty/kitty.conf
-        give hyprland/fuzzel.ini .config/fuzzel/fuzzel.ini
-        give hyprland/mako .config/mako/config ;;
-    plasma)
-        command -v startplasma-wayland >/dev/null || exit 1
-        # A returning user may have picked a scale and a layout already.
-        if [[ ! -e $home/.config/kwinoutputconfig.json && ! -e $home/.local/share/kscreen ]] &&
-           command -v kscreen-doctor >/dev/null && [[ -x /usr/bin/python3 ]]; then
-            give plasma/underlay-scale.desktop .config/autostart/underlay-scale.desktop
-        fi
-        give plasma/kcminputrc .config/kcminputrc
-        give plasma/powerdevilrc .config/powerdevilrc
-        give plasma/kscreenlockerrc .config/kscreenlockerrc
-        # Fedora Plasma logs in through Plasma Login Manager, whose PAM
-        # stack opens KWallet; only console-start desktops need the wallet
-        # turned off to avoid a setup window behind Chromium.
-        [[ $distro == fedora ]] || give plasma/kwalletrc .config/kwalletrc
-        if [[ $distro == fedora ]]; then
-            uid=$(id -u "$user") || exit 1
-            /usr/lib/underlay/underlay-login-pam "$user" "$uid" plasma \
-                "$( "$automatic" && echo 1 || echo 0 )" || exit 1
-            install -d /etc/plasmalogin.conf.d || exit 1
-            if "$automatic"; then
-                install -Dm644 /dev/stdin /etc/plasmalogin.conf.d/90-underlay-autologin.conf <<CONF || exit 1
+command -v startplasma-wayland >/dev/null || exit 1
+# A returning user may have picked a scale and a layout already.
+if [[ ! -e $home/.config/kwinoutputconfig.json && ! -e $home/.local/share/kscreen ]] &&
+   command -v kscreen-doctor >/dev/null && [[ -x /usr/bin/python3 ]]; then
+    give plasma/underlay-scale.desktop .config/autostart/underlay-scale.desktop
+fi
+give plasma/kcminputrc .config/kcminputrc
+give plasma/powerdevilrc .config/powerdevilrc
+give plasma/kscreenlockerrc .config/kscreenlockerrc
+# Fedora Plasma logs in through Plasma Login Manager, whose PAM
+# stack opens KWallet; only console-start desktops need the wallet
+# turned off to avoid a setup window behind Chromium.
+[[ $distro == fedora ]] || give plasma/kwalletrc .config/kwalletrc
+if [[ $distro == fedora ]]; then
+    uid=$(id -u "$user") || exit 1
+    /usr/lib/underlay/underlay-login-pam "$user" "$uid" \
+        "$( "$automatic" && echo 1 || echo 0 )" || exit 1
+    install -d /etc/plasmalogin.conf.d || exit 1
+    if "$automatic"; then
+        install -Dm644 /dev/stdin /etc/plasmalogin.conf.d/90-underlay-autologin.conf <<CONF || exit 1
 [Autologin]
 User=$user
 Session=plasma.desktop
 Relogin=false
 CONF
-            else
-                rm -f /etc/plasmalogin.conf.d/90-underlay-autologin.conf
-            fi
-            for dm in sddm gdm gdm3 lightdm; do
-                systemctl disable "$dm.service" >/dev/null 2>&1
-            done
-            systemctl enable plasmalogin.service >/dev/null || exit 1
-            systemctl set-default graphical.target >/dev/null || exit 1
-            session=
-            systemctl daemon-reload || exit 1
-            systemctl start --no-block plasmalogin.service || exit 1
-        elif [[ $distro == arch && $automatic == false ]]; then
-            # A password belongs on Plasma's sign-in screen. Starting the
-            # greeter queues a stop for tty1, which waits for this unit.
-            systemctl set-default graphical.target >/dev/null || exit 1
-            systemctl enable plasmalogin.service >/dev/null || exit 1
-            systemctl start --no-block plasmalogin.service || exit 1
-        else
-            session=$(plasma_session)
-            for dm in sddm plasmalogin gdm gdm3 lightdm; do
-                systemctl disable "$dm.service" >/dev/null 2>&1
-            done
-            [[ $distro == arch ]] || systemctl set-default multi-user.target >/dev/null 2>&1
-        fi ;;
-    gnome)
-        install -Dm644 "$share/gnome/00-underlay" /etc/dconf/db/local.d/00-underlay || exit 1
-        # The local database beside whatever the distribution reads.
-        if [[ ! -e /etc/dconf/profile/user ]]; then
-            install -Dm644 /dev/stdin /etc/dconf/profile/user <<<$'user-db:user\nsystem-db:local'
-        elif ! grep -qx 'system-db:local' /etc/dconf/profile/user; then
-            sed -i '/^user-db:user$/a system-db:local' /etc/dconf/profile/user
-        fi
-        dconf update || exit 1
-        if [[ $distro == fedora ]]; then
-            uid=$(id -u "$user") || exit 1
-            /usr/lib/underlay/underlay-login-pam "$user" "$uid" gnome \
-                "$( "$automatic" && echo 1 || echo 0 )" || exit 1
-        fi
-        # Logged in without asking if the first console is.
-        if "$automatic"; then
-            install -Dm644 /dev/stdin "$gdm_conf" <<CONF || exit 1
-# Underlay's first run: $user is logged in without a password, as the
-# Mac's own login asked for one already. Delete this file to be asked.
-[daemon]
-AutomaticLoginEnable=True
-AutomaticLogin=$user
-CONF
-        fi
-        systemctl set-default graphical.target >/dev/null 2>&1
-        systemctl enable "$gdm_unit" >/dev/null 2>&1
-        systemctl daemon-reload || exit 1
-        systemctl start --no-block "$gdm_unit" || exit 1 ;;
-esac
+    else
+        rm -f /etc/plasmalogin.conf.d/90-underlay-autologin.conf
+    fi
+    for dm in sddm lightdm; do
+        systemctl disable "$dm.service" >/dev/null 2>&1
+    done
+    systemctl enable plasmalogin.service >/dev/null || exit 1
+    systemctl set-default graphical.target >/dev/null || exit 1
+    session=
+    systemctl daemon-reload || exit 1
+    systemctl start --no-block plasmalogin.service || exit 1
+elif [[ $distro == arch && $automatic == false ]]; then
+    # A password belongs on Plasma's sign-in screen. Starting the
+    # greeter queues a stop for tty1, which waits for this unit.
+    systemctl set-default graphical.target >/dev/null || exit 1
+    systemctl enable plasmalogin.service >/dev/null || exit 1
+    systemctl start --no-block plasmalogin.service || exit 1
+else
+    session=$(plasma_session)
+    for dm in sddm plasmalogin lightdm; do
+        systemctl disable "$dm.service" >/dev/null 2>&1
+    done
+    [[ $distro == arch ]] || systemctl set-default multi-user.target >/dev/null 2>&1
+fi
 
 # What a login on the first console starts; nothing where a display
 # manager has the screen.

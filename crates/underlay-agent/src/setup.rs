@@ -16,7 +16,7 @@ pub fn request(b: Bridge, desks: Desks) {
     let spawned = std::thread::Builder::new().name("setup".into()).spawn(move || {
         if let [
             id,
-            desktop @ ("none" | "plasma" | "gnome" | "hyprland"),
+            desktop @ ("none" | "plasma"),
             mode @ ("automatic" | "manual"),
         ] = b.fields().as_slice()
             && id.len() <= 64
@@ -69,8 +69,7 @@ fn observe(desktop: &str, automatic: bool) -> Option<&'static str> {
                 "installing"
             } else if desktop == "none" || !has_greeter(desktop) {
                 // A console login needs the command its profile runs;
-                // display-manager desktops (GNOME, Plasma Login Manager) do
-                // not use that file at all.
+                // Plasma Login Manager does not use that file at all.
                 if desktop != "none" && !has_session_command() {
                     "failed"
                 } else if service("getty@tty1.service")? == "active" {
@@ -89,18 +88,15 @@ fn observe(desktop: &str, automatic: bool) -> Option<&'static str> {
 }
 
 fn has_greeter(desktop: &str) -> bool {
-    desktop == "gnome"
-        || (desktop == "plasma"
-            && fs::read_link("/etc/systemd/system/display-manager.service")
-                .is_ok_and(|target| target.ends_with("plasmalogin.service")))
+    desktop == "plasma"
+        && fs::read_link("/etc/systemd/system/display-manager.service")
+            .is_ok_and(|target| target.ends_with("plasmalogin.service"))
 }
 
 fn matches_desktop(desktop: &str, automatic: bool, process: &str) -> bool {
     match desktop {
-        "gnome" => process == "gnome-shell",
         // /proc/comm truncates plasma-login-greeter to 15 bytes.
         "plasma" => process == "plasmashell" || (!automatic && process == "plasma-login-gr"),
-        "hyprland" => process == "Hyprland",
         _ => false,
     }
 }
@@ -166,5 +162,6 @@ mod tests {
         assert!(matches_desktop("plasma", false, "plasmashell"));
         assert!(matches_desktop("plasma", true, "plasmashell"));
         assert!(!matches_desktop("plasma", false, "kwin_wayland"));
+        assert!(!matches_desktop("none", false, "plasmashell"));
     }
 }

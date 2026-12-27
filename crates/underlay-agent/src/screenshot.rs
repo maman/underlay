@@ -1,6 +1,6 @@
 //! Mac-style screenshot chords on Plasma: the host asks the desk helper to
 //! run Spectacle with the background and clipboard options the desktop's
-//! keybindings do not have. GNOME's own Print keys are sent by the host.
+//! keybindings do not have.
 //!
 //! The desk helper inherits `underlay-agent.service`'s `ProtectHome=read-only`
 //! mount, so Spectacle is launched through the user's systemd manager, which

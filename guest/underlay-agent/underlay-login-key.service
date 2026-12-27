@@ -1,7 +1,7 @@
 [Unit]
 Description=Offer Underlay's saved login credential to the display manager
 After=underlay-agent.service
-Before=display-manager.service gdm.service gdm3.service plasmalogin.service sddm.service
+Before=display-manager.service plasmalogin.service sddm.service
 Conflicts=shutdown.target
 
 [Service]

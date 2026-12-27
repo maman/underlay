@@ -1,17 +1,15 @@
 //! `underlay-agent clipboard`: the clipboard of one Wayland session, run by
 //! the agent as the session's user (see `sessions`). It watches the
-//! session's selection through the data-control protocol (ext, or wlroots'
-//! where that is all the compositor has) and writes each new copy to stdout
-//! as [`Clip`] chunks; the chunks it reads on stdin, the Mac's copies, it
-//! makes the session's selection. No window, no focus: data-control is how
-//! clipboard managers work. GNOME has neither protocol: there the helper
-//! does the same through Xwayland (see `xselection`).
+//! session's selection through KWin's data-control protocol and writes each
+//! new copy to stdout as [`Clip`] chunks; the chunks it reads on stdin, the
+//! Mac's copies, it makes the session's selection. No window, no focus:
+//! data-control is how clipboard managers work.
 //!
 //! One representation per copy: a PNG if the copy has one, else UTF-8 text.
 //! A selection this helper set itself carries [`OURS`] and is not sent
 //! back.
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
@@ -24,8 +22,12 @@ use wayland_client::backend::ObjectId;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
 use wayland_client::protocol::{wl_registry, wl_seat};
 use wayland_client::{Connection, Dispatch, Proxy, QueueHandle, event_created_child};
-use wayland_protocols::ext::data_control::v1::client as ext;
-use wayland_protocols_wlr::data_control::v1::client as wlr;
+use wayland_protocols::ext::data_control::v1::client::{
+    ext_data_control_device_v1::{self, ExtDataControlDeviceV1},
+    ext_data_control_manager_v1::{self, ExtDataControlManagerV1},
+    ext_data_control_offer_v1::{self, ExtDataControlOfferV1},
+    ext_data_control_source_v1::{self, ExtDataControlSourceV1},
+};
 
 /// Marks a selection this helper made from the Mac's copy.
 const OURS: &str = "application/x-underlay-from-host";
@@ -36,43 +38,12 @@ pub const TEXT_TYPES: [&str; 5] = [TEXT, "UTF8_STRING", "text/plain", "STRING", 
 /// How long a copying client gets to hand over its data.
 const READ_TIMEOUT: Duration = Duration::from_secs(3);
 
-enum Manager {
-    Ext(ext::ext_data_control_manager_v1::ExtDataControlManagerV1),
-    Wlr(wlr::zwlr_data_control_manager_v1::ZwlrDataControlManagerV1),
-}
-
-enum Device {
-    Ext(ext::ext_data_control_device_v1::ExtDataControlDeviceV1),
-    Wlr(wlr::zwlr_data_control_device_v1::ZwlrDataControlDeviceV1),
-}
-
-enum Offer {
-    Ext(ext::ext_data_control_offer_v1::ExtDataControlOfferV1),
-    Wlr(wlr::zwlr_data_control_offer_v1::ZwlrDataControlOfferV1),
-}
-
-impl Offer {
-    fn receive(&self, mime: &str, fd: std::os::fd::BorrowedFd) {
-        match self {
-            Offer::Ext(o) => o.receive(mime.into(), fd),
-            Offer::Wlr(o) => o.receive(mime.into(), fd),
-        }
-    }
-
-    fn destroy(&self) {
-        match self {
-            Offer::Ext(o) => o.destroy(),
-            Offer::Wlr(o) => o.destroy(),
-        }
-    }
-}
-
 #[derive(Default)]
 struct State {
     /// MIME types of offers announced and not yet destroyed.
     types: HashMap<ObjectId, Vec<String>>,
     /// The newest selection, to read after dispatching.
-    selection: Option<Offer>,
+    selection: Option<ExtDataControlOfferV1>,
     /// What this helper's own selection holds, served on request.
     served: Option<(String, Arc<Vec<u8>>)>,
 }
@@ -82,20 +53,10 @@ fn main_loop() -> Result<()> {
     let (globals, mut queue) = registry_queue_init::<State>(&conn).context("listing Wayland globals")?;
     let qh = queue.handle();
     let seat: wl_seat::WlSeat = globals.bind(&qh, 1..=1, ()).context("no seat")?;
-    let manager = if let Ok(m) = globals.bind(&qh, 1..=1, ()) {
-        Manager::Ext(m)
-    } else if let Ok(m) = globals.bind(&qh, 1..=2, ()) {
-        Manager::Wlr(m)
-    } else {
-        // GNOME: the same clipboard through Xwayland.
-        drop(queue);
-        drop(conn);
-        return crate::xselection::main_loop();
-    };
-    let device = match &manager {
-        Manager::Ext(m) => Device::Ext(m.get_data_device(&seat, &qh, ())),
-        Manager::Wlr(m) => Device::Wlr(m.get_data_device(&seat, &qh, ())),
-    };
+    let manager: ExtDataControlManagerV1 = globals
+        .bind(&qh, 1..=1, ())
+        .map_err(|e| anyhow!("the compositor has no ext-data-control protocol: {e}"))?;
+    let device = manager.get_data_device(&seat, &qh, ());
     let mut state = State::default();
     let mut input = Vec::new();
     let mut assembler = Assembler::default();
@@ -104,7 +65,7 @@ fn main_loop() -> Result<()> {
     loop {
         queue.dispatch_pending(&mut state)?;
         if let Some(offer) = state.selection.take() {
-            let types = state.types.remove(&offer_id(&offer)).unwrap_or_default();
+            let types = state.types.remove(&offer.id()).unwrap_or_default();
             if let Some((mime, data)) = read_selection(&conn, &offer, &types) {
                 serial = serial.wrapping_add(1);
                 send_up(serial, mime, &data)?;
@@ -154,16 +115,9 @@ fn main_loop() -> Result<()> {
     }
 }
 
-fn offer_id(o: &Offer) -> ObjectId {
-    match o {
-        Offer::Ext(o) => o.id(),
-        Offer::Wlr(o) => o.id(),
-    }
-}
-
 /// The selection's bytes in the one type sent to the host, unless it is
 /// this helper's own.
-fn read_selection(conn: &Connection, offer: &Offer, types: &[String]) -> Option<(&'static str, Vec<u8>)> {
+fn read_selection(conn: &Connection, offer: &ExtDataControlOfferV1, types: &[String]) -> Option<(&'static str, Vec<u8>)> {
     let has = |t: &str| types.iter().any(|x| x == t);
     let pick = if has(OURS) {
         None
@@ -174,7 +128,7 @@ fn read_selection(conn: &Connection, offer: &Offer, types: &[String]) -> Option<
     };
     let result = pick.and_then(|(sent_as, asked)| {
         let (read, write) = pipe().ok()?;
-        offer.receive(asked, write.as_fd());
+        offer.receive(asked.into(), write.as_fd());
         drop(write);
         conn.flush().ok()?;
         match read_all(read) {
@@ -200,25 +154,20 @@ pub fn send_up(serial: u32, mime: &str, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-fn set_selection(manager: &Manager, device: &Device, qh: &QueueHandle<State>, state: &mut State, mime: String, data: Vec<u8>) {
+fn set_selection(
+    manager: &ExtDataControlManagerV1,
+    device: &ExtDataControlDeviceV1,
+    qh: &QueueHandle<State>,
+    state: &mut State,
+    mime: String,
+    data: Vec<u8>,
+) {
     let types: Vec<&str> = if mime == TEXT { TEXT_TYPES.to_vec() } else { vec![mime.as_str()] };
-    match (manager, device) {
-        (Manager::Ext(m), Device::Ext(d)) => {
-            let s = m.create_data_source(qh, ());
-            for t in types.iter().chain([&OURS]) {
-                s.offer((*t).into());
-            }
-            d.set_selection(Some(&s));
-        }
-        (Manager::Wlr(m), Device::Wlr(d)) => {
-            let s = m.create_data_source(qh, ());
-            for t in types.iter().chain([&OURS]) {
-                s.offer((*t).into());
-            }
-            d.set_selection(Some(&s));
-        }
-        _ => unreachable!("manager and device come from the same protocol"),
+    let source = manager.create_data_source(qh, ());
+    for t in types.iter().chain([&OURS]) {
+        source.offer((*t).into());
     }
+    device.set_selection(Some(&source));
     state.served = Some((mime, Arc::new(data)));
 }
 
@@ -295,106 +244,81 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
     fn event(_: &mut Self, _: &wl_seat::WlSeat, _: wl_seat::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {}
 }
 
-/// The same handling for both data-control protocols, which differ only in
-/// their names.
-macro_rules! impl_data_control {
-    ($variant:ident, $p:ident,
-     $manager:ident :: $Manager:ident,
-     $device:ident :: $Device:ident,
-     $offer:ident :: $Offer:ident,
-     $source:ident :: $Source:ident) => {
-        impl Dispatch<$p::$manager::$Manager, ()> for State {
-            fn event(
-                _: &mut Self,
-                _: &$p::$manager::$Manager,
-                _: $p::$manager::Event,
-                _: &(),
-                _: &Connection,
-                _: &QueueHandle<Self>,
-            ) {
-            }
-        }
-
-        impl Dispatch<$p::$device::$Device, ()> for State {
-            fn event(
-                state: &mut Self,
-                _: &$p::$device::$Device,
-                event: $p::$device::Event,
-                _: &(),
-                _: &Connection,
-                _: &QueueHandle<Self>,
-            ) {
-                use $p::$device::Event;
-                match event {
-                    Event::DataOffer { id } => {
-                        state.types.insert(id.id(), Vec::new());
-                    }
-                    Event::Selection { id } => {
-                        // A selection not read yet is replaced by a newer one.
-                        if let Some(old) = state.selection.take() {
-                            state.types.remove(&offer_id(&old));
-                            old.destroy();
-                        }
-                        state.selection = id.map(Offer::$variant);
-                    }
-                    Event::PrimarySelection { id: Some(o) } => {
-                        state.types.remove(&o.id());
-                        o.destroy();
-                    }
-                    _ => {}
-                }
-            }
-
-            event_created_child!(State, $p::$device::$Device, [
-                $p::$device::EVT_DATA_OFFER_OPCODE => ($p::$offer::$Offer, ()),
-            ]);
-        }
-
-        impl Dispatch<$p::$offer::$Offer, ()> for State {
-            fn event(
-                state: &mut Self,
-                offer: &$p::$offer::$Offer,
-                event: $p::$offer::Event,
-                _: &(),
-                _: &Connection,
-                _: &QueueHandle<Self>,
-            ) {
-                if let $p::$offer::Event::Offer { mime_type } = event {
-                    state.types.entry(offer.id()).or_default().push(mime_type);
-                }
-            }
-        }
-
-        impl Dispatch<$p::$source::$Source, ()> for State {
-            fn event(
-                state: &mut Self,
-                source: &$p::$source::$Source,
-                event: $p::$source::Event,
-                _: &(),
-                _: &Connection,
-                _: &QueueHandle<Self>,
-            ) {
-                match event {
-                    $p::$source::Event::Send { fd, .. } => serve(state, fd),
-                    $p::$source::Event::Cancelled => source.destroy(),
-                    _ => {}
-                }
-            }
-        }
-    };
+impl Dispatch<ExtDataControlManagerV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ExtDataControlManagerV1,
+        _: ext_data_control_manager_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
-impl_data_control!(
-    Ext, ext,
-    ext_data_control_manager_v1::ExtDataControlManagerV1,
-    ext_data_control_device_v1::ExtDataControlDeviceV1,
-    ext_data_control_offer_v1::ExtDataControlOfferV1,
-    ext_data_control_source_v1::ExtDataControlSourceV1
-);
-impl_data_control!(
-    Wlr, wlr,
-    zwlr_data_control_manager_v1::ZwlrDataControlManagerV1,
-    zwlr_data_control_device_v1::ZwlrDataControlDeviceV1,
-    zwlr_data_control_offer_v1::ZwlrDataControlOfferV1,
-    zwlr_data_control_source_v1::ZwlrDataControlSourceV1
-);
+impl Dispatch<ExtDataControlDeviceV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &ExtDataControlDeviceV1,
+        event: ext_data_control_device_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use ext_data_control_device_v1::Event;
+        match event {
+            Event::DataOffer { id } => {
+                state.types.insert(id.id(), Vec::new());
+            }
+            Event::Selection { id } => {
+                // A selection not read yet is replaced by a newer one.
+                if let Some(old) = state.selection.take() {
+                    state.types.remove(&old.id());
+                    old.destroy();
+                }
+                state.selection = id;
+            }
+            Event::PrimarySelection { id: Some(o) } => {
+                state.types.remove(&o.id());
+                o.destroy();
+            }
+            _ => {}
+        }
+    }
+
+    event_created_child!(State, ExtDataControlDeviceV1, [
+        ext_data_control_device_v1::EVT_DATA_OFFER_OPCODE => (ExtDataControlOfferV1, ()),
+    ]);
+}
+
+impl Dispatch<ExtDataControlOfferV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        offer: &ExtDataControlOfferV1,
+        event: ext_data_control_offer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let ext_data_control_offer_v1::Event::Offer { mime_type } = event {
+            state.types.entry(offer.id()).or_default().push(mime_type);
+        }
+    }
+}
+
+impl Dispatch<ExtDataControlSourceV1, ()> for State {
+    fn event(
+        state: &mut Self,
+        source: &ExtDataControlSourceV1,
+        event: ext_data_control_source_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            ext_data_control_source_v1::Event::Send { fd, .. } => serve(state, fd),
+            ext_data_control_source_v1::Event::Cancelled => source.destroy(),
+            _ => {}
+        }
+    }
+}
