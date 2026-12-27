@@ -16,7 +16,7 @@ import Testing
 
 @Test func savedLoginFrameMatchesAgentProtocol() {
     let frame = Array(Proto.login(name: "ada", password: "pw"))
-    #expect(Proto.version == 9)
+    #expect(Proto.version == 11)
     #expect(frame == [8, 0, 0, 0, 16, 0, 0, 0, 3, 2, 0, 97, 100, 97, 112, 119])
     #expect(Proto.LoginResult(rawValue: 0) == .ok)
     #expect(Proto.LoginResult(rawValue: 4) == .unknown)
