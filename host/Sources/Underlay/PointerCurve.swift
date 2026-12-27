@@ -3,8 +3,8 @@
 // the trackpad's own `HIDAccelCurves`; the speed is the HID event system's
 // `HIDTrackpadAcceleration`. Sent as `pointer-curve-v1`: linear,
 // parabolic, cubic and quartic gains, the two tangent speeds, the pointer
-// resolution (counts/inch) and report rate (Hz). No fields: no trackpad
-// curve, and the guest keeps its built-in one.
+// resolution (counts/inch) and report rate (Hz), once each time the agent
+// is ready. No fields: no trackpad curve, and the guest keeps its built-in one.
 import Foundation
 import IOKit
 
@@ -45,19 +45,11 @@ struct PointerCurve: Equatable {
 final class MacPointerCurve {
     static let shared = MacPointerCurve()
     static let topic = "pointer-curve-v1"
-    private var sent: [String]?
 
-    /// Once a second, so a Tracking speed change reaches the guest.
-    func check() {
-        let fields = read()?.fields ?? []
-        guard fields != sent else { return }
-        sent = fields
-        Bridge.post(Self.topic, fields)
-    }
-
-    func resend() {
-        sent = nil
-        check()
+    /// When the guest's agent is ready: the curve changes only with the
+    /// Tracking speed slider, which applies to Linux at its next connect.
+    func send() {
+        Bridge.post(Self.topic, read()?.fields ?? [])
     }
 
     private func read() -> PointerCurve? {

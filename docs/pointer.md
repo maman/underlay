@@ -9,11 +9,13 @@ its mouse or absolute pointer. Other compositors and X11 sessions are not suppor
 The app reads the Mac's built-in trackpad curves (`HIDAccelCurves`, its
 pointer resolution and report rate) from the I/O Registry and the live
 Tracking speed from the HID event system, interpolates between speed notches
-as macOS does, and sends the result as `pointer-curve-v1`. The agent writes it
-to `/run/underlay/pointer-curve`; the shim samples Apple's parametric formula
-(`curve.h`) into 64 libinput points and reapplies it whenever the file
-changes, so moving the Tracking speed slider takes effect within about a
-second without logging out. Without that file, or with one libinput rejects,
+as macOS does, and sends the result as `pointer-curve-v1` once each time the
+guest's agent connects. A Tracking speed change therefore reaches Linux at its
+next boot or agent reconnect. The agent writes the curve to
+`/run/underlay/pointer-curve`; the shim samples Apple's parametric formula
+(`curve.h`) into 64 libinput points and applies it at the next input event
+after the file changes, so a curve that arrives after KWin started applies
+without logging out. Without that file, or with one libinput rejects,
 the shim uses its built-in curve: Voyager's (Mac16,8) at the default speed,
 0.6875, checked against physical one-finger gestures. It does not reproduce native momentum
 scrolling. Save your work before logging out to apply a configuration change.
