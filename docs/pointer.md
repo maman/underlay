@@ -24,8 +24,8 @@ underlay-pointer status
 ```
 
 Log out of Plasma and back in. This requires Plasma Wayland's systemd-managed
-session (`plasma-kwin_wayland.service`). It does not change other desktops or
-manual launches of KWin.
+session (`plasma-kwin_wayland.service`). It does not change manual launches
+of KWin.
 
 The command installs only
 `$XDG_CONFIG_HOME/systemd/user/plasma-kwin_wayland.service.d/90-underlay-pointer.conf`
@@ -43,8 +43,8 @@ message alone does not prove a matching touchpad was configured.
 ## Upgrade from the experiment
 
 The package replaces `underlay-pointer-experiment`. After installing it, run
-`underlay-pointer enable` as each desktop user who enabled the experiment.
-It writes the new drop-in before removing the unchanged legacy drop-in.
+`underlay-pointer enable` as each user who enabled the experiment. It writes
+the new drop-in before removing the unchanged legacy drop-in.
 Customized drop-ins are preserved and require manual review. Package upgrades
 do not edit users' home directories or restart KWin; until you migrate, the
 old PATH points to the removed experiment and the next login uses stock KWin.

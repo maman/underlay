@@ -155,15 +155,9 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     empty.append(contentsOf: "active-app".utf8)
     #expect(Bridge.activeApp(empty) == "")
 
-    var desktop = Data([7])
-    desktop.append(contentsOf: "desktop".utf8)
-    desktop.append(contentsOf: "plasma".utf8)
-    #expect(Bridge.desktop(desktop) == "plasma")
-
     var other = Data([5])
     other.append(contentsOf: "other".utf8)
     #expect(Bridge.activeApp(other) == nil)
-    #expect(Bridge.desktop(other) == nil)
 }
 
 @Test func commandKeysClassifyTerminalsAndMapping() {
@@ -235,71 +229,39 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(CommandKeys.controlChords(linux: Evdev.keyA, terminal: true) == nil)
 }
 
-@Test func windowHideAndMinimizeUseDesktopBindings() {
-    let gnome = KeyShortcuts(terminal: false, desktop: .gnome)
-    let gnomeTerminal = KeyShortcuts(terminal: true, desktop: .gnome)
-    let plasma = KeyShortcuts(terminal: false, desktop: .plasma)
-    let plasmaTerminal = KeyShortcuts(terminal: true, desktop: .plasma)
-    let unknown = KeyShortcuts(terminal: false)
+@Test func windowHideAndMinimizeUsePlasmaBindings() {
+    let plasma = KeyShortcuts(terminal: false)
+    let plasmaTerminal = KeyShortcuts(terminal: true)
 
     for code in [Evdev.keyH, Evdev.keyM] {
-        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
-                                          control: false, state: gnome)
-            == [KeyChord(code: Evdev.keyH, meta: true)])
-        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
-                                          control: false, state: gnomeTerminal)
-            == [KeyChord(code: Evdev.keyH, meta: true)])
         #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
                                           control: false, state: plasma)
             == [KeyChord(code: Evdev.pageDown, meta: true)])
         #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
                                           control: false, state: plasmaTerminal)
             == [KeyChord(code: Evdev.pageDown, meta: true)])
-        #expect(CommandKeys.commandChords(linux: code, shift: false, option: false,
-                                          control: false, state: unknown)
-            == [KeyChord(code: Evdev.keyH, meta: true)])
     }
     #expect(CommandKeys.commandChords(linux: Evdev.keyM, shift: true, option: false,
-                                      control: false, state: gnome) == nil)
+                                      control: false, state: plasma) == nil)
 }
 
 @Test func screenshotKeybinds() {
-    let gnome = KeyShortcuts(terminal: false, desktop: .gnome)
-    let plasma = KeyShortcuts(terminal: false, desktop: .plasma)
-    let unknown = KeyShortcuts(terminal: false)
-
     #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: false,
-                                         control: false, state: gnome)
-        == .keys([KeyChord(code: Evdev.printScreen, shift: true)]))
+                                         control: false)
+        == ScreenshotAction(target: .full, clipboard: false))
     #expect(CommandKeys.screenshotAction(linux: Evdev.key4, shift: true, option: false,
-                                         control: false, state: gnome)
-        == .keys([KeyChord(code: Evdev.printScreen)]))
+                                         control: true)
+        == ScreenshotAction(target: .area, clipboard: true))
     #expect(CommandKeys.screenshotAction(linux: Evdev.key5, shift: true, option: false,
-                                         control: false, state: gnome)
-        == .keys([KeyChord(code: Evdev.printScreen)]))
-    #expect(CommandKeys.screenshotAction(linux: Evdev.key4, shift: true, option: false,
-                                         control: true, state: gnome)
-        == .keys([KeyChord(code: Evdev.printScreen)]))
-    #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: false,
-                                         control: false, state: unknown)
-        == .keys([KeyChord(code: Evdev.printScreen, shift: true)]))
-
-    #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: false,
-                                         control: false, state: plasma)
-        == .guest(.full, clipboard: false))
-    #expect(CommandKeys.screenshotAction(linux: Evdev.key4, shift: true, option: false,
-                                         control: true, state: plasma)
-        == .guest(.area, clipboard: true))
-    #expect(CommandKeys.screenshotAction(linux: Evdev.key5, shift: true, option: false,
-                                         control: false, state: plasma)
-        == .guest(.ui, clipboard: false))
+                                         control: false)
+        == ScreenshotAction(target: .ui, clipboard: false))
 
     #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: false, option: false,
-                                         control: false, state: plasma) == nil)
+                                         control: false) == nil)
     #expect(CommandKeys.screenshotAction(linux: Evdev.key3, shift: true, option: true,
-                                         control: false, state: plasma) == nil)
+                                         control: false) == nil)
     #expect(CommandKeys.screenshotAction(linux: Evdev.keyC, shift: true, option: false,
-                                         control: false, state: plasma) == nil)
+                                         control: false) == nil)
 }
 
 @Test func ghosttyAndRexTerminalOverrides() {
@@ -494,24 +456,24 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(keyPairs(events) == [[97, 1], [272, 1], [272, 0], [272, 1], [272, 0], [97, 0]])
 }
 
-@Test @MainActor func commandHideAndMinimizeUseDesktopBindings() {
+@Test @MainActor func commandHideAndMinimizeUsePlasmaBindings() {
     var events = [Proto.Event]()
     let input = InputTranslator(scanout: 0) { _, e in events += e }
-    input.shortcuts = { KeyShortcuts(terminal: true, desktop: .gnome) }
+    input.shortcuts = { KeyShortcuts(terminal: true) }
 
-    // Cmd-M in a terminal must minimize the window, not send Control-M,
+    // Cmd-M in a terminal minimizes with Meta-PageDown, not Control-M,
     // and repeats while held.
     input.commandKey(0x37, down: true)
     input.keyByMac(0x2E, down: true)
     input.keyByMac(0x2E, down: true, repeating: true)
     input.keyByMac(0x2E, down: false)
     input.commandKey(0x37, down: false)
-    #expect(keyPairs(events) == [[125, 1], [35, 1], [35, 0], [125, 0],
-                                 [125, 1], [35, 1], [35, 0], [125, 0]])
+    #expect(keyPairs(events) == [[125, 1], [109, 1], [109, 0], [125, 0],
+                                 [125, 1], [109, 1], [109, 0], [125, 0]])
 
-    // Cmd-H on Plasma minimizes with Meta-PageDown.
+    // Cmd-H outside a terminal minimizes with Meta-PageDown too.
     events = []
-    input.shortcuts = { KeyShortcuts(terminal: false, desktop: .plasma) }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
     input.commandKey(0x37, down: true)
     input.keyByMac(0x04, down: true)
     input.keyByMac(0x04, down: false)
@@ -532,57 +494,11 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     #expect(keyPairs(events) == [[125, 1], [125, 0]])
 }
 
-@Test @MainActor func screenshotKeysUseNativeGnomeActionsAndClipboardControl() {
-    var events = [Proto.Event]()
-    var shots = [(ScreenshotTarget, Bool)]()
-    let input = InputTranslator(scanout: 0) { _, e in events += e }
-    input.shortcuts = { KeyShortcuts(terminal: false, desktop: .gnome) }
-    input.screenshot = { shots.append(($0, $1)) }
-
-    // Cmd-Shift-3: full screen through Shift-Print.
-    input.trackModifiers(shift: true, control: false, option: false)
-    input.key(Evdev.leftShift, down: true)
-    input.commandKey(0x37, down: true)
-    input.keyByMac(0x14, down: true)
-    input.keyByMac(0x14, down: false)
-    input.commandKey(0x37, down: false)
-    input.key(Evdev.leftShift, down: false)
-    #expect(keyPairs(events) == [[42, 1], [99, 1], [99, 0], [42, 0]])
-    #expect(shots.isEmpty)
-
-    // Cmd-Shift-4: the screenshot UI through Print, releasing Shift first.
-    events = []
-    input.trackModifiers(shift: true, control: false, option: false)
-    input.key(Evdev.leftShift, down: true)
-    input.commandKey(0x37, down: true)
-    input.keyByMac(0x15, down: true)
-    input.keyByMac(0x15, down: false)
-    input.commandKey(0x37, down: false)
-    input.key(Evdev.leftShift, down: false)
-    #expect(keyPairs(events) == [[42, 1], [42, 0], [99, 1], [99, 0], [42, 1], [42, 0]])
-
-    // Control-Cmd-Shift-3 in a terminal: physical Control never reaches the
-    // guest as Left Control, and its release does not tap Super.
-    events = []
-    input.shortcuts = { KeyShortcuts(terminal: true, desktop: .gnome) }
-    input.trackModifiers(shift: true, control: true, option: false)
-    input.controlKey(0x3B, down: true, terminal: true)
-    input.key(Evdev.leftShift, down: true)
-    input.commandKey(0x37, down: true)
-    input.keyByMac(0x14, down: true)
-    input.keyByMac(0x14, down: false)
-    input.commandKey(0x37, down: false)
-    input.key(Evdev.leftShift, down: false)
-    input.controlKey(0x3B, down: false, terminal: true)
-    #expect(keyPairs(events) == [[42, 1], [99, 1], [99, 0], [42, 0]])
-    #expect(shots.isEmpty)
-}
-
 @Test @MainActor func plasmaScreenshotAsksSpectacleAndConsumesClipboardControl() {
     var events = [Proto.Event]()
     var shots = [(ScreenshotTarget, Bool)]()
     let input = InputTranslator(scanout: 0) { _, e in events += e }
-    input.shortcuts = { KeyShortcuts(terminal: false, desktop: .plasma) }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
     input.screenshot = { shots.append(($0, $1)) }
 
     input.trackModifiers(shift: true, control: false, option: false)

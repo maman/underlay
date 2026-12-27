@@ -307,14 +307,11 @@ final class InputTranslator {
             if down,
                let action = CommandKeys.screenshotAction(
                     linux: code, shift: shiftDown, option: optionDown,
-                    control: controlDown, state: state) {
+                    control: controlDown) {
                 if controlDown { consumeControl() }
                 swallowed.insert(macCode)
                 Touch.shared.presence()
-                switch action {
-                case .keys(let chords): send(chords)
-                case .guest(let target, let clipboard): screenshot(target, clipboard)
-                }
+                screenshot(action.target, action.clipboard)
                 return
             }
             if down, CommandKeys.switcherKey(code, option: optionDown, control: controlDown) {

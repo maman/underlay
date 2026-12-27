@@ -882,20 +882,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// Some compositors (Hyprland) do not report the cursor hotspot, so use
-    /// their Wayland pointer position when it agrees with the current layout.
-    private func layoutPointer() -> (window: ScreenWindow, point: CGPoint)? {
-        guard let layout = pointerLayout,
-              let p = Bridge.pointerPosition, let at = layout.locate(p),
-              let w = windows[at.scanout] else { return nil }
-        let picture = w.view.tiles.rect(in: w.view.bounds)
-        guard picture.width > 0, picture.height > 0 else { return nil }
-        return (w, CGPoint(x: picture.minX + at.x * picture.width,
-                           y: picture.minY + (1 - at.y) * picture.height))
-    }
-
     private func guestPointer() -> (window: ScreenWindow, point: CGPoint, moved: Date)? {
-        if let p = layoutPointer() { return (p.window, p.point, Date()) }
         return windows.values.compactMap { w in
             w.view.overlay.pointerSample().map { (window: w, point: $0.point, moved: $0.moved) }
         }.max { $0.moved < $1.moved }

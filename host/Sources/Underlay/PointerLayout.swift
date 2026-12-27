@@ -1,6 +1,6 @@
 import CoreGraphics
 
-/// Wayland's active outputs in logical coordinates, with y down from the top
+/// Plasma's active outputs in logical coordinates, with y down from the top
 /// of the desktop. Each output is named Virtual-(scanout + 1) in Linux.
 struct PointerLayout {
     private let outputs: [Int: CGRect]
@@ -29,14 +29,6 @@ struct PointerLayout {
 
     /// One output's logical rectangle.
     func rect(scanout: Int) -> CGRect? { outputs[scanout] }
-
-    /// The output containing a logical point, with its local fraction.
-    func locate(_ point: CGPoint) -> (scanout: Int, x: CGFloat, y: CGFloat)? {
-        for (scanout, rect) in outputs where rect.contains(point) {
-            return (scanout, (point.x - rect.minX) / rect.width, (point.y - rect.minY) / rect.height)
-        }
-        return nil
-    }
 
     /// The fraction on one output becomes the fraction of the entire desktop.
     func fraction(scanout: Int, x: CGFloat, y: CGFloat) -> CGPoint? {

@@ -15,7 +15,8 @@ struct FirstAccount {
     let name: String
     let password: String
     let autologin: Bool
-    let desktop: Desktop
+    /// Onboarding always uses Plasma; scripted runs may choose the console.
+    var desktop: Desktop = .plasma
     /// The guest's host name; empty leaves the image's.
     var host = ""
 
@@ -32,41 +33,24 @@ struct FirstAccount {
     }
 }
 
-/// What the guest sets itself up with on its first boot (setup-desktop in
-/// the guest package); the raw values are the protocol's.
-enum Desktop: UInt8, CaseIterable {
-    case plasma = 2, hyprland = 1, gnome = 3, none = 0
-
-    var title: String {
-        switch self {
-        case .plasma: "KDE Plasma"
-        case .hyprland: "Hyprland"
-        case .gnome: "GNOME"
-        case .none: "None"
-        }
-    }
-
-    var line: String {
-        switch self {
-        case .plasma: "Fedora KDE Plasma Desktop: panel, windows, settings for everything."
-        case .hyprland: "Tiling and keyboard first, with a bar, a launcher and a terminal."
-        case .gnome: "Fedora Workstation, with GNOME: quiet and simple, made around the trackpad."
-        case .none: "The console. Add what you like with dnf."
-        }
-    }
-
-    /// The desktops offered on the Fedora machine this fork builds.
-    static let offered: [Desktop] = [.plasma, .gnome, .none]
+/// What the guest sets itself up with on its first boot (`setup-desktop`
+/// in the guest package); the raw values are the protocol's. Onboarding
+/// always installs Plasma; scripted runs may choose the console.
+enum Desktop: UInt8 {
+    case plasma = 2, console = 0
 
     init?(name: String) {
-        guard let d = Desktop.allCases.first(where: { "\($0)" == name }) else { return nil }
-        self = d
+        switch name {
+        case "plasma": self = .plasma
+        case "console", "none": self = .console
+        default: return nil
+        }
     }
 }
 
 final class OnboardingModel: ObservableObject {
-    static let steps = ["Welcome", "Account", "Desktop", "Permissions", "Sharing", "Keys"]
-    static let setup = 6
+    static let steps = ["Welcome", "Account", "Permissions", "Sharing", "Keys"]
+    static let setup = 5
 
     @Published var page = 0
     @Published var name = FirstAccount.nameProblem(NSUserName()) == nil ? NSUserName() : ""
@@ -76,7 +60,7 @@ final class OnboardingModel: ObservableObject {
         didSet { if !autologin { saveLogin = false } }
     }
     @Published var desktop = Desktop.plasma {
-        didSet { if desktop == .none || desktop == .hyprland { saveLogin = false } }
+        didSet { if desktop == .console { saveLogin = false } }
     }
     @Published var encrypt = false {
         didSet {
@@ -87,12 +71,12 @@ final class OnboardingModel: ObservableObject {
         }
     }
     /// Whether to save the Linux account password in the Mac's Keychain
-    /// for the desktop keyring or wallet after Touch ID unlocks the disk.
+    /// for the desktop wallet after Touch ID unlocks the disk.
     @Published var saveLogin = false
     /// The disk key and passphrase chosen for this new encrypted machine.
     var encryption: DiskCreation?
     var canSaveLogin: Bool {
-        autologin && encrypt && DiskLock.touchAvailable && (desktop == .plasma || desktop == .gnome)
+        autologin && encrypt && DiskLock.touchAvailable && desktop == .plasma
     }
 
     @Published var keysAllowed = Permissions.keys
@@ -229,7 +213,7 @@ final class Onboarding: NSObject, NSWindowDelegate {
     }
 
     /// For Remote.swift: the account given, every other page as it comes.
-    func fill(name n: String, password p: String, desktop d: Desktop) {
+    func fill(name n: String, password p: String, desktop d: Desktop = .plasma) {
         model.pressedBack = true
         model.desktop = d
         model.name = n
@@ -384,10 +368,9 @@ private struct OnboardingView: View {
                 switch model.page {
                 case 0: Welcome(model: model)
                 case 1: Account(model: model)
-                case 2: DesktopPage(model: model)
-                case 3: PermissionsPage(model: model)
-                case 4: Sharing(model: model, window: window)
-                case 5: Keys(model: model)
+                case 2: PermissionsPage(model: model)
+                case 3: Sharing(model: model, window: window)
+                case 4: Keys(model: model)
                 default: SetUp(model: model)
                 }
             }
@@ -657,40 +640,6 @@ private struct EncryptionSheet: View {
         }
         .padding(24).frame(width: 440)
         .onAppear { focused = true }
-    }
-}
-
-private struct DesktopPage: View {
-    @ObservedObject var model: OnboardingModel
-
-    var body: some View {
-        Heading("Your desktop", "Set up for you with sound, network and a browser, and a starting configuration that is yours to change.")
-        Rows {
-            ForEach(Array(Desktop.offered.enumerated()), id: \.element) { i, d in
-                if i > 0 { Hairline() }
-                let choose = { model.desktop = d }
-                Button(action: choose) {
-                    HStack(spacing: 12) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(d.title).font(.system(size: 13, weight: .medium))
-                            Text(d.line).font(.system(size: 12)).foregroundStyle(.secondary)
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "checkmark").font(.system(size: 12, weight: .semibold))
-                            .opacity(model.desktop == d ? 1 : 0)
-                    }
-                    .padding(.horizontal, 14).padding(.vertical, 10)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .tabbable(button: true, choose)
-            }
-        }
-        Text(model.desktop == .none
-             ? "Nothing more is downloaded. A console has no desktop keyring or wallet to unlock."
-             : "Downloaded from Fedora's repositories when Linux first starts: a gigabyte or two, a few minutes.")
-            .font(.system(size: 12)).foregroundStyle(.tertiary).padding(.top, 12)
-            .fixedSize(horizontal: false, vertical: true)
     }
 }
 

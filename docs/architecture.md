@@ -275,19 +275,16 @@ held, and stop as soon as the key or any of those modifiers is released;
 plain keys keep the guest's own text repeat. Command-Tab, Command-` and
 Shift-Command-Tab hold Alt until Command is released so Linux's switcher
 stays open; each Tab press and macOS repeat taps Tab to cycle, and Escape
-cancels it. Command-Space taps Super for GNOME's overview or Plasma's
-launcher.
-Command-H and Command-M minimize the focused window through GNOME's
-Super-H or Plasma's Meta-PageDown, since Linux has no hide-application
-action. Command, Option and physical Control used with any left, right or
+cancels it. Command-Space taps Super for Plasma's launcher.
+Command-H and Command-M minimize the focused window through Plasma's
+Meta-PageDown, since Linux has no hide-application action. Command, Option
+and physical Control used with any left, right or
 middle click, scroll, or trackpad touch first send Right Control, Alt and
 Super (Left Control in terminals), so Command-click is Ctrl-click (for
 example, opening a link in a new tab), Option-click is Alt-click, and all
 buttons compose with Shift.
-Command-Shift-3/4/5 capture the whole screen, an area or open the
-screenshot UI; adding Control copies the screenshot to the clipboard.
-GNOME uses its native Shift-Print and Print bindings (which also copy
-every capture).
+Command-Shift-3/4/5 capture the whole screen, an area or open Spectacle's
+UI; adding Control copies the screenshot to the clipboard.
 Plasma asks the desk helper to run Spectacle through the user's systemd
 manager, since the agent service's `ProtectHome=read-only` mount otherwise
 blocks Spectacle from writing its config; it captures the full screen or a
@@ -295,12 +292,11 @@ region in the background, with `-c` for clipboard-only results, or opens
 its UI.
 Outside terminals physical Control keeps macOS Emacs A, E, B, F, N, P, K
 and D. The guest's desk helper reports the focused app class over the
-`active-app` bridge topic and the session's desktop over `desktop`; it
-reads KWin through a KWin scripting script and GNOME through the
-`underlay-focus` Shell extension. Both skip duplicate classes, the helper
-writes a stack-encoded binary frame, the agent forwards it unchanged, and
-the app updates its mapping state on the control thread without a
-main-queue hop. No per-app configuration lives in the guest.
+`active-app` bridge topic; it reads KWin through a KWin scripting script.
+It skips duplicate classes, the helper writes a stack-encoded binary
+frame, the agent forwards it unchanged, and the app updates its mapping
+state on the control thread without a main-queue hop. No per-app
+configuration lives in the guest.
 
 Media keys are sent as the XF86 keys a Linux laptop's keyboard produces.
 Brightness and keyboard backlight keys remain with macOS.
@@ -319,18 +315,16 @@ In windowed mode macOS keeps the pointer. The guest receives absolute
 coordinates inside each Linux window.
 
 When the pointer passes from macOS to full-screen Linux, Underlay uses the
-physical display under the Mac's pointer and the guest's Wayland logical output
-rectangles. Plasma, GNOME and Hyprland apply absolute mouse input across the
-whole guest desktop, through one guest-wide pointer device. Underlay uses
-the window's fraction with one display, and skips placement rather than guessing
-on multiple displays without a matching layout. Relative mouse motion is scaled
-by the guest output's logical size over the Mac view's point size, so guest
-scale does not change pointer speed. On return
-to macOS, it uses the latest guest cursor hotspot, even if the guest has hidden
-the cursor image; a sprite overlapping a seam keeps its hotspot in desktop
-coordinates. Hyprland positions its DRM cursor by its top-left corner without
-reporting the hotspot, so the guest helper also reports Hyprland's logical
-pointer position and the Mac uses that with the output layout.
+physical display under the Mac's pointer and Plasma's logical output
+rectangles. KWin applies absolute mouse input across the whole guest
+desktop, through one guest-wide pointer device. Underlay uses the window's
+fraction with one display, and skips placement rather than guessing on
+multiple displays without a matching layout. Relative mouse motion is
+scaled by the guest output's logical size over the Mac view's point size,
+so guest scale does not change pointer speed. On return to macOS, it uses
+the latest guest cursor hotspot, even if Plasma has hidden the cursor
+image; a sprite overlapping a seam keeps its hotspot in desktop
+coordinates.
 
 In full screen with Linux in front, the guest owns the pointer. The trackpad's
 touches are forwarded as a multitouch trackpad of the same physical size
@@ -645,8 +639,8 @@ open something on the Mac.
 
 The settings hold a list of Mac applications that Linux is allowed to
 open. The agent writes a desktop entry for each into
-`/usr/local/share/applications`, so every desktop's launcher lists them.
-Each entry runs `mac-open --app ID` and is registered as the handler for
+`/usr/local/share/applications`, so Plasma's launcher lists them. Each
+entry runs `mac-open --app ID` and is registered as the handler for
 the application's own URL schemes.
 
 ### Notifications and media
@@ -672,19 +666,15 @@ when the app comes to the front, and the guest's most recent copy is
 placed on the pasteboard when the app goes to the back. Text and PNG
 images are supported, up to 32 MiB.
 
-In the guest, the helper uses the data-control protocol (the `ext` or
-`wlr` variant). Compositors that implement it, including Hyprland, sway,
-niri and KWin, need no configuration. GNOME does not implement it. There
-the helper is an X client of Xwayland instead: Mutter keeps the X
-selection and the Wayland one the same, and an X client can watch, read
-and own the selection without a window or focus. Large copies move in
-pieces with ICCCM's `INCR`.
+In the guest, a helper runs as the session's user and uses KWin's
+ext-data-control protocol, as clipboard managers do. No window or focus is
+needed.
 
 ### Touch ID
 
 When Touch ID is enabled, the agent adds one line ahead of the password
-line in `/etc/pam.d/sudo`, `/etc/pam.d/polkit-1` and the services screen
-lockers use (`gdm-password` for GNOME, `kde` for Plasma, `hyprlock`):
+line in `/etc/pam.d/sudo`, `/etc/pam.d/polkit-1` and the services Plasma's
+screen lockers use (`kde`):
 
 ```
 auth sufficient pam_exec.so quiet /usr/lib/underlay/underlay-agent touch
@@ -703,10 +693,10 @@ requested. Dismissing the prompt leaves the password.
 
 ### Scrolling direction
 
-Linux controls scrolling and acceleration. Older GNOME integrations
-saved the original acceleration profile and speed before overriding them.
-The agent restores each saved value once if the user has left the override
-in place.
+Linux controls scrolling and acceleration; the agent no longer changes
+either. Installations set up before this release may keep the flat profile
+an earlier agent gave Underlay Mouse in Plasma, which System Settings,
+Mouse can change.
 
 ## Disk encryption
 
@@ -738,7 +728,7 @@ the key-handling boundary.
 
 ### Saved Linux login for the desktop keyring
 
-On a new encrypted GNOME or Plasma machine with automatic login, the
+On a new encrypted Plasma machine with automatic login, the
 first-run window can also opt in to saving the Linux account password in
 the Mac's login keychain. Existing installations enroll from the Mac's
 terminal with `underlay --save-login`, while that copy of Underlay is
@@ -765,11 +755,9 @@ root `user` key `underlay-login-<uid>` in the root user keyring with a
 Before the display manager starts, the `underlay-login-key.service`
 readiness unit runs `underlay-agent login-arm`. It waits a bounded time
 for the host's credential and installs the key, then the display manager
-starts. On Fedora, `setup-desktop` calls `underlay-login-pam`, which
-copies the vendor PAM autologin stack into `/etc/pam.d`, replaces GDM's
-`pam_gdm.so` loader with `pam_systemd_loadkey.so`, or adds the loader and
-wallet auth hooks after `auth include postlogin` in Plasma Login
-Manager's autologin stack. A service drop-in sets
+starts. On Fedora, `setup-desktop` calls `underlay-login-pam`, which adds
+the loader and wallet auth hooks after `auth include postlogin` in Plasma
+Login Manager's autologin stack. A service drop-in sets
 `KeyringMode=shared` and orders the readiness unit ahead of the display
 manager. Manual login, passphrase recovery, cancelled Touch ID,
 unencrypted disks and machines without an enrolled password release
@@ -785,8 +773,8 @@ Plasma installations with Underlay's tty1 autologin override and console
 session launcher to Plasma Login Manager. It configures the PAM hooks,
 preserves the autologin account, selects the graphical boot target and
 clears the console launcher without starting or stopping a live session.
-Manual console login and other desktops keep their existing configuration.
-This migration does not enroll a saved password; wallet unlock still
+Manual console login keeps its existing configuration. This migration does
+not enroll a saved password; wallet unlock still
 requires the saved-login opt-in and a matching wallet password.
 
 ## The virtual machine and the first run
@@ -855,7 +843,6 @@ new machine's disk is never a packed image inside the bundle.
 On first run, the app shows a window that collects:
 
 - the Linux account name and password
-- the desktop to install
 - the Accessibility and microphone permissions
 - the folders and clipboard directions to share
 
@@ -872,24 +859,19 @@ no account asks for one on the console.
 
 ### Desktop setup
 
-`firstboot` runs `/usr/lib/underlay/setup-desktop` with the chosen
-desktop. On Fedora it installs the following with `dnf`:
-
-| Choice | Installed |
-|---|---|
-| Every choice | NetworkManager, rtkit, fonts, multimedia, Firefox and systemd-pam |
-| KDE Plasma | KDE Plasma and its companions, Plasma Login Manager and pam-kwallet; Plasma logs in through Plasma Login Manager on both automatic and manual login |
-| GNOME | GNOME with GDM, because GNOME Shell requires a session that logind classifies as graphical; GDM handles automatic and manual login |
-| None | Nothing further |
+`firstboot` runs `/usr/lib/underlay/setup-desktop plasma`; a scripted run
+can choose the console instead, which skips it. On Fedora it installs
+NetworkManager, rtkit, fonts, multimedia, Firefox, systemd-pam, KDE Plasma
+and its companions, Plasma Login Manager and pam-kwallet; Plasma logs in
+through Plasma Login Manager on both automatic and manual login.
 
 Fedora's Mesa packages stay installed for their dependencies, while the
 `mesa-*` dnf exclusion keeps desktop installation from replacing the
 custom Mesa files from the kit. A starting configuration is written to
-the account's home directory only where the desktop's defaults do not
-suit the machine. Existing files are never overwritten, and package
-updates do not touch them. Plasma and GNOME start with their idle timers
-disabled, because time spent in macOS would otherwise count as idle time
-in the guest.
+the account's home directory only where Plasma's defaults do not suit
+the machine. Existing files are never overwritten, and package updates
+do not touch them. Plasma starts with its idle timers disabled, because
+time spent in macOS would otherwise count as idle time in the guest.
 
 ## Guest package updates
 

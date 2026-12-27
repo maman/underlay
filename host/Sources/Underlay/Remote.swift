@@ -2,7 +2,7 @@
 // from a script. Off unless UNDERLAY_UI names a FIFO; each line written to
 // it is one act:
 //
-//   onboard NAME PASSWORD [plasma|gnome]
+//   onboard NAME PASSWORD [plasma|console|none]
 //                           fill in the first run's window and start
 //   settings | linux | mac | suspend | restart | stop | keys
 //   notice                  local test banner while macOS is in front
@@ -10,8 +10,8 @@
 //   shot FILE               a picture of the main screen (screencapture)
 //   snap DIR                each screen's newest frame and the guest's cursor, as PNGs
 //
-// UNDERLAY_ACCOUNT="NAME PASSWORD [DESKTOP]" beside it is the first run's
-// answer without its window: the account a new disk's first boot makes.
+// UNDERLAY_ACCOUNT="NAME PASSWORD [DESKTOP] [HOST]" beside it is the first
+// run's answer without its window: the account a new disk's first boot makes.
 import AppKit
 
 final class Remote {
@@ -20,7 +20,7 @@ final class Remote {
         guard let path = env["UNDERLAY_UI"] else { return nil }
         if let a = env["UNDERLAY_ACCOUNT"]?.split(separator: " ").map(String.init), a.count >= 2 {
             app.firstAccount = FirstAccount(name: a[0], password: a[1], autologin: true,
-                                            desktop: a.count > 2 ? Desktop(name: a[2]) ?? .none : .none,
+                                            desktop: a.count > 2 ? Desktop(name: a[2]) ?? .plasma : .plasma,
                                             host: a.count > 3 ? a[3] : "")
         }
         Thread.detachNewThread {
@@ -40,7 +40,8 @@ final class Remote {
         NSLog("Underlay: remote: %@", w.first ?? "")
         switch w.first {
         case "onboard" where w.count >= 3:
-            app.onboarding?.fill(name: w[1], password: w[2], desktop: w.count > 3 ? Desktop(name: w[3]) ?? .none : .none)
+            app.onboarding?.fill(name: w[1], password: w[2],
+                                 desktop: w.count > 3 ? Desktop(name: w[3]) ?? .plasma : .plasma)
         case "settings": app.showSettings(tab: w.count > 1 ? Int(w[1]) : nil)
         case "linux": app.goToLinux()
         case "displays":

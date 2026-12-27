@@ -1,5 +1,5 @@
-//! Report the Wayland desktop's logical output rectangles to the Mac.
-//! Absolute mouse input on Plasma, GNOME and Hyprland spans this layout.
+//! Report Plasma's logical output rectangles to the Mac.
+//! KWin applies absolute mouse input across this layout.
 
 use anyhow::Result;
 use std::collections::BTreeMap;

@@ -13,11 +13,9 @@
 //!
 //! - holds an idle inhibitor while Linux does not have the person's input
 //!   (`focus` from the app), so time spent in macOS is not counted as idle
-//!   and the desktop does not dim, lock or sleep behind the Mac's back: the
+//!   and Plasma does not dim, lock or sleep behind the Mac's back: the
 //!   Mac's own idle timer and lock cover the machine. Through
-//!   `org.freedesktop.ScreenSaver` (Plasma, Hyprland's hypridle, most
-//!   others) or GNOME's session manager, the interfaces a video player
-//!   uses, so it holds for any desktop, a disk brought from elsewhere too.
+//!   `org.freedesktop.ScreenSaver`, the interface a video player uses.
 //!
 //! - keeps the default sink's volume and mute the same as the Mac's output
 //!   (see `volume`);
@@ -26,16 +24,14 @@
 //!
 //! All travel as [`Bridge`] messages, which the host only carries to the
 //! app: `notice` (application, summary, body), `media-cmd` (play, pause,
-//! playpause, next, previous, stop), `active-app` (app class) and `desktop`
-//! (gnome or plasma) go up; `media` (state, title, artist, album, length
-//! and position in microseconds, the Mac application's name), `focus` (yes,
-//! no) and `screenshot` (capture mode and file or clipboard) come down;
-//! `volume` (percent, muted `yes` or `no`) goes both ways. On Wayland the
-//! helper also reports `pointer-layout-v1`, a snapshot of the active logical
-//! output rectangles.
+//! playpause, next, previous, stop) and `active-app` (app class) go up;
+//! `media` (state, title, artist, album, length and position in
+//! microseconds, the Mac application's name), `focus` (yes, no) and
+//! `screenshot` (capture mode and file or clipboard) come down; `volume`
+//! (percent, muted `yes` or `no`) goes both ways. The helper also reports
+//! `pointer-layout-v1`, a snapshot of Plasma's logical output rectangles.
 
 mod pointer_layout;
-mod pointer_position;
 
 use crate::sessions::Login;
 use std::collections::HashMap;
@@ -70,11 +66,8 @@ struct Inner {
     /// The focused app frame the helper last reported, for a host that
     /// connects after the helper did.
     active_app: Vec<u8>,
-    /// The desktop name frame the helper last reported.
-    desktop: Vec<u8>,
-    /// The active helper's layout and pointer position, replayed on reconnect.
+    /// The active helper's layout, replayed after `ready` on reconnect.
     pointer_layout: Option<Bridge>,
-    pointer_position: Option<Bridge>,
     host: Option<File>,
 }
 
@@ -99,9 +92,6 @@ impl Inner {
         self.helper = None;
         if self.pointer_layout.take().is_some() {
             self.to_host(Bridge::new(pointer_layout::TOPIC, ""));
-        }
-        if self.pointer_position.take().is_some() {
-            self.to_host(Bridge::new(pointer_position::TOPIC, ""));
         }
     }
 
@@ -156,14 +146,11 @@ impl Desks {
         if let Some(layout) = inner.pointer_layout.clone() {
             inner.to_host(layout);
         }
-        if let Some(position) = inner.pointer_position.clone() {
-            inner.to_host(position);
-        }
-        let frames = [inner.desktop.clone(), inner.active_app.clone()];
+        let active_app = inner.active_app.clone();
         drop(inner);
         self.to_host(Bridge::new("mesa", crate::mesa::version()));
-        for frame in frames.iter().filter(|f| !f.is_empty()) {
-            self.to_host_raw(frame);
+        if !active_app.is_empty() {
+            self.to_host_raw(&active_app);
         }
     }
 
@@ -225,7 +212,6 @@ impl Desks {
                 inner.latest.insert(b.topic.clone(), b);
             }
             pointer_layout::TOPIC => inner.pointer_layout = (!b.data.is_empty()).then_some(b),
-            pointer_position::TOPIC => inner.pointer_position = (!b.data.is_empty()).then_some(b),
             "active-app" => {
                 inner.active_app.clear();
                 inner.active_app.extend_from_slice(&out);
@@ -235,21 +221,16 @@ impl Desks {
         write_host(&mut inner, &out)
     }
 
-    /// Forwards one already-encoded active-app or desktop frame unchanged,
-    /// bypassing decode and re-encode on the focus hot path.
-    fn forward_app_state(&self, pid: u32, topic: &str, frame: &[u8]) -> bool {
+    /// Forwards one already-encoded active-app frame unchanged, bypassing
+    /// decode and re-encode on the focus hot path.
+    fn forward_app_state(&self, pid: u32, frame: &[u8]) -> bool {
         let mut inner = self.0.lock().unwrap();
         if inner.helper.as_ref().is_none_or(|h| h.child.id() != pid) {
             return false;
         }
         let ok = write_host(&mut inner, frame);
-        let cached = if topic == "desktop" {
-            &mut inner.desktop
-        } else {
-            &mut inner.active_app
-        };
-        cached.clear();
-        cached.extend_from_slice(frame);
+        inner.active_app.clear();
+        inner.active_app.extend_from_slice(frame);
         ok
     }
 
@@ -349,11 +330,11 @@ impl Desks {
                 buf.extend_from_slice(&chunk[..n]);
                 loop {
                     if let Some((topic, data, len)) = underlay_proto::agent::parse_bridge_frame(&buf)
-                        && matches!(topic, "active-app" | "desktop")
+                        && topic == "active-app"
                         && data.len() <= 512
                         && std::str::from_utf8(data).is_ok()
                     {
-                        me.forward_app_state(pid, topic, &buf[..len]);
+                        me.forward_app_state(pid, &buf[..len]);
                         buf.drain(..len);
                         continue;
                     }
@@ -364,7 +345,7 @@ impl Desks {
                             if let Msg::Bridge(b) = m
                                 && matches!(
                                     b.topic.as_str(),
-                                    "notice" | "media-cmd" | "volume" | pointer_layout::TOPIC | pointer_position::TOPIC
+                                    "notice" | "media-cmd" | "volume" | pointer_layout::TOPIC
                                 )
                             {
                                 me.forward(pid, b);
@@ -626,12 +607,6 @@ pub(crate) fn say_active_app(class: &str) {
     say_field("active-app", class);
 }
 
-/// The desktop the session runs, for the host's desktop-specific shortcut
-/// translations.
-pub(crate) fn say_desktop(desktop: &str) {
-    say_field("desktop", desktop);
-}
-
 /// Hears each `Notify` call on the session bus and passes it up.
 fn notices() -> zbus::Result<()> {
     let conn = Connection::session()?;
@@ -675,20 +650,17 @@ fn changed(conn: &Connection, media: &Media) -> zbus::Result<()> {
     )
 }
 
-/// An idle inhibitor of the session's, while one is wanted. The desktop
-/// drops it by itself if this helper goes, with its bus connection.
+/// An idle inhibitor of the session's, while one is wanted. Plasma drops it
+/// by itself if this helper goes, with its bus connection.
 #[derive(Default)]
 struct IdleHold {
     /// Wanted: Linux does not have the input.
     want: bool,
-    /// Which interface took it, and its cookie.
-    held: Option<(&'static str, u32)>,
+    /// The inhibitor's cookie.
+    held: Option<u32>,
 }
 
 const SCREENSAVER: (&str, &str, &str) = ("org.freedesktop.ScreenSaver", "/org/freedesktop/ScreenSaver", "org.freedesktop.ScreenSaver");
-const GNOME_SESSION: (&str, &str, &str) = ("org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager");
-/// GNOME's flag for "do not mark the session idle".
-const GNOME_INHIBIT_IDLE: u32 = 8;
 const WHY: &str = "Linux is out of sight; the Mac times idleness";
 
 impl IdleHold {
@@ -698,41 +670,39 @@ impl IdleHold {
     }
 
     /// Takes or lets go of the inhibitor as wanted; again every few
-    /// seconds, for a desktop whose idle service was not up yet.
+    /// seconds, for a session whose idle service was not up yet.
     fn settle(&mut self, conn: &Connection) {
         let want = self.want;
         if want == self.held.is_some() {
             return;
         }
-        if let Some((name, cookie)) = self.held.take() {
-            let (_, path, iface) = if name == SCREENSAVER.0 { SCREENSAVER } else { GNOME_SESSION };
-            let method = if name == SCREENSAVER.0 { "UnInhibit" } else { "Uninhibit" };
-            if let Err(e) = conn.call_method(Some(name), path, Some(iface), method, &(cookie,)) {
+        if let Some(cookie) = self.held.take() {
+            let (name, path, iface) = SCREENSAVER;
+            if let Err(e) = conn.call_method(Some(name), path, Some(iface), "UnInhibit", &(cookie,)) {
                 eprintln!("desk: letting go of the idle inhibitor: {e}");
             }
             return;
         }
-        let owned = |name: &str| {
-            conn.call_method(Some("org.freedesktop.DBus"), "/org/freedesktop/DBus", Some("org.freedesktop.DBus"), "NameHasOwner", &(name,))
-                .and_then(|r| r.body().deserialize::<bool>())
-                .unwrap_or(false)
-        };
-        let taken = if owned(GNOME_SESSION.0) {
-            let (name, path, iface) = GNOME_SESSION;
-            conn.call_method(Some(name), path, Some(iface), "Inhibit", &("underlay", 0u32, WHY, GNOME_INHIBIT_IDLE))
-                .and_then(|r| r.body().deserialize::<u32>())
-                .map(|c| (name, c))
-        } else if owned(SCREENSAVER.0) {
-            let (name, path, iface) = SCREENSAVER;
-            conn.call_method(Some(name), path, Some(iface), "Inhibit", &("Underlay", WHY))
-                .and_then(|r| r.body().deserialize::<u32>())
-                .map(|c| (name, c))
-        } else {
-            // A desktop with neither has no idle timer we can reach.
+        let owned = conn
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &(SCREENSAVER.0,),
+            )
+            .and_then(|r| r.body().deserialize::<bool>())
+            .unwrap_or(false);
+        if !owned {
+            // No Plasma idle service yet; the next scan tries again.
             return;
-        };
+        }
+        let (name, path, iface) = SCREENSAVER;
+        let taken = conn
+            .call_method(Some(name), path, Some(iface), "Inhibit", &("Underlay", WHY))
+            .and_then(|r| r.body().deserialize::<u32>());
         match taken {
-            Ok(held) => self.held = Some(held),
+            Ok(cookie) => self.held = Some(cookie),
             Err(e) => eprintln!("desk: holding an idle inhibitor: {e}"),
         }
     }
@@ -822,7 +792,6 @@ fn player() -> zbus::Result<()> {
 pub fn main() -> ! {
     if std::env::var_os("WAYLAND_DISPLAY").is_some() {
         std::thread::spawn(pointer_layout::watch);
-        std::thread::spawn(pointer_position::watch);
     }
     std::thread::spawn(|| {
         if let Err(e) = notices() {

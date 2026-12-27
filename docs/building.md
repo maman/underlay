@@ -321,11 +321,23 @@ it, then exercises suspend from Linux itself.
 | `UNDERLAY_SSH_PORT=PORT` | Forwards a port on the Mac to the guest's SSH server |
 | `UNDERLAY_EXEC=PATH` | Tells the `underlay` command which socket to use for a VM that was started by hand |
 | `UNDERLAY_UI=FIFO` | Reads interface actions from a FIFO, one per line, for scripted testing (`Remote.swift`) |
+| `UNDERLAY_ACCOUNT="NAME PASSWORD [DESKTOP] [HOST]"` | Skips onboarding with a first-run account (`Remote.swift`). `DESKTOP` is `plasma` (the default) or `console`/`none`; `HOST` sets the guest's host name. |
 | `UNDERLAY_SYNTH=FIFO` | Reads synthetic two-finger scroll strokes from a FIFO, as `scroll SECONDS RATE_HZ SPEED_MM_S [JITTER_MS]`. Real touches suspend it for three seconds. |
 | `UNDERLAY_INPUT_LOG=1` | Logs where pointer events are delivered and the trackpad's report rate |
 | `UNDERLAY_CAMERA_LOG=1` | Logs one line of counts, gaps and per-frame CPU time when a camera capture session ends, as [benchmarking.md](benchmarking.md) describes |
 | `UNDERLAY_TRACE_BRIDGE=1` | Logs every bridge message between the app and the guest's sessions |
 | `UNDERLAY_PACE_EARLY_US`, `UNDERLAY_PACE_LEAD_US` | Tune when the guest is released relative to the display's vsync |
+
+For example, `UNDERLAY_ACCOUNT="qa secret console"` creates a console-only
+guest on first boot: `firstboot` skips `setup-desktop` and leaves the
+account on tty1 instead of installing KDE Plasma. The onboarding window
+itself always installs KDE Plasma.
+
+Through `UNDERLAY_UI`, the FIFO action `onboard NAME PASSWORD
+[plasma|console|none]` fills the first-run window and starts it. `plasma`
+is the default; `console` or `none` skips `setup-desktop` and leaves the
+account on tty1, as with `UNDERLAY_ACCOUNT`. For example, `onboard qa
+secret console` starts a console-only machine from the FIFO.
 
 ### User defaults
 

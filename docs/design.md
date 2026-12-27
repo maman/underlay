@@ -109,9 +109,9 @@ nothing in it names a shell:
 | Mac applications | Desktop entries |
 | The notch's rectangle | A D-Bus property on `org.underlay.Host`, because Linux has no standard device for it |
 
-**Consequences.** Any desktop runs unchanged. Benchmarks are taken on
-Hyprland without a shell, so a shell's cost is not attributed to the
-platform.
+**Consequences.** These interfaces stay independent of the desktop, so
+KDE Plasma uses them without tying the platform to it. Benchmarks
+measured the platform separately from a shell's cost.
 
 **Reconsider if** a shell needs something from the host that neither a
 standard device nor a generic D-Bus property can carry.
@@ -169,42 +169,36 @@ pressed for shutdown, and integration features are unavailable.
 poor first experience. Sound needs a server, and a desktop's network
 settings need NetworkManager.
 
-**Decision.** The image contains no desktop. The first run asks which
-desktop to install (KDE Plasma, GNOME or none), and the guest installs it
-from Fedora's repositories with `dnf` on its first boot, together with a
-sound server, NetworkManager, fonts and a browser. The custom Fedora Mesa
-and pointer overlay stays in place because the image's dnf configuration
-excludes `mesa-*`.
+**Decision.** The image contains no desktop. On its first boot the guest
+installs KDE Plasma from Fedora's repositories with `dnf`, together with a
+sound server, NetworkManager, fonts and a browser. The onboarding window
+offers no desktop choice; a scripted run can choose the console instead,
+which skips `setup-desktop`. The custom Fedora Mesa and pointer overlay
+stays in place because the image's dnf configuration excludes `mesa-*`.
 
-**Alternatives.** Including one desktop in the image would make the
-choice for everyone and would age with the image. Including three would
-triple its size.
+**Alternatives.** Including KDE Plasma in the image would age with the
+image.
 
 **Consequences.**
 
 - What is installed is current. The cost is a download of one to two
   gigabytes and a few minutes, once.
-- Each desktop receives a starting configuration only where its defaults
-  do not suit the machine. Plasma and GNOME receive trackpad settings. The
-  files are written once, never over an existing file, and are not touched
-  by updates.
-- Plasma starts through Plasma Login Manager, and GNOME through GDM,
-  because GNOME Shell requires a session that logind classifies as
-  graphical. Plasma Login Manager also gives the autologin stack a PAM
-  authentication phase where the desktop wallet hooks can run; an
-  `agetty --autologin` login would skip PAM authentication entirely.
+- KDE Plasma receives a starting configuration only where its defaults do
+  not suit the machine. The files are written once, never over an existing
+  file, and are not touched by updates.
+- Plasma starts through Plasma Login Manager, which gives the autologin
+  stack a PAM authentication phase where the desktop wallet hooks can run;
+  an `agetty --autologin` login would skip PAM authentication entirely.
 - `setup-desktop` is a convenience. Removing it changes nothing else in
   the platform.
 
 ## What Underlay changes in a desktop
 
-**Context.** Underlay runs any desktop, including one on a disk brought
-from elsewhere, and some of what it does changes what those desktops
-meet: displays move between Linux and macOS, the cursor moves between
-desktops, and the person spends time in macOS that
-the desktop sees as idleness. Each desktop has its own settings and its
-own internals for these, and code that reaches into them breaks with the
-desktop's next release.
+**Context.** Underlay sets up KDE Plasma, and some of what it does changes
+what Plasma meets: displays move between Linux and macOS, the cursor moves
+between Plasma and macOS, and the person spends time in macOS that Plasma
+sees as idleness. Plasma has its own settings and internals for these, and
+code that reaches into them breaks with a Plasma release.
 
 **Decision.** In order of preference:
 
@@ -213,27 +207,26 @@ desktop's next release.
    supply, page flips paced by the Mac's display.
 2. What follows from Underlay's own behaviour is handled by the agent
    through interfaces desktops share (an idle inhibitor while Linux does
-   not have the input, logind for suspend), so a brought disk is covered
-   as well as one the app set up.
-3. Where no shared interface exists, the agent speaks to a desktop
-   directly, only to undo what Underlay itself caused, and leaves
-   anything else alone. For example, it moves a Plasma panel to a
-   connected screen when none has a panel.
-4. The guest can follow the Mac’s time zone. Linux controls mouse
-   acceleration and scrolling.
-5. Preferences are the person's. A desktop the app sets up gets a
-   starting configuration, written once; a brought disk keeps its own,
-   and what it lacks (a Mesa too old for Venus) is said in the app, not
-   changed on the disk.
+   not have the input, logind for suspend), so an existing installation
+   is covered as well as one the app set up.
+3. Where no shared interface exists, the agent speaks to Plasma directly,
+   only to undo what Underlay itself caused, and leaves anything else
+   alone: a Plasma panel moved to a screen there is when none is on one.
+4. The guest can follow the Mac's time zone, which can be switched off in
+   the app. Linux controls mouse acceleration and scrolling.
+5. Preferences are the person's. A Plasma installation the app sets up
+   gets a starting configuration, written once; an existing installation
+   keeps its own, and what it lacks (a Mesa too old for Venus) is said in
+   the app, not changed on the disk.
 
-**Alternatives.** Patching the desktops would mean carrying our own
-packages of each for every desktop. Doing nothing leaves people to
-find the setting each time (a missing panel, a locked screen on return).
+**Alternatives.** Patching Plasma would mean carrying our own packages
+for every release. Doing nothing leaves people to find the setting each
+time (a missing panel, a locked screen on return).
 
-**Consequences.** The direct cases (3) are tied to a desktop's internals
-and are checked when a desktop's new release is tested.
+**Consequences.** The direct cases (3) are tied to Plasma's internals and
+are checked when a Plasma release is tested.
 
-**Reconsider if** a desktop gains a shared interface for one of them, or
+**Reconsider if** Plasma gains a shared interface for one of them, or
 fixes the behaviour itself.
 
 ---
@@ -274,8 +267,8 @@ against limits the guest to a Vulkan 1.3 device without
   implements input attachments with array views, which Metal does not
   allow on linear textures. It is patched to allow colour attachments and
   reject input attachments instead.
-- Hyprland runs at 2560×1440, a GLES client renders at 120 frames per
-  second, and the VMM uses about 2% of one core with the desktop idle.
+- A 2560×1440 desktop runs with a GLES client at 120 frames per second,
+  and the VMM uses about 2% of one core with the desktop idle.
 - There is no software rendering fallback.
 
 **Reconsider if** KosmicKrisp gains dma-buf or modifier support or a client
@@ -475,15 +468,14 @@ the user stays on one side.
   background.
 - Each copy has one representation: PNG if it contains an image, UTF-8
   text otherwise. Rich text arrives as plain text.
-- In the guest, a helper runs as the user of each Wayland session and
-  uses the data-control protocol, as clipboard managers do. GNOME does
-  not implement that protocol, so it has no shared clipboard.
+- In the guest, a helper runs as the user of the Wayland session and uses
+  KWin's ext-data-control protocol, as clipboard managers do.
 
 ## Suspend goes through logind
 
 **Context.** The guest cannot suspend for real, because that resets its
 virtio devices permanently. With suspend disabled, closing the lid does
-not lock the session, and `systemctl suspend`, a desktop's suspend button
+not lock the session, and `systemctl suspend`, Plasma's suspend button
 and an idle daemon's timeout all fail.
 
 **Decision.** Suspend runs through logind, which is what lockers and idle
@@ -516,19 +508,18 @@ would lock the session after five minutes and suspend after fifteen.
 **Decision.**
 
 1. While Linux does not have the input (the app is not in front, or its
-   screens are put away), the agent holds an idle inhibitor in each
-   session, through `org.freedesktop.ScreenSaver` or GNOME's session
-   manager, as a video player would. The desktop does not dim, lock or
-   sleep for time spent in macOS, whichever desktop it is. The starting
-   configurations of Plasma and GNOME also disable their idle timers.
+   screens are put away), the agent holds an idle inhibitor in the
+   session, through `org.freedesktop.ScreenSaver`, as a video player
+   would. Plasma does not dim, lock or sleep for time spent in macOS.
+   The starting configuration of Plasma also disables its idle timers.
 2. While the guest is in front and has drawn at least twenty frames per
    second for half a minute, the app keeps the Mac's display awake. This
    covers video playback in the guest, which is not input to the Mac.
 
 **Consequences.** An animation that never ends keeps the display on, as a
-video would. That is the cost of not inspecting each desktop's idle
-inhibitors. Users who want the guest's own timers can enable them in the
-desktop's settings; they then count only time spent in Linux.
+video would. That is the cost of not inspecting Plasma's idle inhibitors.
+Users who want the guest's own timers can enable them in Plasma's settings;
+they then count only time spent in Linux.
 
 ---
 
@@ -584,7 +575,7 @@ Touch ID has already authorized the encrypted disk, but a LocalAuthentication
 result is only yes or no and cannot supply PAM the password the wallet
 modules need.
 
-**Decision.** A new encrypted Fedora GNOME or Plasma machine with
+**Decision.** A new encrypted Fedora Plasma machine with
 automatic login can opt in during first run to saving the Linux account
 password in the Mac's login keychain, under a stable per-machine
 credential ID. The app reads it only after Touch ID opened the disk, or on
@@ -594,8 +585,8 @@ dedicated redacted `Login` control frame and agent message, never a
 generic bridge topic, argv, log or `machine.json`. The agent checks it
 against the account's current shadow hash, installs it under a bounded
 kernel timeout in root's user keyring, and a bounded readiness unit
-offers it before the display manager starts. GDM and Plasma Login Manager
-autologin PAM stacks load it with `pam_systemd_loadkey.so` before their
+offers it before the display manager starts. Plasma Login Manager's
+autologin PAM stack loads it with `pam_systemd_loadkey.so` before its
 wallet hooks. A mismatch removes the saved password; passphrase,
 cancelled, unencrypted, manual-login and older-agent boots release
 nothing.

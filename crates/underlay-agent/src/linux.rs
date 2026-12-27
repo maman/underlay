@@ -206,7 +206,6 @@ fn serve_messages(
             Msg::Bridge(b) if b.topic == "forward-v1" => {
                 crate::ports::ENABLED.store(true, std::sync::atomic::Ordering::Release);
             }
-            Msg::Bridge(b) if matches!(b.topic.as_str(), "pointer-flat" | "scroll-direction") => {}
             Msg::Bridge(b) => {
                 let mine = crate::touch::from_mac(&b) || crate::camera::from_mac(&b);
                 if !mine && !crate::bluetooth::from_mac(&b, desks) {

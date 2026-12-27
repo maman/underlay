@@ -1,6 +1,6 @@
 # Graphics comparisons on a disposable Wayland guest
 
-Use a powered-off **test image** with Plasma, GNOME or Hyprland, automatic
+Use a powered-off **test image** with KDE Plasma, automatic
 Wayland login as UID 1000, a systemd user session, Python 3, GTK3 and the
 current kit. The harness detects the Wayland socket. Place
 the base metadata containing `arguments=` beside it as `disk.img.conf`.
@@ -105,8 +105,8 @@ full in the compositor and kernel before claiming that gain on the desktop.
 
 ## Zink texture borders on a disposable Debian guest
 
-Run `python3 border.py` inside a logged-in Debian GNOME guest with Python
-3, libEGL, libGL, Mesa llvmpipe and Zink/Venus. The test uses private
+Run `python3 border.py` inside a logged-in guest with Python 3, libEGL,
+libGL, Mesa llvmpipe and Zink/Venus. The test uses private
 surfaceless EGL contexts and needs no compiler or Python packages. It
 rejects renderer fallback and exits with status 1 on pixel differences.
 The current driver can fail the custom-border checks. Run this explicitly

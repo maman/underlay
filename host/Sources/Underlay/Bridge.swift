@@ -11,11 +11,9 @@ import UserNotifications
 enum Bridge {
     /// Set by the app to the control socket's send.
     static weak var current: Control? {
-        didSet { if oldValue !== current { pointerLayout = nil; pointerPosition = nil } }
+        didSet { if oldValue !== current { pointerLayout = nil } }
     }
     private(set) static var pointerLayout: PointerLayout?
-    /// Hyprland's logical pointer position, when the desktop reports it.
-    private(set) static var pointerPosition: CGPoint?
     static var send: (Data) -> Void = { _ in }
 
     // A replacement agent can answer on the same VM control socket.
@@ -34,8 +32,8 @@ enum Bridge {
         send(Proto.frame(.bridge, p))
     }
 
-    /// Extracts the first NUL-terminated field from an `active-app` or
-    /// `desktop` bridge payload without building the general string array.
+    /// Extracts the first NUL-terminated field from an `active-app` bridge
+    /// payload without building the general string array.
     private static func field(_ payload: Data, topic: String) -> String? {
         let t = Array(topic.utf8)
         guard !t.isEmpty, let n = payload.first.map(Int.init), n == t.count,
@@ -52,20 +50,11 @@ enum Bridge {
         field(payload, topic: "active-app")
     }
 
-    static func desktop(_ payload: Data) -> String? {
-        field(payload, topic: "desktop")
-    }
-
     /// A bridge frame's payload, on the control socket's thread.
     static func receive(_ payload: Data, from control: Control) {
         if let app = activeApp(payload) {
             if traceBridge { NSLog("Underlay: bridge: active-app %@", app) }
             CommandKeys.active(app)
-            return
-        }
-        if let d = desktop(payload) {
-            if traceBridge { NSLog("Underlay: bridge: desktop %@", d) }
-            CommandKeys.setDesktop(d)
             return
         }
         guard let n = payload.first.map(Int.init), n > 0, payload.count >= 1 + n,
@@ -86,18 +75,9 @@ enum Bridge {
             case "share-live-v1": LiveShares.current?.receive(fields)
             case "shares-v1": ShareMounts.current?.receive(fields)
             case "setup-v1": setupReply?(fields)
-            case "pointer-layout-v1":
-                pointerLayout = PointerLayout(fields)
-                if pointerLayout == nil { pointerPosition = nil }
-            case "pointer-position-v1":
-                if fields.count >= 2, let x = Double(fields[0]), let y = Double(fields[1]) {
-                    pointerPosition = CGPoint(x: x, y: y)
-                } else {
-                    pointerPosition = nil
-                }
+            case "pointer-layout-v1": pointerLayout = PointerLayout(fields)
             case "ready":
                 pointerLayout = nil
-                pointerPosition = nil
                 agentConnection &+= 1
                 Gamepads.shared.ready()
                 Bluetooth.shared.ready()
@@ -106,10 +86,6 @@ enum Bridge {
                 Touch.shared.resend()
                 MacVolume.shared.send()
                 Camera.shared.agentReady()
-                // Release overrides from older hosts, including the saved
-                // GNOME acceleration profile. Linux owns input preferences.
-                Bridge.post("scroll-direction", ["guest"])
-                Bridge.post("pointer-flat", ["off"])
             case Proto.Camera.topic: Camera.shared.agentSaid(fields)
             case Bluetooth.topic: Bluetooth.shared.linuxSaid(fields)
             case "disk": DiskLock.shared.asked(fields, from: control)
@@ -129,8 +105,7 @@ enum Bridge {
 /// has not, the agent's helper holds an idle inhibitor in each session, so
 /// time spent in macOS is not counted as idle there and Linux does not dim
 /// or lock behind it: the Mac's own idle timer and lock cover the machine.
-/// Through the desktops' common interfaces, so a disk brought from
-/// elsewhere is covered as much as one the app set up.
+/// Through Plasma's idle-inhibitor interface.
 final class Focus {
     static let shared = Focus()
     private var sent: Bool?

@@ -53,8 +53,6 @@ mod power;
 #[cfg(target_os = "linux")]
 mod prefs;
 #[cfg(target_os = "linux")]
-mod restore_pointer;
-#[cfg(target_os = "linux")]
 mod screenshot;
 #[cfg(target_os = "linux")]
 mod sessions;
@@ -72,8 +70,6 @@ mod usb;
 mod volume;
 #[cfg(target_os = "linux")]
 mod window;
-#[cfg(target_os = "linux")]
-mod xselection;
 #[cfg(target_os = "linux")]
 mod suspend;
 
@@ -117,7 +113,6 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        Some("restore-pointer") => restore_pointer::main(),
         Some("scroll" | "pointer") => return,
         // One session's Plasma panels, after the outputs changed.
         Some("panels") => panels::main(),

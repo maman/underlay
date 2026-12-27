@@ -97,7 +97,7 @@ def workload(vm, args, guest, conn, rows):
     for _ in range(120):
         if vm.poll() is not None:
             raise RuntimeError(vm.returncode)
-        desktop = guest("pgrep -u 1000 -x -l 'plasmashell|gnome-shell|Hyprland'", False)
+        desktop = guest("pgrep -u 1000 -x -l plasmashell", False)
         if desktop.returncode == 0:
             (args.out / 'desktop.txt').write_text(desktop.stdout)
             break

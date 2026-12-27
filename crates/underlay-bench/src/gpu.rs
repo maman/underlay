@@ -6,7 +6,7 @@
 //! guest, as root or as the user of the graphical session) and checks:
 //!
 //! - Vulkan: `vulkaninfo --summary` lists a device that is not a CPU;
-//! - the compositor: the renderer Hyprland's log names is not a software
+//! - the compositor: the renderer KWin's journal names is not a software
 //!   one (llvmpipe, softpipe, lavapipe) and runs on that device;
 //! - a client: vkcube in the session, while the `frames` suite records what
 //!   the app showed.
@@ -53,7 +53,7 @@ pub struct Result_ {
 const PROBE: &str = r#"
 vulkaninfo --summary 2>/dev/null | awk -F' = ' '
   /deviceName/ {n=$2} /deviceType/ {t=$2} /driverName/ {print "device=" n "|" t "|" $2}'
-pid=$(pgrep -xo Hyprland) || { echo "error=Hyprland is not running"; exit 0; }
+pid=$(pgrep -xo kwin_wayland) || { echo "error=kwin_wayland is not running"; exit 0; }
 user=$(stat -c %U /proc/$pid)
 uid=$(id -u "$user")
 run=/run/user/$uid
@@ -62,8 +62,11 @@ echo "runtime=$run"
 for s in "$run"/wayland-*; do
   case $s in *.lock) ;; *) echo "wayland=${s##*/}"; break ;; esac
 done
-log=$(ls -t "$run"/hypr/*/hyprland.log 2>/dev/null | head -1)
-[ -n "$log" ] && sed -n 's/.*[^A-Za-z]Renderer: /renderer=/p' "$log" | head -1
+if [ "$(id -u)" = "$uid" ]; then
+  journalctl --user -b _PID=$pid -o cat --no-pager 2>/dev/null
+else
+  runuser -u "$user" -- env XDG_RUNTIME_DIR="$run" journalctl --user -b _PID=$pid -o cat --no-pager 2>/dev/null
+fi | sed -n 's/.*OpenGL renderer string: *//p' | head -1 | sed 's/^/renderer=/'
 "#;
 
 fn guest_output(guest: &str, script: &str) -> Result<String> {

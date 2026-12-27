@@ -25,7 +25,6 @@ check() {
 check debian 13 startplasma-wayland 0
 check debian 14 startplasma-wayland unset
 check fedora 44 startplasma-wayland unset
-check debian 13 start-hyprland unset
 export KWIN_USE_BUFFER_AGE=1
 check debian 13 startplasma-wayland 1
 echo "Plasma session checks passed"

@@ -10,9 +10,7 @@
 //! its panels on the first screen if none is on a screen there is.
 
 use std::collections::HashMap;
-use std::io::{Read, Write};
 use std::os::unix::fs::MetadataExt;
-use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -24,7 +22,6 @@ const ZONEINFO: &str = "/usr/share/zoneinfo";
 
 #[derive(Default)]
 struct Sessions {
-    restored: HashMap<PathBuf, u64>,
     /// The connected outputs, and since when they are these.
     outputs: Option<(String, Instant)>,
     /// Session buses whose panels were seen to with the outputs as they
@@ -59,13 +56,8 @@ impl Sessions {
             return;
         }
         let buses = session_buses();
-        self.restored.retain(|b, _| buses.iter().any(|(bus, _, _)| bus == b));
         self.panels.retain(|b, _| buses.iter().any(|(bus, _, _)| bus == b));
         for (bus, uid, inode) in buses {
-            // Older versions saved GNOME overrides. Check once per login.
-            if self.restored.get(&bus) != Some(&inode) && as_user(&bus, uid, &["restore-pointer"]) == Some(0) {
-                self.restored.insert(bus.clone(), inode);
-            }
             if self.panels.get(&bus) == Some(&(inode, outputs.clone())) {
                 continue;
             }
@@ -116,12 +108,6 @@ pub fn set_timezone(tz: &str) {
     }
 }
 
-pub(crate) fn hyprland_instances(runtime: PathBuf) -> impl Iterator<Item = PathBuf> {
-    read_dir(runtime.join("hypr")).into_iter()
-        .map(|dir| dir.join(".socket.sock"))
-        .filter(|sock| sock.exists())
-}
-
 /// Each user's session bus, `/run/user/UID/bus`, with the user and the
 /// socket's inode.
 fn session_buses() -> Vec<(PathBuf, u32, u64)> {
@@ -161,15 +147,4 @@ fn as_user(bus: &Path, uid: u32, args: &[&str]) -> Option<i32> {
 
 fn read_dir(dir: impl AsRef<Path>) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map_or_else(|_| Vec::new(), |d| d.flatten().map(|e| e.path()).collect())
-}
-
-/// One request on a Hyprland socket, which answers and closes.
-pub(crate) fn hyprland_request(sock: &Path, req: &str, timeout: Duration) -> Option<String> {
-    let mut s = UnixStream::connect(sock).ok()?;
-    s.set_read_timeout(Some(timeout)).ok()?;
-    s.set_write_timeout(Some(timeout)).ok()?;
-    s.write_all(req.as_bytes()).ok()?;
-    let mut out = String::new();
-    s.read_to_string(&mut out).ok()?;
-    Some(out)
 }
