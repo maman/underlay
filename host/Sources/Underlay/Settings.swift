@@ -46,30 +46,6 @@ final class SettingsModel: ObservableObject {
     @Published var commandInstalled = Bundled.commandInstalled
     @Published var commandFailure: String?
     @Published var followTimeZone: Bool { didSet { d.set(followTimeZone, forKey: "followTimeZone"); onPrefs() } }
-    @Published var scrollSource = Config.scrollSource {
-        didSet { Config.scrollSource = scrollSource; onPrefs() }
-    }
-    @Published var naturalTrackpad: Bool {
-        didSet {
-            guard naturalTrackpad != Config.naturalTrackpad else { return }
-            Config.naturalTrackpad = naturalTrackpad
-            onPrefs()
-        }
-    }
-    @Published var naturalMouse: Bool {
-        didSet {
-            guard naturalMouse != Config.naturalMouse else { return }
-            Config.naturalMouse = naturalMouse
-            onPrefs()
-        }
-    }
-    @Published var macStylePointers: Bool {
-        didSet {
-            guard macStylePointers != Config.macStylePointers else { return }
-            Config.macStylePointers = macStylePointers
-            onPointers()
-        }
-    }
     @Published var hud: Bool { didSet { d.set(hud, forKey: "hud"); onHUD() } }
     @Published var startAtLogin: Bool { didSet { if startAtLogin != Config.startAtLogin { Config.startAtLogin = startAtLogin } } }
 
@@ -131,7 +107,6 @@ final class SettingsModel: ObservableObject {
     let maxMemoryGB = Int(ProcessInfo.processInfo.physicalMemory >> 30)
 
     var onPrefs: () -> Void = {}
-    var onPointers: () -> Void = {}
     var onHUD: () -> Void = {}
     var onRestart: () -> Void = {}
     var onLogs: () -> Void = {}
@@ -152,9 +127,6 @@ final class SettingsModel: ObservableObject {
         forwardPorts = Config.forwardPorts
         openOnMac = Config.openOnMac
         followTimeZone = flag("followTimeZone", true)
-        naturalTrackpad = Config.naturalTrackpad
-        naturalMouse = Config.naturalMouse
-        macStylePointers = Config.macStylePointers
         hud = d.bool(forKey: "hud")
         startAtLogin = Config.startAtLogin
     }
@@ -691,25 +663,6 @@ private struct DevicesSegment: View {
             Section {
                 Row("Follow the Mac", note: "Battery, displays and the trackpad's size always come from the Mac.") {
                     Check(title: "Time zone", isOn: $model.followTimeZone, note: "Linux's clock moves with the Mac's when you travel.")
-                }
-            }
-            Separator()
-            Section {
-                Row("Mouse and trackpad") {
-                    Check(title: "Use Mac pointer acceleration", isOn: $model.macStylePointers,
-                          note: "Use macOS motion and momentum scrolling in full screen. Works best with KDE Plasma.")
-                }
-                Row("Scroll direction") {
-                    Picker("", selection: $model.scrollSource) {
-                        Text("Match the Mac").tag(Config.ScrollSource.mac)
-                        Text("Set in Linux").tag(Config.ScrollSource.linux)
-                        Text("Customize").tag(Config.ScrollSource.custom)
-                    }
-                    .labelsHidden().fixedSize()
-                    if model.scrollSource == .custom {
-                        Check(title: "Natural scrolling on the trackpad", isOn: $model.naturalTrackpad)
-                        Check(title: "Natural scrolling with a mouse", isOn: $model.naturalMouse)
-                    }
                 }
             }
         }

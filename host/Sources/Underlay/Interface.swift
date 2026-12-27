@@ -126,15 +126,7 @@ extension App: NSMenuDelegate {
     func showSettings(tab: Int? = nil) {
         if settings == nil {
             let s = SettingsWindow()
-            s.model.onPrefs = { [weak self] in
-                guard let self else { return }
-                self.prefs.resend()
-                Bridge.postScrollDirection()
-            }
-            s.model.onPointers = { [weak self] in
-                self?.capture.macStyle = Config.macStylePointers
-                Bridge.post("pointer-flat", [Config.macStylePointers ? "on" : "off"])
-            }
+            s.model.onPrefs = { [weak self] in self?.prefs.resend() }
             s.model.onHUD = { [weak self] in self?.windows.keys.forEach { self?.showHUD($0) } }
             s.model.onRestart = { [weak self] in self?.restartGuest() }
             s.model.onLogs = { [weak self] in self?.showLogs() }
@@ -209,6 +201,11 @@ extension App: NSMenuDelegate {
     func goToLinux() {
         guard launched, !options.background, !stopping,
               NSApp.modalWindow == nil, settings?.window.attachedSheet == nil else { return }
+        // Sample before syncScreens or unhide can start capture, hide
+        // the cursor or park it at the edge of a display.
+        if !options.windowed, !capture.on, !sleep.paused {
+            placeGuestPointer(at: NSEvent.mouseLocation)
+        }
         if !options.windowed || windows.isEmpty {
             giveLinuxADisplay()
             syncScreens()

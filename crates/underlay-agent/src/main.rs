@@ -4,7 +4,7 @@
 //! slept, and
 //! keep the guest's battery the Mac's (see `power`), and share the clipboard
 //! of every Wayland session with the Mac's (see `sessions`), and follow the
-//! Mac's time zone and scrolling direction (see `prefs`), and tell the host
+//! Mac's time zone (see `prefs`), and tell the host
 //! which ports are listened on (see `ports`), and run the commands the
 //! Mac's `underlay` asks for (see `exec`), and share the Mac's camera with
 //! Linux (see `camera`), and keep the sound volume the Mac's (see
@@ -53,9 +53,9 @@ mod power;
 #[cfg(target_os = "linux")]
 mod prefs;
 #[cfg(target_os = "linux")]
-mod screenshot;
+mod restore_pointer;
 #[cfg(target_os = "linux")]
-mod scroll;
+mod screenshot;
 #[cfg(target_os = "linux")]
 mod sessions;
 #[cfg(target_os = "linux")]
@@ -117,8 +117,8 @@ fn main() {
                 std::process::exit(1);
             }
         }
-        // One session's input settings, as its user.
-        Some("scroll" | "pointer") => scroll::main(&args[1..]),
+        Some("restore-pointer") => restore_pointer::main(),
+        Some("scroll" | "pointer") => return,
         // One session's Plasma panels, after the outputs changed.
         Some("panels") => panels::main(),
         // In place of the sleep systemd-suspend.service would do.

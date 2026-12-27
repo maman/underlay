@@ -80,10 +80,10 @@ by taking that socket's place.
 ## Requests the guest accepts from the host
 
 The host sends the guest power-off requests, the clock, the notch
-geometry, the battery state, the Mac's time zone and scrolling direction,
-the first account, sleep notifications, and, only after an authorized
-encrypted-disk boot, an optional saved Linux login password for the
-display manager's autologin PAM stack.
+geometry, the battery state, the Mac's time zone, the first account,
+sleep notifications, and, only after an authorized encrypted-disk boot,
+an optional saved Linux login password for the display manager's
+autologin PAM stack.
 
 The `underlay` command on the Mac runs commands in the guest as any of
 its accounts. It reaches the agent through a socket in the app's

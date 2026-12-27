@@ -3,8 +3,8 @@
 `underlay-pointer` loads a Voyager-derived libinput curve into stock
 KWin without rebuilding it or modifying its executable. Installing the
 package does not enable it. It is currently **KWin-only on Plasma Wayland**
-and applies only to Underlay's virtual touchpad, not its mouse or Mac-style
-pointer devices. Other compositors and X11 sessions are not supported.
+and applies only to Underlay's virtual trackpad ("Underlay Trackpad"), not
+its mouse or absolute pointer. Other compositors and X11 sessions are not supported.
 
 The pointer curve uses Voyager's captured macOS configuration, checked against
 physical one-finger gestures. It approximates that machine's current settings,
@@ -25,8 +25,7 @@ underlay-pointer status
 
 Log out of Plasma and back in. This requires Plasma Wayland's systemd-managed
 session (`plasma-kwin_wayland.service`). It does not change other desktops or
-manual launches of KWin. Keep **Behave like the Mac** off if your host offers
-that setting: this integration needs the raw virtual touchpad.
+manual launches of KWin.
 
 The command installs only
 `$XDG_CONFIG_HOME/systemd/user/plasma-kwin_wayland.service.d/90-underlay-pointer.conf`

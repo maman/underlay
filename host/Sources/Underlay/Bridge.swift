@@ -56,15 +56,6 @@ enum Bridge {
         field(payload, topic: "desktop")
     }
 
-    static func postScrollDirection() {
-        guard Config.scrollSource != .linux else {
-            post("scroll-direction", ["guest"])
-            return
-        }
-        let directions = Config.directions
-        post("scroll-direction", [directions.trackpad ? "on" : "off", directions.mouse ? "on" : "off"])
-    }
-
     /// A bridge frame's payload, on the control socket's thread.
     static func receive(_ payload: Data, from control: Control) {
         if let app = activeApp(payload) {
@@ -115,8 +106,10 @@ enum Bridge {
                 Touch.shared.resend()
                 MacVolume.shared.send()
                 Camera.shared.agentReady()
-                Bridge.post("pointer-flat", [Config.macStylePointers ? "on" : "off"])
-                Bridge.postScrollDirection()
+                // Release overrides from older hosts, including the saved
+                // GNOME acceleration profile. Linux owns input preferences.
+                Bridge.post("scroll-direction", ["guest"])
+                Bridge.post("pointer-flat", ["off"])
             case Proto.Camera.topic: Camera.shared.agentSaid(fields)
             case Bluetooth.topic: Bluetooth.shared.linuxSaid(fields)
             case "disk": DiskLock.shared.asked(fields, from: control)

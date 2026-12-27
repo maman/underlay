@@ -138,6 +138,9 @@ final class ScreenView: NSView {
 
     private func move(_ e: NSEvent) {
         if capture.on {
+            // The absolute handoff already includes motion queued before
+            // the sample. Applying those deltas again jumps past the target.
+            guard capture.acceptsMotion(at: e.timestamp) else { return }
             // macOS can drop a cursor set while the app was coming to the
             // front, and the parked cursor never moves to ask again.
             if NSCursor.current != blank { blank.set() }
