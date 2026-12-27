@@ -195,11 +195,10 @@ image.
 ## What Underlay changes in a desktop
 
 **Context.** Underlay sets up KDE Plasma, and some of what it does changes
-what Plasma meets: displays move between Linux and macOS, the mouse's
-motion arrives already accelerated by macOS, and the person spends time
-in macOS that Plasma sees as idleness. Plasma has its own settings and
-internals for these, and code that reaches into them breaks with a
-Plasma release.
+what Plasma meets: displays move between Linux and macOS, the cursor moves
+between Plasma and macOS, and the person spends time in macOS that Plasma
+sees as idleness. Plasma has its own settings and internals for these, and
+code that reaches into them breaks with a Plasma release.
 
 **Decision.** In order of preference:
 
@@ -212,10 +211,9 @@ Plasma release.
    is covered as well as one the app set up.
 3. Where no shared interface exists, the agent speaks to Plasma directly,
    only to undo what Underlay itself caused, and leaves anything else
-   alone: libinput's flat profile for the mouse, a Plasma panel moved to a
-   screen there is when none is on one.
-4. Settings that follow the Mac (scrolling, the time zone) are applied
-   the same way, and each can be switched off in the app.
+   alone: a Plasma panel moved to a screen there is when none is on one.
+4. The guest can follow the Mac's time zone, which can be switched off in
+   the app. Linux controls mouse acceleration and scrolling.
 5. Preferences are the person's. A Plasma installation the app sets up
    gets a starting configuration, written once; an existing installation
    keeps its own, and what it lacks (a Mesa too old for Venus) is said in
@@ -399,8 +397,8 @@ back to macOS, from either side.
 derives from it, or as the touches themselves.
 
 **Decision.** The app converts the trackpad's touches into a multitouch
-touchpad of the same physical size, and its Force Touch click into the
-touchpad's single button. The guest's libinput does the rest.
+trackpad of the same physical size, and its Force Touch click into the
+trackpad's single button. The guest's libinput does the rest.
 
 **Consequences.**
 

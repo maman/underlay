@@ -31,8 +31,10 @@ pub const WEBCAM_PORT: u32 = 905;
 const _: () = assert!(WEBCAM_PORT < 1024);
 
 /// Bumped on every incompatible change to either channel. Version 9 adds
-/// [`Kind::Login`] and [`Kind::LoginResult`].
-pub const VERSION: u32 = 9;
+/// [`Kind::Login`] and [`Kind::LoginResult`]; version 10 makes absolute
+/// pointer coordinates desktop-wide and allows larger cursor frames;
+/// version 11 adds the Mac-accelerated mouse.
+pub const VERSION: u32 = 11;
 
 /// Control frame header: payload length, kind, and two reserved bytes.
 pub const HEADER_LEN: usize = 8;
@@ -136,14 +138,16 @@ impl Kind {
     }
 }
 
-/// Input devices `underlayd` creates for the guest, by the `device` byte of
-/// an [`Kind::Input`] frame: 0 is the keyboard, `1 + n` the pointer of
-/// scanout `n`, then the touchpad and the mouse.
+/// Input devices addressed by the `device` byte of an [`Kind::Input`] frame:
+/// 0 is the keyboard, `1 + n` absolute pointer motion originating on scanout
+/// `n` (underlayd routes every scanout to one guest-wide pointer), then the
+/// touchpad and two relative mice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Device {
     Keyboard,
-    /// Absolute pointer over the whole of one scanout: `ABS_X`/`ABS_Y` in
-    /// `0..=ABS_MAX`, three buttons, wheel. The guest maps it to that output.
+    /// Absolute pointer event originating on one scanout: `ABS_X`/`ABS_Y` in
+    /// `0..=ABS_MAX`, three buttons, wheel. The guest maps coordinates across
+    /// its full logical desktop; underlayd shares one device for all scanouts.
     Pointer(u8),
     /// The Mac's trackpad, raw: a multitouch touchpad (type B slots, up to
     /// [`TOUCH_SLOTS`]) and its one button, in hundredths of a millimetre
@@ -163,6 +167,7 @@ pub const TOUCH_SLOTS: i32 = 10;
 
 const TOUCHPAD_BYTE: u8 = 0x40;
 const MOUSE_BYTE: u8 = 0x41;
+// 0x42 was the retired Mac-accelerated mouse. Leave it unassigned.
 
 impl Device {
     pub fn from_u8(v: u8) -> Option<Device> {
@@ -233,8 +238,7 @@ pub const NOTCH_LEN: usize = 20;
 pub struct Prefs {
     /// The Mac's time zone, an IANA name such as `Europe/Berlin`.
     pub timezone: Option<String>,
-    /// Content follows the fingers (macOS's "natural" scrolling), for
-    /// trackpads and mice alike, as macOS has one setting for both.
+    /// Legacy flags retained for wire compatibility. Current agents ignore them.
     pub natural_scroll: Option<bool>,
 }
 
@@ -1163,6 +1167,7 @@ mod tests {
         assert_eq!(Device::from_u8(0), Some(Device::Keyboard));
         assert_eq!(Device::from_u8(2), Some(Device::Pointer(1)));
         assert_eq!(Device::from_u8(MAX_SCANOUTS + 1), None);
+        assert_eq!(Device::from_u8(0x42), None);
         assert_eq!(Device::Pointer(3).to_u8(), 4);
         for d in [Device::Keyboard, Device::Pointer(15), Device::Touchpad, Device::Mouse] {
             assert_eq!(Device::from_u8(d.to_u8()), Some(d));

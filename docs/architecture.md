@@ -175,9 +175,11 @@ Mac's display. Pacing is described in detail in
 
 ### Cursor
 
-The guest's cursor is a virtio-gpu cursor plane. `underlayd` forwards the
-cursor image and its position to the app, which draws it in its own
-layer. Moving the pointer does not make the guest render a frame.
+When the compositor uses the virtio-gpu cursor plane, `underlayd` forwards
+the cursor image and its position to a separate layer in the app. The app
+accepts cursor images up to 128×128, so a plane that large keeps scaled
+cursors such as Breeze at 225% reporting motion. A software cursor travels
+as part of the frame without position updates.
 
 ### The notch
 
@@ -309,18 +311,39 @@ It excludes key values, window titles and notification text.
 
 ### Trackpad and mouse
 
-While Underlay is in front, the guest owns the pointer. The trackpad's
-touches are forwarded as a multitouch touchpad of the same physical size
-(named "Underlay Touchpad"), and the guest's libinput interprets them.
-`underlay-guest` configures the touchpad with Apple's defaults:
+In windowed mode macOS keeps the pointer. The guest receives absolute
+coordinates inside each Linux window.
+
+When the pointer passes from macOS to full-screen Linux, Underlay uses the
+physical display under the Mac's pointer and Plasma's logical output
+rectangles. KWin applies absolute mouse input across the whole guest
+desktop, through one guest-wide pointer device. Underlay uses the window's
+fraction with one display, and skips placement rather than guessing on
+multiple displays without a matching layout. Relative mouse motion is
+scaled by the guest output's logical size over the Mac view's point size,
+so guest scale does not change pointer speed. On return to macOS, it uses
+the latest guest cursor hotspot, even if Plasma has hidden the cursor
+image; a sprite overlapping a seam keeps its hotspot in desktop
+coordinates.
+
+In full screen with Linux in front, the guest owns the pointer. The trackpad's
+touches are forwarded as a multitouch trackpad of the same physical size
+(named "Underlay Trackpad"), and the guest's libinput interprets them.
+`underlay-guest` configures the trackpad with Apple's defaults:
 two-finger click as right click, natural scrolling, and
 disable-while-typing.
 
 Other pointing devices appear as a relative mouse named "Underlay Mouse".
-Its motion is sent as macOS moves the pointer, with macOS's acceleration,
-one point to one of the guest's scaled pixels, so the pointer goes as far
-as it would on macOS. The agent gives the mouse libinput's flat profile in
-Plasma, so the guest does not accelerate it a second time.
+Underlay uses unaccelerated motion when available, scales it to the
+guest output, and leaves acceleration and scroll direction to Linux.
+The shared absolute device, "Underlay Pointer", positions the cursor at
+desktop switches and follows the Mac pointer inside a window.
+
+On return to Linux, the overlay initially draws the cursor at the Mac
+hotspot until the compositor reports a move. Motion queued before the
+handoff sample is already included in that position and is ignored.
+Windowed and fallback precise scroll events accumulate one wheel notch per 36 points. Discrete
+mouse wheels keep their original step count.
 
 The Mac's own cursor is hidden and detached from the mouse while the app
 is in front. When the app loses focus, macOS regains the pointer at the
@@ -670,8 +693,10 @@ requested. Dismissing the prompt leaves the password.
 
 ### Scrolling direction
 
-The agent applies the Mac's natural-scrolling setting to the guest
-through KWin, over the session bus.
+Linux controls scrolling and acceleration; the agent no longer changes
+either. Installations set up before this release may keep the flat profile
+an earlier agent gave Underlay Mouse in Plasma, which System Settings,
+Mouse can change.
 
 ## Disk encryption
 

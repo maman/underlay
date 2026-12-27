@@ -7,6 +7,7 @@ final class ScreenView: NSView {
     let capture: PointerCapture
     private(set) var preferredRate: CAFrameRateRange = .default
     var onRateChange: (() -> Void)?
+    var pointerLayout: (() -> PointerLayout?)?
 
     func setRefreshRate(_ hz: Int) {
         guard hz > 0, Float(hz) != preferredRate.preferred else { return }
@@ -55,13 +56,13 @@ final class ScreenView: NSView {
 
     /// Motion while the guest has the pointer, as the event gives it.
     var onCapturedMotion: ((CGFloat, CGFloat, Bool) -> Void)?
-    /// The Mac's pointer came onto the view, at this point of it.
-    var onEntered: ((NSPoint) -> Void)?
+    /// The Mac's pointer came onto the view.
+    var onEntered: (() -> Void)?
 
     // Told also while another app is active (the tracking area below):
     // with a display of macOS's beside this one, the pointer coming over
     // is what makes the app active.
-    override func mouseEntered(with e: NSEvent) { onEntered?(convert(e.locationInWindow, from: nil)) }
+    override func mouseEntered(with e: NSEvent) { onEntered?() }
 
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -137,13 +138,16 @@ final class ScreenView: NSView {
 
     private func move(_ e: NSEvent) {
         if capture.on {
+            // The absolute handoff already includes motion queued before
+            // the sample. Applying those deltas again jumps past the target.
+            guard capture.acceptsMotion(at: e.timestamp) else { return }
             // macOS can drop a cursor set while the app was coming to the
             // front, and the parked cursor never moves to ask again.
             if NSCursor.current != blank { blank.set() }
             capture.moved(e)
             onCapturedMotion?(e.deltaX, e.deltaY, capture.dragging(e.type, buttons: NSEvent.pressedMouseButtons))
         } else {
-            input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds))
+            input.move(to: convert(e.locationInWindow, from: nil), in: tiles.rect(in: bounds), layout: pointerLayout?())
         }
     }
 
@@ -293,7 +297,7 @@ final class ScreenWindow: NSWindow, NSWindowDelegate, GuestSpaceWindow {
                    styleMask: covering ? [.borderless] : [.titled, .resizable, .closable, .miniaturizable],
                    backing: .buffered, defer: false)
         isReleasedWhenClosed = false
-        acceptsMouseMovedEvents = true
+        acceptsMouseMovedEvents = false
         backgroundColor = .black
         if covering {
             let below = BelowNotch(frame: NSRect(origin: .zero, size: screen.frame.size))

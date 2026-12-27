@@ -283,6 +283,11 @@ extension App: NSMenuDelegate {
     func goToLinux() {
         guard launched, !options.background, !stopping,
               NSApp.modalWindow == nil, settings?.window.attachedSheet == nil else { return }
+        // Sample before syncScreens or unhide can start capture, hide
+        // the cursor or park it at the edge of a display.
+        if !options.windowed, !capture.on, !sleep.paused {
+            placeGuestPointer(at: NSEvent.mouseLocation)
+        }
         if !options.windowed || windows.isEmpty {
             giveLinuxADisplay()
             syncScreens()
@@ -304,10 +309,11 @@ extension App: NSMenuDelegate {
 
     func activateGuest(recovering: Bool = false) {
         guard !screenTime.lockedOut else { return }
+        let pointerWindow = options.windowed ? nil : coveringWindow(at: NSEvent.mouseLocation)
         // Unhide before activation so the old Space's saved window order
         // cannot overwrite our selection. Leave sheets and alerts in front.
         if NSApp.isHidden { NSApp.unhideWithoutActivation() }
-        if let focus = windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
+        if let focus = pointerWindow ?? windows.values.first(where: { $0.screen == NSScreen.main }) ?? windows.values.first {
             if options.windowed {
                 if focus.isMiniaturized { focus.deminiaturize(nil) }
                 if recovering { focus.recoverOnCurrentSpace() } else { focus.makeKeyAndOrderFront(nil) }
