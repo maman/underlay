@@ -9,9 +9,10 @@ its mouse or absolute pointer. Other compositors and X11 sessions are not suppor
 The app reads the Mac's built-in trackpad curves (`HIDAccelCurves`, its
 pointer resolution and report rate) from the I/O Registry and the live
 Tracking speed from the HID event system, interpolates between speed notches
-as macOS does, and sends the result as `pointer-curve-v1` once each time the
-guest's agent connects. A Tracking speed change therefore reaches Linux at its
-next boot or agent reconnect. The agent writes the curve to
+as macOS does, and sends the result as `pointer-curve-v1` when the guest's
+agent connects. macOS announces no Tracking speed change, so the app reads the
+curve again when Underlay becomes active and 10 seconds later (the registry
+follows the slider after several seconds), and sends it only if it changed. The agent writes the curve to
 `/run/underlay/pointer-curve`; the shim samples Apple's parametric formula
 (`curve.h`) into 64 libinput points and applies it at the next input event
 after the file changes, so a curve that arrives after KWin started applies

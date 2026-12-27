@@ -271,6 +271,7 @@ final class App: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification,
                                                object: nil, queue: .main) { [weak self] _ in
             Touch.shared.refreshEnrollment()
+            MacPointerCurve.shared.recheck()
             self?.cameBack()
             Gamepads.shared.focusChanged()
         }

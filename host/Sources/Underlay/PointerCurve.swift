@@ -3,8 +3,9 @@
 // the trackpad's own `HIDAccelCurves`; the speed is the HID event system's
 // `HIDTrackpadAcceleration`. Sent as `pointer-curve-v1`: linear,
 // parabolic, cubic and quartic gains, the two tangent speeds, the pointer
-// resolution (counts/inch) and report rate (Hz), once each time the agent
-// is ready. No fields: no trackpad curve, and the guest keeps its built-in one.
+// resolution (counts/inch) and report rate (Hz) when the agent is ready,
+// and again if it changed when Underlay becomes active. No fields: no
+// trackpad curve, and the guest keeps its built-in one.
 import Foundation
 import IOKit
 
@@ -46,10 +47,27 @@ final class MacPointerCurve {
     static let shared = MacPointerCurve()
     static let topic = "pointer-curve-v1"
 
-    /// When the guest's agent is ready: the curve changes only with the
-    /// Tracking speed slider, which applies to Linux at its next connect.
+    private var sent: [String]?
+
+    /// When the guest's agent is ready.
     func send() {
-        Bridge.post(Self.topic, read()?.fields ?? [])
+        sent = nil
+        check()
+    }
+
+    /// When Underlay becomes active, as after moving the Tracking speed
+    /// slider: macOS sends no notice of it. The registry follows the slider
+    /// some seconds later (about 6 on a Mac16,8), so look again after that.
+    func recheck() {
+        check()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in self?.check() }
+    }
+
+    private func check() {
+        let fields = read()?.fields ?? []
+        guard fields != sent else { return }
+        sent = fields
+        Bridge.post(Self.topic, fields)
     }
 
     private func read() -> PointerCurve? {
