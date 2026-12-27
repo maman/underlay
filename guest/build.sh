@@ -160,6 +160,7 @@ fedora() {
         /src/guest/underlay-pointer/underlay-pointer \
         /src/guest/underlay-pointer/90-underlay-pointer.conf \
         /src/guest/underlay-pointer/calibrate.py \
+        /src/guest/underlay-pointer/curve.h \
         /src/guest/underlay-pointer/voyager-reference.csv \
         /src/guest/underlay-pointer/voyager-physical.jsonl "$work/SOURCES/"
 

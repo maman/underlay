@@ -203,6 +203,9 @@ fn serve_messages(
             Msg::Account(a) => crate::account::received(&a),
             Msg::Login(l) => crate::login::received(l),
             Msg::Bridge(b) if b.topic == "gamepad-v1" => gamepads.receive(&b.data),
+            Msg::Bridge(b) if b.topic == crate::prefs::POINTER_CURVE_TOPIC => {
+                crate::prefs::set_pointer_curve(&b.fields());
+            }
             Msg::Bridge(b) if b.topic == "forward-v1" => {
                 crate::ports::ENABLED.store(true, std::sync::atomic::Ordering::Release);
             }

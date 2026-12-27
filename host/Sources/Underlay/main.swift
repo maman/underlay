@@ -358,6 +358,7 @@ final class App: NSObject, NSApplicationDelegate {
         }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Focus.shared.check()
+            MacPointerCurve.shared.check()
             self?.screenTime.poll()
         }
         awake.start()

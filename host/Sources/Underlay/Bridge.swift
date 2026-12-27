@@ -84,6 +84,7 @@ enum Bridge {
                 Focus.shared.resend()
                 Media.shared.resend()
                 Touch.shared.resend()
+                MacPointerCurve.shared.resend()
                 MacVolume.shared.send()
                 Camera.shared.agentReady()
             case Proto.Camera.topic: Camera.shared.agentSaid(fields)

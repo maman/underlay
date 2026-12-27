@@ -8,6 +8,10 @@
 //! a desktop could be left with no panel at all. When the outputs change,
 //! and at a new login, Plasma is asked (`underlay-agent panels`) to put
 //! its panels on the first screen if none is on a screen there is.
+//!
+//! The Mac trackpad's acceleration curve (`pointer-curve-v1`) goes to
+//! [`POINTER_CURVE`] for the opt-in KWin shim, `underlay-pointer`, which
+//! falls back to its built-in curve without it.
 
 use std::collections::HashMap;
 use std::os::unix::fs::MetadataExt;
@@ -19,6 +23,8 @@ use underlay_proto::Prefs;
 
 const SCAN: Duration = Duration::from_secs(2);
 const ZONEINFO: &str = "/usr/share/zoneinfo";
+pub const POINTER_CURVE_TOPIC: &str = "pointer-curve-v1";
+const POINTER_CURVE: &str = "/run/underlay/pointer-curve";
 
 #[derive(Default)]
 struct Sessions {
@@ -108,6 +114,32 @@ pub fn set_timezone(tz: &str) {
     }
 }
 
+/// The Mac's curve for the shim: eight numbers, gains, tangent speeds,
+/// resolution and rate. Anything else, including none, removes it.
+pub fn set_pointer_curve(fields: &[&str]) {
+    let Some(line) = curve_line(fields) else {
+        if fields.iter().any(|f| !f.is_empty()) {
+            eprintln!("an unreadable pointer curve from the host: {fields:?}");
+        }
+        let _ = std::fs::remove_file(POINTER_CURVE);
+        return;
+    };
+    // The shim watches for a finished file, so write it whole and rename.
+    let temporary = format!("{POINTER_CURVE}.new");
+    let written = std::fs::create_dir_all("/run/underlay")
+        .and_then(|()| std::fs::write(&temporary, line))
+        .and_then(|()| std::fs::rename(&temporary, POINTER_CURVE));
+    if let Err(e) = written {
+        eprintln!("{POINTER_CURVE}: {e}");
+    }
+}
+
+fn curve_line(fields: &[&str]) -> Option<String> {
+    let values: Vec<f64> =
+        fields.iter().map(|f| f.parse().ok().filter(|v: &f64| v.is_finite())).collect::<Option<_>>()?;
+    (values.len() == 8).then(|| values.iter().map(f64::to_string).collect::<Vec<_>>().join(" ") + "\n")
+}
+
 /// Each user's session bus, `/run/user/UID/bus`, with the user and the
 /// socket's inode.
 fn session_buses() -> Vec<(PathBuf, u32, u64)> {
@@ -147,4 +179,23 @@ fn as_user(bus: &Path, uid: u32, args: &[&str]) -> Option<i32> {
 
 fn read_dir(dir: impl AsRef<Path>) -> Vec<PathBuf> {
     std::fs::read_dir(dir).map_or_else(|_| Vec::new(), |d| d.flatten().map(|e| e.path()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::curve_line;
+
+    #[test]
+    fn pointer_curve_takes_eight_finite_numbers() {
+        let voyager = ["0.96", "0.83", "0.12", "0.0", "7.1", "18.0", "400.0", "120.0"];
+        assert_eq!(curve_line(&voyager).as_deref(), Some("0.96 0.83 0.12 0 7.1 18 400 120\n"));
+        assert_eq!(curve_line(&[""]), None);
+        assert_eq!(curve_line(&voyager[..7]), None);
+        let mut nan = voyager;
+        nan[4] = "NaN";
+        assert_eq!(curve_line(&nan), None);
+        let mut comma = voyager;
+        comma[0] = "0,96";
+        assert_eq!(curve_line(&comma), None);
+    }
 }

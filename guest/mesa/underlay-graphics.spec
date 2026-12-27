@@ -6,7 +6,7 @@
 
 Name: underlay-graphics
 Version: 26.3.1
-Release: 4%{?dist}
+Release: 5%{?dist}
 Summary: Patched Mesa and KWin pointer integration for Underlay's Fedora guest
 License: MIT AND BSD-3-Clause AND SGI-B-2.0 AND GPL-3.0-only
 URL: https://www.mesa3d.org/
@@ -69,6 +69,7 @@ Source5: 90-underlay-pointer.conf
 Source6: calibrate.py
 Source7: voyager-reference.csv
 Source8: voyager-physical.jsonl
+Source9: curve.h
 
 Patch0: 0001-zink-resume-suspended-queries.patch
 Patch1: 0002-static-drirc-kernel-driver.patch
@@ -90,6 +91,7 @@ cp %{SOURCE2} %{_builddir}/pointer/pointer.c
 cp %{SOURCE6} %{_builddir}/pointer/calibrate.py
 cp %{SOURCE7} %{_builddir}/pointer/voyager-reference.csv
 cp %{SOURCE8} %{_builddir}/pointer/voyager-physical.jsonl
+cp %{SOURCE9} %{_builddir}/pointer/curve.h
 
 %build
 cd %{_builddir}/mesa-%{version}
@@ -105,10 +107,9 @@ meson setup build . --prefix=/usr --libdir=lib64 --buildtype=plain -Db_ndebug=tr
 meson compile -C build
 
 cd %{_builddir}/pointer
-python3 calibrate.py > curve.h
 python3 calibrate.py --lua > curve.lua
 cc %{optflags} -I. -fPIC -shared -Wall -Wextra -Werror \
-    pointer.c -o pointer.so $(pkg-config --cflags --libs libinput) -ldl
+    pointer.c -o pointer.so $(pkg-config --cflags --libs libinput) -ldl -lm -lpthread
 
 %check
 cd %{_builddir}/pointer
