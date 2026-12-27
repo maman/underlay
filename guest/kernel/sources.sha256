@@ -7,7 +7,7 @@ b0ac7e7828601b034c5f82cf5d0bf7a0fdc67fc79644fc4ebd2ac20c167c13a7  0002-pps-Compa
 ca9adf0aed11a8b2372998477cc9e91ea3564cef7066d6ddc4fd0007dbe5d4e5  0004-serial-amba-pl011-add-arm-pl011-axi-binding-for-RP1.patch
 9884639546f2d7612518ba8e4d0b01ca2c5f919370059f2c71542a7adc031901  0005-arm64-dts-rpi5-add-RP1-UART0-GPIO14-15-console.patch
 df90ec11670475e85f9690c8e432097dedeb5df7997cd780414ffc3ac3c1e02a  0101-drm-virtio-let-the-host-pace-page-flips.patch
-3fbe17bc769b38af54e21ffdc1c6730fa4da704dc1666bf01fbf5f814fc57aae  0102-drm-virtio-offer-the-cursor-plane-to-every-compositor.patch
+6c47495b18ae79f3a0440df0eeb0b294058f967731c74b550e0f4fee0660ce5a  0102-drm-virtio-offer-the-cursor-plane-to-every-compositor.patch
 ab19842d87378a47e39098695072b3076038bd47c70530ed7bd7e0ae298c036f  0103-power-supply-the-power-supplies-of-an-Underlay-host.patch
 d516eb009e0940e97952094a2f07e98aac517b1d1b67345c6b009a3deeecb3c8  0104-drm-virtio-keep-a-blob-s-damage-across-page-flips.patch
 3d24921a5b6036e698eb4478f4b523ffccec8953ed83de3d7f5a51a10c5edadd  0105-drm-virtio-scan-out-alpha-and-RGBA-ordered-framebuffers.patch
