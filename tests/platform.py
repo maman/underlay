@@ -45,7 +45,7 @@ def reply(conn, topic, nonce):
 
 
 def exercise(vm, conn, work, args, proxy, lan, baseline):
-    conn.sendall(frame(1, struct.pack("<II", 9, os.getpid())))
+    conn.sendall(frame(1, struct.pack("<II", 11, os.getpid())))
     env = dict(os.environ, UNDERLAY_EXEC=str(work / "exec.sock"))
 
     def guest(command, check=True):
@@ -67,6 +67,13 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
 
     await_guest("test -r /mnt/mac/read/input && mountpoint -q /mnt/mac/write")
     guest("test ! -d /sys/firmware/efi")
+    names = guest("cat /sys/class/input/input*/name").stdout.splitlines()
+    for name in ("Underlay Pointer", "Underlay Mouse", "Underlay Trackpad"):
+        if names.count(name) != 1:
+            raise RuntimeError(f"Expected one {name} device, got {names}")
+    if "Underlay Mouse Follows the Mac" in names:
+        raise RuntimeError("Unexpected second mouse")
+    print("One desktop pointer, raw trackpad and mouse verified", flush=True)
     actual = guest('. /etc/os-release; echo "$ID"').stdout.strip()
     if actual != args.distro and not (args.distro == "arch" and actual == "archarm"):
         raise RuntimeError(f"Expected {args.distro}, booted {actual}")
@@ -83,12 +90,17 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
         if expected != actual:
             raise RuntimeError(f"Running agent differs from {kit}")
         if baseline:
-            guest("cp /etc/underlay/kit-version /root/upgrade-marker; sync")
+            guest("cp /etc/underlay/kit-version /root/upgrade-marker; "
+                  "echo '# retained-local-setting' >> /etc/environment.d/50-underlay-mesa.conf; sync")
             print("Baseline kit and running agent verified", flush=True)
             return
         guest("cat /root/upgrade-marker > /mnt/mac/write/marker")
         if (work / "write/marker").read_bytes() != (args.upgrade_from / "version").read_bytes():
             raise RuntimeError("Missing or modified data from previous boot")
+        guest("grep -qx '# retained-local-setting' /etc/environment.d/50-underlay-mesa.conf; "
+              "test -x /opt/underlay/current/usr/lib/underlay/underlay-agent; "
+              "test -L /usr/lib/underlay/underlay-agent; "
+              "test -x /usr/bin/mac-open; test $(stat -Lc %a /opt/underlay/current) = 755")
         print("Upgrade, running agent and retained guest data verified", flush=True)
     guest('test "$(cat /mnt/mac/read/input)" = fixture; ! touch /mnt/mac/read/forbidden; '
           'echo written > /mnt/mac/write/output')
@@ -155,6 +167,9 @@ def exercise(vm, conn, work, args, proxy, lan, baseline):
         if stage not in ("booting", "account", "ready", "starting"):
             raise RuntimeError(stage)
 
+    if args.pointers:
+        from pointers import check_pointers
+        check_pointers(conn, guest, frame)
     if args.gamepads:
         from gamepads import check_gamepads
         check_gamepads(conn, guest, bridge)
@@ -240,6 +255,7 @@ def boot(args, reclaim, disk, cmdline, baseline):
                "--control", work / "control", "--exec", work / "exec.sock", "--console", work / "console",
                "--share-ro", f"underlay-kit={kit}", "--share-ro", f"mac-read={work}/read",
                "--share", f"mac-write={work}/write"]
+        cmd += ["--touchpad", "14000x8000"]
         if args.agent or args.check_kit:
             cmd += ["--usb", work / "usb.sock"]
         if args.kvm_probe:
@@ -292,6 +308,7 @@ if __name__ == "__main__":
     parser.add_argument("--upgrade-kernel", type=Path, help="kernel for the previous kit if different")
     parser.add_argument("--check-kit", action="store_true", help="check the installed guest kit and virtual devices")
     parser.add_argument("--suspend", action="store_true", help="hold Linux suspend past two minutes, resume and repeat")
+    parser.add_argument("--pointers", action="store_true", help="check pointer and DRM state on a guest with Python 3")
     parser.add_argument("--gamepads", action="store_true", help="exercise virtual pads on a guest with Python 3")
     parser.add_argument("--agent", type=Path, help="exercise a replacement Linux agent in the temporary guest")
     network = parser.add_mutually_exclusive_group()

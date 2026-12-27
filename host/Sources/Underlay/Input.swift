@@ -102,14 +102,22 @@ enum Evdev {
 }
 
 /// Wheel and two-finger scrolling as high-resolution wheel steps, 120 to a
-/// notch. macOS has already applied natural scrolling.
+/// notch, in the device's direction so the guest's natural scrolling applies.
 struct WheelSteps {
     private var remainder = (x: 0.0, y: 0.0)
 
     mutating func events(_ e: NSEvent) -> [Proto.Event] {
-        let perPoint = e.hasPreciseScrollingDeltas ? 120.0 / 12.0 : 120.0
-        remainder.x += e.scrollingDeltaX * perPoint
-        remainder.y += e.scrollingDeltaY * perPoint
+        let direction = e.isDirectionInvertedFromDevice ? -1.0 : 1.0
+        return events(x: e.scrollingDeltaX * direction, y: e.scrollingDeltaY * direction,
+                      precise: e.hasPreciseScrollingDeltas)
+    }
+
+    mutating func events(x: Double, y: Double, precise: Bool) -> [Proto.Event] {
+        // A desktop wheel notch typically scrolls several lines. AppKit
+        // already includes the distance of each momentum frame in points.
+        let perPoint = precise ? 120.0 / 36.0 : 120.0
+        remainder.x += x * perPoint
+        remainder.y += y * perPoint
         let hx = remainder.x.rounded(.towardZero), hy = remainder.y.rounded(.towardZero)
         remainder.x -= hx
         remainder.y -= hy
@@ -673,12 +681,31 @@ final class InputTranslator {
         keyboard([keyEvent(Evdev.rightCtrl, 1)])
     }
 
-    func move(to p: NSPoint, in rect: NSRect) {
+    func handoff(at point: NSPoint, in rect: NSRect, layout: PointerLayout?, scanouts: some Collection<Int>) {
+        // A single display always spans the desktop, even while the
+        // compositor is still reporting a layout from before hotplug.
+        guard scanouts.contains(scanout) else { return }
+        if scanouts.count == 1 {
+            move(to: point, in: rect, reassert: true)
+        } else if let layout, layout.matches(scanouts) {
+            move(to: point, in: rect, layout: layout, reassert: true)
+        }
+    }
+
+    func move(to p: NSPoint, in rect: NSRect, layout: PointerLayout? = nil, reassert: Bool = false) {
         guard rect.width > 0, rect.height > 0 else { return }
         let fx = min(max((p.x - rect.minX) / rect.width, 0), 1)
         let fy = min(max(1 - (p.y - rect.minY) / rect.height, 0), 1)
-        pointer([.init(type: Evdev.abs, code: 0, value: Int32((fx * Double(Proto.absMax)).rounded())),
-                 .init(type: Evdev.abs, code: 1, value: Int32((fy * Double(Proto.absMax)).rounded()))])
+        let point = layout?.fraction(scanout: scanout, x: fx, y: fy) ?? CGPoint(x: fx, y: fy)
+        let x = Int32((point.x * CGFloat(Proto.absMax)).rounded())
+        let y = Int32((point.y * CGFloat(Proto.absMax)).rounded())
+        var events: [Proto.Event] = []
+        // Linux drops unchanged ABS values even if relative input moved the
+        // cursor. Force a change inside the same report so only (x, y) is applied.
+        if reassert { events.append(.init(type: Evdev.abs, code: 0, value: x == 0 ? 1 : x - 1)) }
+        events.append(.init(type: Evdev.abs, code: 0, value: x))
+        events.append(.init(type: Evdev.abs, code: 1, value: y))
+        pointer(events)
     }
 
     /// The absolute pointer has the three main buttons only (more would

@@ -2,7 +2,7 @@
 import Foundation
 
 enum Proto {
-    static let version: UInt32 = 9
+    static let version: UInt32 = 11
     /// underlayd's exit status when the guest reset itself (underlay-proto).
     static let resetExitCode: Int32 = 100
     static let diskInUseExitCode: Int32 = 101
@@ -20,7 +20,7 @@ enum Proto {
     static let disabled: Int32 = 0x5503
     static let cursor: Int32 = 0x5504
     static let cursorMove: Int32 = 0x5505
-    static let cursorMax = 64
+    static let cursorMax = 128
 
     struct Event {
         var type: UInt16
@@ -155,10 +155,10 @@ enum Proto {
     }
 
     /// The Mac's settings the guest follows; nil leaves the guest's own.
-    static func prefs(timezone: String?, naturalScroll: Bool?) -> Data {
+    static func prefs(timezone: String?) -> Data {
         let tz = Array((timezone ?? "").utf8.prefix(64))
-        let flags: UInt8 = naturalScroll.map { $0 ? 3 : 2 } ?? 0
-        var p = Data([flags, UInt8(tz.count)])
+        // Zero in the legacy flags byte leaves scrolling to Linux on older agents.
+        var p = Data([0, UInt8(tz.count)])
         p.append(contentsOf: tz)
         return frame(.prefs, p)
     }

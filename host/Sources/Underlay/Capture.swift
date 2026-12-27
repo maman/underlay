@@ -323,7 +323,8 @@ final class MouseInput {
 
     /// Motion in points. The guest's desktops are scaled as the Mac's
     /// screens are and move the pointer in their scaled pixels, so a point
-    /// is one of those: the pointer goes as far as on macOS.
+    /// is one of those: the pointer goes as far as on macOS. `raw` takes the
+    /// motion as the device gave it, for Linux's own acceleration.
     func move(dx: Double, dy: Double) {
         remainder.x += dx
         remainder.y += dy
@@ -342,8 +343,19 @@ final class MouseInput {
     }
 
     func scroll(_ e: NSEvent) {
-        let events = wheel.events(e)
+        let events: [Proto.Event]
+        if let delta = rawScroll(e) {
+            events = wheel.events(x: delta.x, y: delta.y, precise: e.hasPreciseScrollingDeltas)
+        } else {
+            events = wheel.events(e)
+        }
         if !events.isEmpty { send(events + [Evdev.report]) }
+    }
+
+    private func rawScroll(_ e: NSEvent) -> CGPoint? {
+        guard let g = e.cgEvent, let fx = CGEventField(rawValue: 177), let fy = CGEventField(rawValue: 178) else { return nil }
+        let x = g.getIntegerValueField(fx), y = g.getIntegerValueField(fy)
+        return x == 0 && y == 0 ? nil : CGPoint(x: Double(x), y: Double(y))
     }
 
     func releaseAll() {
@@ -363,10 +375,14 @@ final class CursorOverlay {
     private let lock = NSLock()
     private var image: (image: CGImage, hot: CGPoint)?
     /// Top left of the cursor image, in the scanout's pixels.
-    private(set) var position: CGPoint?
+    private var position: CGPoint?
+    private var hot = CGPoint.zero
     private var scanout = CGSize.zero
     private var shown = false
-    private(set) var moved = Date.distantPast
+    // The last Linux frame can predate a trip to macOS. Until Linux
+    // reports a move, draw the hotspot at the position we just sent.
+    private var handoff: CGPoint?
+    private var moved = Date.distantPast
 
     init() {
         layer.anchorPoint = .zero
@@ -376,17 +392,34 @@ final class CursorOverlay {
     }
 
     func set(scanoutSize: CGSize) { locked { scanout = scanoutSize } }
-    func set(image: (image: CGImage, hot: CGPoint)?) { locked { self.image = image } }
-    func move(x: Int32, y: Int32, at time: Date = Date()) { locked { position = CGPoint(x: Int(x), y: Int(y)); moved = time } }
-    func show(_ on: Bool) { locked { shown = on } }
+    func set(image: (image: CGImage, hot: CGPoint)?, hiddenHot: CGPoint? = nil) {
+        locked {
+            self.image = image
+            if image == nil { handoff = nil }
+            if let point = image?.hot ?? hiddenHot { hot = point }
+        }
+    }
+    func clear() { locked { handoff = nil; image = nil; position = nil; hot = .zero } }
+    func move(x: Int32, y: Int32, at time: Date = Date()) { locked { handoff = nil; position = CGPoint(x: Int(x), y: Int(y)); moved = time } }
+    func show(_ on: Bool, at point: CGPoint? = nil) {
+        locked { shown = on; handoff = on && image != nil ? point : nil }
+    }
     /// The view changed size: place the cursor again.
     func relayout() { locked {} }
 
-    /// Where the hot spot is, in the view's coordinates (origin bottom left).
+    /// The hotspot in view coordinates. A cursor image may overlap the
+    /// neighbouring scanout, so its hotspot can lie outside this one.
+    func pointerSample() -> (point: CGPoint, moved: Date)? {
+        lock.lock(); defer { lock.unlock() }
+        guard let position, let map = mapping() else { return nil }
+        return (handoff ?? map(CGPoint(x: position.x + hot.x, y: position.y + hot.y)), moved)
+    }
+
+    /// Where the visible cursor's hot spot is, in view coordinates.
     func hotSpot() -> CGPoint? {
         lock.lock(); defer { lock.unlock() }
         guard let position, let image, let map = mapping() else { return nil }
-        return map(CGPoint(x: position.x + image.hot.x, y: position.y + image.hot.y))
+        return handoff ?? map(CGPoint(x: position.x + image.hot.x, y: position.y + image.hot.y))
     }
 
     private func locked(_ f: () -> Void) {
@@ -398,7 +431,7 @@ final class CursorOverlay {
         if visible, let image, let position, let map = mapping(), let k = scale() {
             layer.contents = image.image
             let size = CGSize(width: CGFloat(image.image.width) * k, height: CGFloat(image.image.height) * k)
-            let top = map(position)
+            let top = handoff.map { CGPoint(x: $0.x - image.hot.x * k, y: $0.y + image.hot.y * k) } ?? map(position)
             layer.frame = CGRect(x: top.x, y: top.y - size.height, width: size.width, height: size.height)
         }
         layer.isHidden = !visible
@@ -424,7 +457,12 @@ final class CursorOverlay {
 final class PointerCapture {
     let trackpad: TrackpadInput?
     let mouse: MouseInput
+    /// Guest logical pixels per Mac point on the output under the pointer.
+    var motionScale: () -> CGSize = { CGSize(width: 1, height: 1) }
     private(set) var on = false
+    private var capturedAt: TimeInterval = 0
+
+    func acceptsMotion(at time: TimeInterval) -> Bool { time >= capturedAt }
     private var hidden = false
 
     func dragging(_ type: NSEvent.EventType, buttons: Int) -> Bool {
@@ -441,14 +479,15 @@ final class PointerCapture {
 
     /// Takes the pointer: the Mac's cursor stays at `park`, hidden, and
     /// stops following the mouse; events still come, with their motion.
-    func begin(park: CGPoint) {
+    func begin(park: CGPoint?, sampledAt: TimeInterval) {
         guard !on else { return }
         // If the app lost focus during activation, stay on the absolute
         // pointer path and leave the Mac cursor visible.
         guard CGAssociateMouseAndMouseCursorPosition(0) == .success else { return }
         on = true
+        capturedAt = sampledAt
         trackpad?.enable(true)
-        CGWarpMouseCursorPosition(park)
+        if let park { CGWarpMouseCursorPosition(park) }
         if !hidden { NSCursor.hide(); hidden = true }
         if log { NSLog("Underlay: the guest has the pointer") }
     }
@@ -468,12 +507,22 @@ final class PointerCapture {
     }
 
     func moved(_ e: NSEvent) {
-        moved(dx: e.deltaX, dy: e.deltaY)
+        let (dx, dy) = unaccelerated(e)
+        moved(dx: dx, dy: dy)
     }
 
     func moved(dx: Double, dy: Double) {
-        guard trackpad?.representsMotion() != true else { return }
-        mouse.move(dx: dx, dy: dy)
+        if trackpad?.representsMotion() == true { return }
+        let scale = motionScale()
+        mouse.move(dx: dx * scale.width, dy: dy * scale.height)
+    }
+
+    private func unaccelerated(_ e: NSEvent) -> (Double, Double) {
+        guard let g = e.cgEvent else { return (e.deltaX, e.deltaY) }
+        guard let fx = CGEventField(rawValue: 170), let fy = CGEventField(rawValue: 171) else { return (e.deltaX, e.deltaY) }
+        let x = g.getIntegerValueField(fx)
+        let y = g.getIntegerValueField(fy)
+        return (x == 0 && y == 0 && (e.deltaX != 0 || e.deltaY != 0)) ? (e.deltaX, e.deltaY) : (Double(x), Double(y))
     }
 
     func button(_ e: NSEvent, down: Bool) {
@@ -498,8 +547,9 @@ final class PointerCapture {
     }
 
     func scroll(_ e: NSEvent) {
-        if let trackpad, trackpad.representsMotion()
-            || (!e.momentumPhase.isEmpty && trackpad.lifted(within: 3)) { return }
+        let momentum = !e.momentumPhase.isEmpty
+        if e.hasPreciseScrollingDeltas, let trackpad,
+           trackpad.representsMotion() || (momentum && trackpad.lifted(within: 3)) { return }
         mouse.scroll(e)
     }
 

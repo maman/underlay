@@ -1,14 +1,24 @@
 # Underlay pointer for KWin
 
-`underlay-pointer` loads a Voyager-derived libinput curve into stock
-KWin without rebuilding it or modifying its executable. Installing the
+`underlay-pointer` loads the Mac trackpad's own acceleration curve, as a
+libinput custom curve, into stock KWin without rebuilding it or modifying its executable. Installing the
 package does not enable it. It is currently **KWin-only on Plasma Wayland**
-and applies only to Underlay's virtual touchpad, not its mouse or Mac-style
-pointer devices. Other compositors and X11 sessions are not supported.
+and applies only to Underlay's virtual trackpad ("Underlay Trackpad"), not
+its mouse or absolute pointer. Other compositors and X11 sessions are not supported.
 
-The pointer curve uses Voyager's captured macOS configuration, checked against
-physical one-finger gestures. It approximates that machine's current settings,
-not every Mac or tracking-speed setting. It does not reproduce native momentum
+The app reads the Mac's built-in trackpad curves (`HIDAccelCurves`, its
+pointer resolution and report rate) from the I/O Registry and the live
+Tracking speed from the HID event system, interpolates between speed notches
+as macOS does, and sends the result as `pointer-curve-v1` when the guest's
+agent connects. macOS announces no Tracking speed change, so the app reads the
+curve again when Underlay becomes active and 10 seconds later (the registry
+follows the slider after several seconds), and sends it only if it changed. The agent writes the curve to
+`/run/underlay/pointer-curve`; the shim samples Apple's parametric formula
+(`curve.h`) into 64 libinput points and applies it at the next input event
+after the file changes, so a curve that arrives after KWin started applies
+without logging out. Without that file, or with one libinput rejects,
+the shim uses its built-in curve: Voyager's (Mac16,8) at the default speed,
+0.6875, checked against physical one-finger gestures. It does not reproduce native momentum
 scrolling. Save your work before logging out to apply a configuration change.
 
 ## Enable for one user
@@ -25,8 +35,7 @@ underlay-pointer status
 
 Log out of Plasma and back in. This requires Plasma Wayland's systemd-managed
 session (`plasma-kwin_wayland.service`). It does not change manual launches
-of KWin. Keep **Behave like the Mac** off if your host offers
-that setting: this integration needs the raw virtual touchpad.
+of KWin.
 
 The command installs only
 `$XDG_CONFIG_HOME/systemd/user/plasma-kwin_wayland.service.d/90-underlay-pointer.conf`
@@ -85,7 +94,8 @@ to discard its settings.
 - KWin's file-granted `CAP_SYS_NICE` is not acquired by this launch. Scheduling
   and latency need testing on a real guest.
 - Plasma still displays the profile it requested, even when the shim substitutes
-  custom acceleration. Its speed slider does not change the captured curve.
+  custom acceleration. Its speed slider does not change the curve; the Mac's
+Tracking speed does.
 - Scroll and gesture deltas use libinput's stock touchpad constant scale for
   Underlay's 100 units/mm device. Leaving the custom fallback at its default
   would instead expose raw device units. This preserves the stock scaling
@@ -99,7 +109,8 @@ private PATH entry selects the launcher, which invokes glibc's ELF loader
 with `--preload` for this executable only. It removes that PATH entry before
 starting KWin and does not export `LD_PRELOAD` to applications. The shim uses
 libinput's public API and reapplies the curve after KWin changes speed or
-profile. A re-entry guard prevents libinput's own profile call from recursively
+profile, and when `/run/underlay/pointer-curve` changes (inotify, checked on
+each `libinput_dispatch`). A re-entry guard prevents libinput's own profile call from recursively
 applying the curve.
 
 ## Build and check
@@ -108,9 +119,11 @@ Run `guest/build.sh fedora` in the Fedora 45 arm64 build container to build
 the shim with the custom Mesa overlay as the `underlay-graphics` RPM; the
 normal `guest/build.sh packages` step then packs it into the kit.
 Installation is inactive by default. The
-build generates `curve.h` with `calibrate.py`; its check compares
-the formula against 63 independent Swift reference samples and the table
-against 132 physical-motion windows. The command regression check requires
+build's `calibrate.py --check` compiles `curve.h` and compares its tables
+with the Python reference model for the built-in curve and every curve shape
+Apple's algorithm defines, then compares the formula against 63 independent
+Swift reference samples and the built-in table against 132 physical-motion
+windows. The command regression check requires
 the package and Plasma installed:
 
 ```sh
@@ -192,7 +205,7 @@ validation before claiming macOS parity.
 
 ## Lua port and plugin limits
 
-The build also generates `curve.lua` from the same 64 points as `curve.h`.
+The build also generates `curve.lua` from the built-in curve's 64 points.
 It exports `velocity(speed)`, `motion(dx, dy, dt)` and `fallback(dx, dy)`.
 Speeds are nonnegative device units/ms; motion uses signed device-unit deltas
 and a positive interval in milliseconds. Pointer output is logical points.

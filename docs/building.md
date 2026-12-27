@@ -341,11 +341,10 @@ secret console` starts a console-only machine from the FIFO.
 
 ### User defaults
 
-Settings that have no control in the app can be changed with
-`defaults write <bundle id> KEY -bool NO`:
+These defaults can also be changed with
+`defaults write <bundle id> KEY -bool YES` or `NO`:
 
-| Key | Effect when disabled |
+| Key | Effect |
 |---|---|
-| `clipboard` | Disables clipboard sharing in both directions |
-| `followTimeZone` | The guest keeps its own time zone |
-| `followScrolling` | The guest keeps its own scrolling direction |
+| `clipboard` | Disabled: no clipboard sharing in either direction |
+| `followTimeZone` | Disabled: the guest keeps its own time zone |

@@ -18,5 +18,5 @@ fi
 # unlike LD_PRELOAD, applies to this executable rather than its children.
 export PATH="${PATH/#$directory:/}"
 export KWIN_FORCE_OWN_QPA=1
-echo "underlay-pointer: Voyager curve enabled; KWin file capabilities are not acquired" >&2
+echo "underlay-pointer: Mac trackpad curve enabled; KWin file capabilities are not acquired" >&2
 exec "$loader" --preload "$directory/pointer.so" /usr/bin/kwin_wayland "$@"
