@@ -130,16 +130,16 @@ app and by `underlayd`, which drops it after sending and never logs it.
 The agent writes it to a root-only file on a tmpfs for the first-boot
 service, which reads it, deletes it and passes it to `chpasswd`. Only the
 hash reaches the disk. The guest creates the account only if it has none.
-If the user explicitly opts in while creating a new encrypted GNOME or
-Plasma machine with automatic login, the same account password can also
-be saved for later boots; see
+If the user explicitly opts in while creating a new encrypted Plasma
+machine with automatic login, the same account password can also be saved
+for later boots; see
 [Saved Linux login password](#saved-linux-login-password).
 
 ### Saved Linux login password
 
-For a new encrypted GNOME or Plasma
-machine with automatic login, the first-run window can opt in to saving
-the Linux account password in this Mac's login keychain so the desktop
+For a new encrypted Plasma machine with automatic login, the first-run
+window can opt in to saving the Linux account password in this Mac's
+login keychain so the desktop
 keyring or wallet can unlock without a second password prompt. The item
 is nonsynchronizing and keyed by the machine's explicit credential
 identity; the password never enters `machine.json`, defaults, argv, the
@@ -150,8 +150,8 @@ opened. It crosses in the dedicated `Login` control frame and agent
 message, held only in memory by `underlayd` for that boot, and the answer
 is a one-byte `LoginResult`. The guest agent checks the account and its
 current password hash before installing it as a root `user` key with a
-bounded kernel timeout; the GDM or Plasma Login Manager autologin PAM
-stack loads it through `pam_systemd_loadkey.so` for the wallet modules
+bounded kernel timeout; the Plasma Login Manager autologin PAM stack
+loads it through `pam_systemd_loadkey.so` for the wallet modules
 before the account session starts. A missing or rejected key skips the
 wallet hooks, leaving the wallet locked instead of falling back to a
 blank password.
@@ -207,7 +207,7 @@ biometrics. The prompt on the Mac names the service and the account, and
 appears only while Linux is in front.
 
 - A successful check stands in for the Linux password in those services:
-  `sudo`, polkit, and the screen lockers of GNOME, Plasma and Hyprland.
+  `sudo`, polkit, and Plasma's screen lockers.
 - Any other outcome leaves PAM asking for the password. The password is
   never removed from the PAM stack.
 - A guest process that requests a check on its own gains only the prompt.

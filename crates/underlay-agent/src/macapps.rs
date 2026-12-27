@@ -1,7 +1,7 @@
-//! The Mac's applications the person let Linux open, as entries every
-//! desktop's launcher lists: a `.desktop` file for each in
+//! The Mac's applications the person let Linux open, as entries Plasma's
+//! launcher lists: a `.desktop` file for each in
 //! /usr/local/share/applications, which runs `mac-open --app`. Nothing here
-//! is a desktop's own; a shell that wants more (a dock, a key) has the same
+//! is Plasma's own; a launcher that wants more (a dock, a key) has the same
 //! command and the same files to build on.
 //!
 //! The list is the host's (underlayd, `hostopen`), asked for whenever the

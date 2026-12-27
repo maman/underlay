@@ -1,18 +1,15 @@
 //! `underlay-agent scroll true|false|keep`: the Mac's scrolling direction
-//! (or the desktop's own, with keep), and the mouse's flat profile, for the
-//! desktops that keep them behind the session bus, run by the agent as the
-//! session's user (see `prefs`).
+//! (or Plasma's own, with keep), and the mouse's flat profile, for KWin,
+//! run by the agent as the session's user (see `prefs`).
 //!
 //! KWin has an object per input device with `naturalScroll` and
 //! `pointerAccelerationProfileFlat` properties, which it also writes to the
-//! user's configuration; GNOME keeps them in GSettings, for touchpads and
-//! mice apart. Exits 0 when a desktop was told, 3 when the session has
-//! neither.
+//! user's configuration. Exits 0 when KWin was told, 3 when the session has
+//! no KWin.
 
-use std::process::Command;
 use zbus::blocking::{Connection, Proxy};
 
-const NEITHER: i32 = 3;
+const NO_KWIN: i32 = 3;
 
 pub fn main() -> ! {
     let natural = match std::env::args().nth(2).as_deref() {
@@ -22,7 +19,7 @@ pub fn main() -> ! {
     };
     let code = match run(natural) {
         Ok(true) => 0,
-        Ok(false) => NEITHER,
+        Ok(false) => NO_KWIN,
         Err(e) => {
             eprintln!("scrolling: {e}");
             1
@@ -31,32 +28,17 @@ pub fn main() -> ! {
     std::process::exit(code)
 }
 
-/// KWin's and GNOME's name for the mouse the app sends.
+/// KWin's name for the mouse the app sends.
 const MOUSE: &str = "Underlay Mouse";
 
 fn run(natural: Option<bool>) -> zbus::Result<bool> {
     let bus = Connection::session()?;
     let dbus = Proxy::new(&bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus")?;
-    let has = |name: &str| dbus.call::<_, _, bool>("NameHasOwner", &(name,));
-    let mut told = false;
-    if has("org.kde.KWin")? {
-        kwin(&bus, natural)?;
-        told = true;
+    if !dbus.call::<_, _, bool>("NameHasOwner", &("org.kde.KWin",))? {
+        return Ok(false);
     }
-    if has("org.gnome.Shell")? {
-        let gsettings = |schema: &str, key: &str, value: &str| {
-            let _ = Command::new("gsettings").args(["set", schema, key, value]).status();
-        };
-        if let Some(natural) = natural {
-            for device in ["touchpad", "mouse"] {
-                gsettings(&format!("org.gnome.desktop.peripherals.{device}"), "natural-scroll", &natural.to_string());
-            }
-        }
-        // GNOME's setting is for every mouse; Underlay Mouse is the only one.
-        gsettings("org.gnome.desktop.peripherals.mouse", "accel-profile", "flat");
-        told = true;
-    }
-    Ok(told)
+    kwin(&bus, natural)?;
+    Ok(true)
 }
 
 fn kwin(bus: &Connection, natural: Option<bool>) -> zbus::Result<()> {

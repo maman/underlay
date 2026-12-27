@@ -289,7 +289,8 @@ pub struct Account {
     pub password: String,
     /// Logs the account in on the first console without asking.
     pub autologin: bool,
-    /// What the guest sets up for the account on its first boot.
+    /// What the guest sets up for the account on its first boot. Onboarding
+    /// always chooses Plasma; a scripted run may choose the console.
     pub desktop: Desktop,
     /// The guest's host name, the machine's name in the app; empty leaves
     /// the image's.
@@ -387,33 +388,27 @@ impl LoginStatus {
 }
 
 /// A desktop the guest can set itself up with (`setup-desktop` in the
-/// guest package), or none: the console, as Arch installs.
+/// guest package), or the console.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Desktop {
     #[default]
-    None = 0,
-    Hyprland = 1,
+    Console = 0,
     Plasma = 2,
-    Gnome = 3,
 }
 
 impl Desktop {
-    /// The name `setup-desktop` takes; empty for none.
+    /// The name `setup-desktop` takes; empty for the console.
     pub fn name(self) -> &'static str {
         match self {
-            Desktop::None => "",
-            Desktop::Hyprland => "hyprland",
+            Desktop::Console => "",
             Desktop::Plasma => "plasma",
-            Desktop::Gnome => "gnome",
         }
     }
 
     fn from_bits(b: u8) -> Desktop {
         match b & 3 {
-            1 => Desktop::Hyprland,
             2 => Desktop::Plasma,
-            3 => Desktop::Gnome,
-            _ => Desktop::None,
+            _ => Desktop::Console,
         }
     }
 }
@@ -1017,6 +1012,10 @@ mod tests {
             host: "work-2".into(),
         };
         roundtrip(Frame::Account(a.clone()));
+        assert_eq!(a.to_bytes()[0] & 6, 4);
+        let console = Account { desktop: Desktop::Console, ..a.clone() };
+        roundtrip(Frame::Account(console.clone()));
+        assert_eq!(console.to_bytes()[0] & 6, 0);
         let old = Account { host: String::new(), ..a.clone() };
         roundtrip(Frame::Account(old.clone()));
         assert_eq!(Account::from_bytes(&old.to_bytes()), Some(old));
@@ -1030,7 +1029,7 @@ mod tests {
                 name: name.into(),
                 password: password.into(),
                 autologin: false,
-                desktop: Desktop::None,
+                desktop: Desktop::Console,
                 host: String::new(),
             }
             .valid()

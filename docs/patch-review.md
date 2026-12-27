@@ -308,8 +308,8 @@ doesn't help.
    Compare the compositor's atomic FB_DAMAGE_CLIPS, the rectangle after
    Linux 0104, libkrun's RESOURCE_FLUSH, and the actual region copied by
    Display::present_blob. Record the scanout, buffer ID and sequence
-   with each area. Repeat for GNOME, Plasma and Hyprland with a blinking
-   caret, pointer motion, scrolling and fullscreen video. Fix the first
+   with each area. Repeat on Plasma with a blinking caret, pointer
+   motion, scrolling and fullscreen video. Fix the first
    stage that discards valid damage. If clips survive but two distant
    updates become one large rectangle in Region::union, test a small
    bounded list of rectangles against the current single blit. Require
