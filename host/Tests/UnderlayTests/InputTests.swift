@@ -223,10 +223,17 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
         == [KeyChord(code: Evdev.keyW, ctrl: true)])
     #expect(CommandKeys.optionChords(linux: Evdev.deleteForward, shift: false, control: false, terminal: true)
         == [KeyChord(code: Evdev.esc), KeyChord(code: Evdev.keyD)])
-    #expect(CommandKeys.controlChords(linux: Evdev.keyA, terminal: false) == [KeyChord(code: Evdev.home)])
-    #expect(CommandKeys.controlChords(linux: Evdev.keyK, terminal: false)
+    #expect(CommandKeys.controlChords(linux: Evdev.keyA, shift: false, terminal: false)
+        == [KeyChord(code: Evdev.home)])
+    #expect(CommandKeys.controlChords(linux: Evdev.keyK, shift: false, terminal: false)
         == [KeyChord(code: Evdev.end, shift: true), KeyChord(code: Evdev.backspace)])
-    #expect(CommandKeys.controlChords(linux: Evdev.keyA, terminal: true) == nil)
+    #expect(CommandKeys.controlChords(linux: Evdev.keyA, shift: true, terminal: false) == nil)
+    #expect(CommandKeys.controlChords(linux: Evdev.keyA, shift: false, terminal: true) == nil)
+    #expect(CommandKeys.controlChords(linux: Evdev.tab, shift: false, terminal: false)
+        == [KeyChord(code: Evdev.tab, ctrl: true)])
+    #expect(CommandKeys.controlChords(linux: Evdev.tab, shift: true, terminal: false)
+        == [KeyChord(code: Evdev.tab, ctrl: true, shift: true)])
+    #expect(CommandKeys.controlChords(linux: Evdev.tab, shift: false, terminal: true) == nil)
 }
 
 @Test func windowHideAndMinimizeUsePlasmaBindings() {
@@ -712,6 +719,60 @@ private func keyPairs(_ events: [Proto.Event]) -> [[Int]] {
     input.keyByMac(0x08, down: false)
     input.controlKey(0x3B, down: false, terminal: true)
     #expect(keyPairs(events) == [[29, 1], [46, 1], [46, 0], [29, 0]])
+}
+
+@Test @MainActor func controlTabHoldsLeftControlForTabSwitcher() {
+    var events = [Proto.Event]()
+    let input = InputTranslator(scanout: 0) { _, e in events += e }
+    input.shortcuts = { KeyShortcuts(terminal: false) }
+
+    // Ctrl-Tab reaches the app as LeftControl-Tab, without a Super tap,
+    // and stays held while repeated Tab presses cycle the switcher.
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x30, down: true, repeating: true)
+    input.keyByMac(0x30, down: false)
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x30, down: false)
+    #expect(keyPairs(events) == [[29, 1], [15, 1], [15, 0], [15, 1], [15, 0],
+                                 [15, 1], [15, 0]])
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(keyPairs(events) == [[29, 1], [15, 1], [15, 0], [15, 1], [15, 0],
+                                 [15, 1], [15, 0], [29, 0]])
+
+    // Shift-Control-Tab keeps Shift and sends LeftControl-Shift-Tab.
+    events = []
+    input.trackModifiers(shift: true, control: true, option: false)
+    input.key(Evdev.leftShift, down: true)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x30, down: false)
+    input.controlKey(0x3B, down: false, terminal: false)
+    input.key(Evdev.leftShift, down: false)
+    #expect(keyPairs(events) == [[42, 1], [29, 1], [15, 1], [15, 0], [29, 0], [42, 0]])
+
+    // A Control already sent as Super switches to LeftControl for Ctrl-Tab.
+    events = []
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: false)
+    input.keyByMac(0x00, down: true)
+    input.keyByMac(0x00, down: false)
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x30, down: false)
+    input.controlKey(0x3B, down: false, terminal: false)
+    #expect(keyPairs(events) == [[125, 1], [125, 0], [102, 1], [102, 0], [125, 1],
+                                 [125, 0], [29, 1], [15, 1], [15, 0], [29, 0]])
+
+    // Terminals already keep physical Control as Left Control.
+    events = []
+    input.shortcuts = { KeyShortcuts(terminal: true) }
+    input.trackModifiers(shift: false, control: true, option: false)
+    input.controlKey(0x3B, down: true, terminal: true)
+    input.keyByMac(0x30, down: true)
+    input.keyByMac(0x30, down: false)
+    input.controlKey(0x3B, down: false, terminal: true)
+    #expect(keyPairs(events) == [[29, 1], [15, 1], [15, 0], [29, 0]])
 }
 
 @Test @MainActor func rightControlKeepsCommandControlDistinctAndMapsEmacs() {

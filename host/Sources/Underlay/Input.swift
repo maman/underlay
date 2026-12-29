@@ -381,15 +381,26 @@ final class InputTranslator {
             return
         }
         if down {
-            flushControl()
-            if controlDown, !optionDown, !shiftDown,
-               let chords = CommandKeys.controlChords(linux: code, terminal: state.terminal) {
+            if controlDown, !optionDown,
+               let chords = CommandKeys.controlChords(
+                    linux: code, shift: shiftDown, terminal: state.terminal) {
+                let wantsCtrl = chords.contains(where: \.ctrl)
+                if wantsCtrl { useControlAsLeftControl() }
+                flushControl()
                 swallowed.insert(macCode)
                 Touch.shared.presence()
-                rememberRepeat(macCode, chords: chords)
-                send(chords)
+                if wantsCtrl {
+                    // Physical Control is already held as Left Control, so
+                    // Tab taps cycle without releasing it.
+                    rememberRepeat(macCode, raw: code)
+                    tapKey(code)
+                } else {
+                    rememberRepeat(macCode, chords: chords)
+                    send(chords)
+                }
                 return
             }
+            flushControl()
             if currentModifiers != [] {
                 swallowed.insert(macCode)
                 rememberRepeat(macCode, raw: code)
@@ -426,6 +437,23 @@ final class InputTranslator {
         for (key, target) in pending.sorted(by: { $0.key < $1.key }) {
             controlSent[key] = target
             keyboard([keyEvent(target, 1)])
+        }
+    }
+
+    /// Keeps physical Control as Left Control for a Control chord such as
+    /// Ctrl-Tab. If Control was already sent as Super, release Super and
+    /// hold Left Control instead; later Tab taps reuse it until release.
+    private func useControlAsLeftControl() {
+        controlUsed = true
+        for key in Array(controlPending.keys) { controlPending[key] = Evdev.leftCtrl }
+        guard !controlSent.isEmpty else { return }
+        let sent = Set(controlSent.values)
+        if sent.count == 1, sent.contains(Evdev.leftCtrl) { return }
+        let targets = sent.filter { $0 != Evdev.leftCtrl }.sorted()
+        for target in targets { keyboard([keyEvent(target, 0)]) }
+        for key in Array(controlSent.keys) { controlSent[key] = Evdev.leftCtrl }
+        if !sent.contains(Evdev.leftCtrl), controlPending.isEmpty {
+            keyboard([keyEvent(Evdev.leftCtrl, 1)])
         }
     }
 

@@ -341,10 +341,17 @@ enum CommandKeys {
         }
     }
 
-    /// macOS Control-key editing shortcuts in GUI apps. In terminals the
-    /// physical Control key stays real Control and the shell handles these.
-    static func controlChords(linux code: UInt16, terminal: Bool) -> [KeyChord]? {
+    /// macOS Control-key shortcuts in GUI apps. Control-Tab stays Control
+    /// so a browser shows its tab switcher instead of seeing Super-Tab.
+    /// The other shortcuts use macOS Emacs editing actions. In terminals
+    /// the physical Control key stays real Control and the shell handles
+    /// these.
+    static func controlChords(linux code: UInt16, shift: Bool, terminal: Bool) -> [KeyChord]? {
         guard !terminal else { return nil }
+        if code == Evdev.tab {
+            return [KeyChord(code: Evdev.tab, ctrl: true, shift: shift)]
+        }
+        guard !shift else { return nil }
         switch code {
         case Evdev.keyA: return [KeyChord(code: Evdev.home)]
         case Evdev.keyE: return [KeyChord(code: Evdev.end)]

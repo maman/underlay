@@ -291,8 +291,11 @@ blocks Spectacle from writing its config; it captures the full screen or a
 region in the background, with `-c` for clipboard-only results, or opens
 its UI.
 Outside terminals physical Control keeps macOS Emacs A, E, B, F, N, P, K
-and D. The guest's desk helper reports the focused app class over the
-`active-app` bridge topic; it reads KWin through a KWin scripting script.
+and D. Control-Tab and Shift-Control-Tab hold physical Control as Left
+Control instead of Super, so browsers show their tab switcher and keep it
+open while Tab cycles. The guest's desk helper reports the focused app
+class over the `active-app` bridge topic; it reads KWin through a KWin
+scripting script.
 It skips duplicate classes, the helper writes a stack-encoded binary
 frame, the agent forwards it unchanged, and the app updates its mapping
 state on the control thread without a main-queue hop. No per-app
