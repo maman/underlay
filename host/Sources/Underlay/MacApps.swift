@@ -66,8 +66,7 @@ enum MacApps {
         }
     }
 
-    private static func icon(of url: URL) -> Data? {
-        let side = 128
+    static func icon(of url: URL, side: Int = 128) -> Data? {
         let image = NSWorkspace.shared.icon(forFile: url.path)
         guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
                                          samplesPerPixel: 4, hasAlpha: true, isPlanar: false,

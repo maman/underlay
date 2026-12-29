@@ -348,3 +348,5 @@ These defaults can also be changed with
 |---|---|
 | `clipboard` | Disabled: no clipboard sharing in either direction |
 | `followTimeZone` | Disabled: the guest keeps its own time zone |
+| `noticesOnMac` | On by default: show Linux notifications while Underlay is inactive. Defaults only. |
+| `noticesInLinux` | On by default: share visible Mac banners while Linux has focus. Requires Accessibility access. Defaults only. |

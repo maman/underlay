@@ -656,6 +656,14 @@ agent runs a helper as the user of each graphical session.
   `org.freedesktop.Notifications.Notify` calls. The app shows each as a
   Mac notification while Linux is not in front. A random identifier per
   VM boot prevents an old banner from opening an unrelated session.
+  In the other direction, the agent advertises `mac-notice-v1` in `ready`.
+  With sharing enabled, Underlay reads new Notification Center banners
+  through Accessibility while a Linux window has input. It sends the app
+  name, bundle ID, click reference, summary and body as NUL-terminated
+  fields followed by a PNG icon. The active helper posts `Notify` with
+  the source app's identity and a marker that prevents an echo. The agent
+  never replays banners to a new login. A default action returns only
+  the click reference on the same topic.
 - **Media.** While Spotify or Music is playing on the Mac, the helper
   registers `org.mpris.MediaPlayer2.underlay` with the current track.
   Playback commands from media keys, panels or `playerctl` are passed

@@ -42,6 +42,7 @@ instead.
 | Open a URL or reveal a path | Any process | `http` and `https` only. A path is revealed in the Finder and never opened, and only if it resolves inside a shared folder. One request per 300 ms. | `openOnMac` |
 | Open a Mac application | Any process | Only applications on the user's allow list, by bundle identifier. A URL is passed only in a scheme that the application declares, and never `file`, `http` or `https`. | `openOnMac` |
 | Show a notification | Any process on a session bus | Text only, truncated. Five in ten seconds. Shown only while Linux is not in front. Clicking it only brings Linux forward. | `noticesOnMac` |
+| Focus a Mac banner's app | Anyone in the guest holding its click reference | Once per reference, only while Linux has focus, and only the original running process. The guest cannot supply an app name, URL or command. | `noticesInLinux`, on by default |
 | Control the Mac's media player | Any process on a session bus | Six fixed commands (play, pause, play/pause, stop, next, previous), sent only to Spotify or Music, and only to the one that last reported playing | `mediaInLinux`, off by default |
 | Set the Mac's volume | Any process on a session bus that can change the guest's sound volume | A level from 0 to 100 percent and mute, applied to the Mac's default output, and only while Linux is in front. The Mac's volume can be raised to full. | None |
 | Request Touch ID | Any process | See [Touch ID](#touch-id). One prompt at a time, only while Linux is in front. | `touchID`, off by default |
@@ -78,6 +79,13 @@ its own `underlayd`, so no other process on the Mac can start the camera
 by taking that socket's place.
 
 ## Requests the guest accepts from the host
+
+With Accessibility access, Underlay shares visible Mac banner text and app
+icons with the focused Linux desktop by default. To turn this off, run
+`defaults write me.mahardi.underlay noticesInLinux -bool NO`. Messages and codes
+can remain in Plasma's notification history. A compromised guest can
+return a click reference without a real click. Underlay keeps at most
+128 references and clears them on agent reconnect or when sharing stops.
 
 The host sends the guest power-off requests, the clock, the notch
 geometry, the battery state, the Mac's time zone, the first account,

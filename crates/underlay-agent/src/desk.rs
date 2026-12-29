@@ -142,7 +142,7 @@ impl Desks {
         if inner.host.is_none() {
             return;
         }
-        inner.to_host(Bridge::new("ready", Vec::new()));
+        inner.to_host(Bridge::new("ready", MAC_NOTICE));
         if let Some(layout) = inner.pointer_layout.clone() {
             inner.to_host(layout);
         }
@@ -176,7 +176,10 @@ impl Desks {
         let mut out = Vec::new();
         Msg::Bridge(b.clone()).encode(&mut out);
         let mut inner = self.0.lock().unwrap();
-        inner.latest.insert(b.topic.clone(), b);
+        // A banner belongs only to the current login, never a later helper.
+        if b.topic != MAC_NOTICE {
+            inner.latest.insert(b.topic.clone(), b);
+        }
         inner.refresh();
         if let Some(h) = &mut inner.helper
             && h.stdin.write_all(&out).is_err()
@@ -345,7 +348,7 @@ impl Desks {
                             if let Msg::Bridge(b) = m
                                 && matches!(
                                     b.topic.as_str(),
-                                    "notice" | "media-cmd" | "volume" | pointer_layout::TOPIC
+                                    "notice" | MAC_NOTICE | "media-cmd" | "volume" | pointer_layout::TOPIC
                                 )
                             {
                                 me.forward(pid, b);
@@ -607,6 +610,121 @@ pub(crate) fn say_active_app(class: &str) {
     say_field("active-app", class);
 }
 
+const MAC_NOTICE: &str = "mac-notice-v1";
+
+type Notify = (
+    String,
+    u32,
+    String,
+    String,
+    String,
+    Vec<String>,
+    HashMap<String, OwnedValue>,
+    i32,
+);
+
+// Five NUL-terminated text fields, then the app's PNG (which may itself contain NULs).
+fn mac_notice(data: &[u8]) -> Option<(Notify, &str)> {
+    let mut fields = data.splitn(6, |&byte| byte == 0);
+    let mut text = || std::str::from_utf8(fields.next()?).ok();
+    let (app, bundle, action, summary, body) = (text()?, text()?, text()?, text()?, text()?);
+    let png = fields.next()?;
+    let mut hints = HashMap::from([
+        ("x-underlay-mac".into(), OwnedValue::from(true)),
+        (
+            "x-kde-display-appname".into(),
+            OwnedValue::from(zbus::zvariant::Str::from(app.to_owned())),
+        ),
+        (
+            "x-kde-origin-name".into(),
+            OwnedValue::from(zbus::zvariant::Str::from("macOS")),
+        ),
+    ]);
+    let mut icon = String::new();
+    if underlay_proto::exec::MacApp::valid_id(bundle) {
+        let entry = format!("underlay-mac-{bundle}");
+        hints.insert(
+            "desktop-entry".into(),
+            OwnedValue::from(zbus::zvariant::Str::from(entry.clone())),
+        );
+        if !png.is_empty()
+            && let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR")
+        {
+            let path = PathBuf::from(runtime).join(format!("{entry}.png"));
+            if path.is_file() || File::create_new(&path).and_then(|mut file| file.write_all(png)).is_ok() {
+                icon = format!("file://{}", path.display());
+            }
+        }
+    }
+    let actions = if action.is_empty() {
+        vec![]
+    } else {
+        vec!["default".into(), "Open on Mac".into()]
+    };
+    let body = body.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    Some(((app.into(), 0, icon, summary.into(), body, actions, hints, -1), action))
+}
+
+/// Keep slow Notify replies off the helper's input loop. Plasma can reuse IDs
+/// after a restart, so a click must also come from the same bus owner.
+fn mac_notices(conn: Connection, notices: std::sync::mpsc::Receiver<Vec<u8>>) -> zbus::Result<()> {
+    let service = "org.freedesktop.Notifications";
+    let proxy = zbus::blocking::Proxy::new(&conn, service, "/org/freedesktop/Notifications", service)?;
+    let signals = proxy.receive_all_signals()?;
+    let actions = Arc::new(Mutex::new(std::collections::VecDeque::<(String, u32, String)>::new()));
+    let pending = actions.clone();
+    std::thread::spawn(move || {
+        for signal in signals {
+            let header = signal.header();
+            let Some(sender) = header.sender() else { continue };
+            let (id, clicked) = match header.member().map(|m| m.as_str()) {
+                Some("ActionInvoked") => match signal.body().deserialize::<(u32, String)>() {
+                    Ok((id, key)) if key == "default" => (id, true),
+                    _ => continue,
+                },
+                Some("NotificationClosed") => match signal.body().deserialize::<(u32, u32)>() {
+                    Ok((id, _)) => (id, false),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            let mut pending = pending.lock().unwrap();
+            if let Some(index) = pending
+                .iter()
+                .position(|(owner, n, _)| owner == sender.as_str() && *n == id)
+            {
+                let (_, _, action) = pending.remove(index).unwrap();
+                drop(pending);
+                if clicked {
+                    say(Bridge::new(MAC_NOTICE, action));
+                }
+            }
+        }
+    });
+    for data in notices {
+        let Some((args, action)) = mac_notice(&data) else {
+            continue;
+        };
+        let mut pending = actions.lock().unwrap();
+        let Ok(reply) = proxy.call_method("Notify", &args) else {
+            continue;
+        };
+        let Ok(id) = reply.body().deserialize::<u32>() else {
+            continue;
+        };
+        let header = reply.header();
+        let Some(owner) = header.sender() else { continue };
+        pending.retain(|(_, n, _)| *n != id);
+        if !action.is_empty() {
+            if pending.len() == 128 {
+                pending.pop_front();
+            }
+            pending.push_back((owner.to_string(), id, action.to_owned()));
+        }
+    }
+    Ok(())
+}
+
 /// Hears each `Notify` call on the session bus and passes it up.
 fn notices() -> zbus::Result<()> {
     let conn = Connection::session()?;
@@ -618,7 +736,6 @@ fn notices() -> zbus::Result<()> {
         "BecomeMonitor",
         &(&rules[..], 0u32),
     )?;
-    type Notify = (String, u32, String, String, String, Vec<String>, HashMap<String, OwnedValue>, i32);
     for message in zbus::blocking::MessageIterator::from(conn) {
         let message = message?;
         if message.header().member().map(|m| m.as_str()) != Some("Notify") {
@@ -628,7 +745,7 @@ fn notices() -> zbus::Result<()> {
         // What says of itself that it is not worth keeping is not worth
         // carrying to another screen either (a volume bar, say).
         let transient = hints.get("transient").is_some_and(|v| bool::try_from(v).unwrap_or(false));
-        if transient || (summary.is_empty() && body.is_empty()) {
+        if transient || hints.contains_key("x-underlay-mac") || (summary.is_empty() && body.is_empty()) {
             continue;
         }
         let clip = |s: &str, n: usize| s.chars().filter(|c| *c != '\0').take(n).collect::<String>();
@@ -722,6 +839,13 @@ fn player() -> zbus::Result<()> {
         .serve_at(PLAYER_PATH, Player { media: media.clone(), up })?
         .build()?;
     let mut named = false;
+    let (banners, incoming) = std::sync::mpsc::sync_channel(16);
+    let bus = conn.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = mac_notices(bus, incoming) {
+            eprintln!("desk: Mac notices: {e}");
+        }
+    });
     let volume = Volume::start(say);
     let idle = Arc::new(Mutex::new(IdleHold::default()));
     {
@@ -752,6 +876,10 @@ fn player() -> zbus::Result<()> {
                 Err(Error::Short) => break,
                 Err(_) => return Ok(()),
             };
+            if b.topic == MAC_NOTICE {
+                let _ = banners.try_send(b.data);
+                continue;
+            }
             if b.topic == "focus" {
                 idle.lock().unwrap().hold(&conn, b.fields().first() == Some(&"no"));
                 continue;
@@ -812,6 +940,26 @@ pub fn main() -> ! {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mac_banner_is_plain_text_and_not_echoed_or_replayed() {
+        let desks = Desks::default();
+        let data = "Mail\0com.apple.mail\0token\0Inbox\0<a>&\0";
+        desks.mac_said(Bridge::new(MAC_NOTICE, data));
+        assert!(!desks.0.lock().unwrap().latest.contains_key(MAC_NOTICE));
+        let ((app, _, _, summary, body, actions, hints, _), action) = mac_notice(data.as_bytes()).unwrap();
+        assert_eq!(app, "Mail");
+        assert_eq!(summary, "Inbox");
+        assert_eq!(body, "&lt;a&gt;&amp;");
+        assert_eq!(action, "token");
+        assert_eq!(actions[0], "default");
+        assert_eq!(
+            <&str>::try_from(&hints["desktop-entry"]).unwrap(),
+            "underlay-mac-com.apple.mail"
+        );
+        assert!(hints.contains_key("x-underlay-mac"));
+        assert!(mac_notice(b"truncated").is_none());
+    }
 
     #[test]
     fn media_reads_the_macs_fields() {

@@ -40,6 +40,14 @@ import Testing
 
 import UserNotifications
 
+@Test func macBannersSeparateTheSourceFromNotificationContent() {
+    let parts = ["source": "\u{200e}Mail", "title": "Inbox", "subtitle": "Ada", "body": "Hi\0!"]
+    #expect(MacBanners.fields(parts) == MacBanners.Banner(source: "Mail", summary: "Inbox", body: "Ada\nHi!"))
+    #expect(MacBanners.fields(["header": "Underlay", "title": "Linux"]) == nil)
+    #expect(MacBanners.fields(["header": "Mail"]) == nil)
+    #expect(MacBanners.fields(["body": String(repeating: "界", count: 601)])?.body == String(repeating: "界", count: 600))
+}
+
 @Test func onlyOpeningCurrentBootNotificationReturnsToLinux() {
     let open = UNNotificationDefaultActionIdentifier
     #expect(Notices.opensLinux(action: open, session: "a", current: "a"))

@@ -33,7 +33,7 @@ Plasma on first boot.
 | Clipboard | One clipboard for text and images, synchronised when switching between Linux and macOS. |
 | Networking | A server that listens in Linux is reachable at `localhost` on the Mac. |
 | Command line | `underlay CMD` runs a command in Linux from the Mac's terminal. `mac-open` in Linux opens a URL, a shared file or a Mac application. |
-| Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
+| Desktop integration | Mac applications in the Linux launcher, Linux notifications on the Mac, Mac banners in Plasma, the Mac's media player exposed over MPRIS, and Touch ID for `sudo`, polkit and the lock screen. |
 
 ### Known limitations
 

@@ -21,12 +21,16 @@ enum Bridge {
     static var setupReply: (([String]) -> Void)?
     private static let traceBridge = ProcessInfo.processInfo.environment["UNDERLAY_TRACE_BRIDGE"] != nil
 
-    static func post(_ topic: String, _ fields: [String]) {
+    static func post(_ topic: String, _ fields: [String], attachment: Data? = nil) {
         var p = Data([UInt8(topic.utf8.count)])
         p.append(contentsOf: topic.utf8)
         p.append(contentsOf: fields.joined(separator: "\0").utf8)
+        if let attachment {
+            p.append(0)
+            if p.count + attachment.count <= Proto.maxPayload { p.append(attachment) }
+        }
         guard p.count <= Proto.maxPayload else { return }
-        if !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic, traceBridge {
+        if topic != MacBanners.topic, !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic, traceBridge {
             NSLog("Underlay: bridge out: %@ %@", topic, fields.joined(separator: " | "))
         }
         send(Proto.frame(.bridge, p))
@@ -61,7 +65,7 @@ enum Bridge {
               let topic = String(data: payload.dropFirst().prefix(n), encoding: .utf8),
               let text = String(data: payload.dropFirst(1 + n), encoding: .utf8) else { return }
         let fields = text.components(separatedBy: "\0")
-        if !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic, traceBridge {
+        if topic != "notice", topic != MacBanners.topic, !topic.hasPrefix("disk"), topic != "share-live-v1", topic != Gamepads.topic, traceBridge {
             NSLog("Underlay: bridge: %@ %@", topic, fields.joined(separator: " | "))
         }
         if topic == "ready" {
@@ -77,6 +81,7 @@ enum Bridge {
             case "setup-v1": setupReply?(fields)
             case "pointer-layout-v1": pointerLayout = PointerLayout(fields)
             case "ready":
+                MacBanners.shared.ready(control, fields)
                 pointerLayout = nil
                 agentConnection &+= 1
                 Gamepads.shared.ready()
@@ -94,6 +99,7 @@ enum Bridge {
             case "touch": Touch.shared.ask(fields)
             case "touch-cancel": Touch.shared.cancel(fields.first ?? "")
             case "notice": Notices.shared.show(fields)
+            case MacBanners.topic: MacBanners.shared.clicked(text)
             case "mesa": if let v = fields.first, !v.isEmpty { Machines.update { $0.mesa = v } }
             case "media-cmd": Media.shared.command(fields.first ?? "")
             default: break
@@ -114,6 +120,7 @@ final class Focus {
 
     /// Once a second, and when Linux has just started.
     func check() {
+        MacBanners.shared.check()
         let now = has()
         guard now != sent else { return }
         sent = now
@@ -133,8 +140,7 @@ final class Focus {
 final class Notices: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notices()
     static var enabled: Bool {
-        get { UserDefaults.standard.object(forKey: "noticesOnMac") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "noticesOnMac") }
+        UserDefaults.standard.object(forKey: "noticesOnMac") as? Bool ?? true
     }
 
     func start() {
@@ -158,7 +164,7 @@ final class Notices: NSObject, UNUserNotificationCenterDelegate {
         recent.append(now)
         let centre = UNUserNotificationCenter.current()
         let post = {
-            guard Bridge.current?.noticeSession == session, Notices.enabled else { return }
+            guard Bridge.current?.noticeSession == session, Notices.enabled, !NSApp.isActive else { return }
             let content = UNMutableNotificationContent()
             content.userInfo = ["session": session]
             content.title = fields[1].isEmpty ? fields[0] : fields[1]

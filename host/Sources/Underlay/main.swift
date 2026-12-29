@@ -353,10 +353,12 @@ final class App: NSObject, NSApplicationDelegate {
         power.start()
         prefs.start()
         Focus.shared.has = { [weak self] in NSApp.isActive && self?.guestVisible == true }
-        Gamepads.shared.hasFocus = { [weak self] in
+        let guestHasInput = { [weak self] in
             guard let self, !self.options.background, !self.stopping, !self.restarting else { return false }
             return self.inputWindow != nil
         }
+        Gamepads.shared.hasFocus = guestHasInput
+        MacBanners.shared.hasFocus = guestHasInput
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Focus.shared.check()
             self?.screenTime.poll()

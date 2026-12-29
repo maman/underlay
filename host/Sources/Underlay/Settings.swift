@@ -41,7 +41,6 @@ final class SettingsModel: ObservableObject {
             }
         }
     }
-    @Published var noticesOnMac = Notices.enabled { didSet { Notices.enabled = noticesOnMac } }
     @Published var mediaInLinux = Media.enabled { didSet { if mediaInLinux != Media.enabled { Media.enabled = mediaInLinux } } }
     @Published var commandInstalled = Bundled.commandInstalled
     @Published var commandFailure: String?
@@ -596,10 +595,6 @@ private struct AppsSegment: View {
             }
             Separator()
             Section {
-                Row("Notifications") {
-                    Check(title: "Show Linux's notifications on the Mac", isOn: $model.noticesOnMac,
-                          note: "While Linux is out of sight. A click on one comes back to Linux.")
-                }
                 Row("Media") {
                     Check(title: "Show what plays on the Mac in Linux", isOn: $model.mediaInLinux,
                           note: "Spotify and Music appear as a player there, for its media keys and panels. macOS asks once before Underlay may control each.")
