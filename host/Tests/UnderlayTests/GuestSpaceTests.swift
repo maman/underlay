@@ -2,6 +2,12 @@ import AppKit
 import Testing
 @testable import Underlay
 
+@Test @MainActor func guestAllowsSpaceSwitchingUntilCapture() {
+    let waiting: NSApplication.PresentationOptions = [.hideDock, .hideMenuBar]
+    #expect(App.guestPresentation(captured: false) == waiting)
+    #expect(App.guestPresentation(captured: true) == waiting.union(.disableProcessSwitching))
+}
+
 @MainActor private final class SimulatedWindow: GuestSpaceWindow {
     var isOnActiveSpace: Bool
     var isVisible = true
